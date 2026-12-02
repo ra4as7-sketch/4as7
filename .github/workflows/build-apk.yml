@@ -24,7 +24,7 @@ jobs:
 
       - name: Install dependencies and build web app
         run: |
-          npm install --no-audit --no-fund
+          npm install --legacy-peer-deps --no-audit --no-fund
           npm run build
 
       - name: Set up Java 21
@@ -35,7 +35,7 @@ jobs:
 
       - name: Generate Capacitor Android project and sync assets
         run: |
-          npm install --no-save --no-audit --no-fund @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+          npm install --legacy-peer-deps --no-save --no-audit --no-fund @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
           npx cap add android
           npx cap sync android
 
