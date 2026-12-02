@@ -2,6 +2,15 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Moon, Search, Settings, Sun } from 'lucide-react';
 import {
   AccountId,
+  BazarCatalogLevel1,
+  BazarCatalogLevel2,
+  BazarCatalogLevel3,
+  BazarFinishedTrip,
+  BazarListItem,
+  BazarPurchaseRecord,
+  BazarSavedTemplate,
+  BazarTripBudget,
+  BazarUnit,
   CashAccountId,
   CategoryGroupId,
   CustomCategory,
@@ -15,7 +24,6 @@ import {
   Language,
   LoanEntry,
   LoanRepayment,
-  PlannedUpcomingItem,
   ReminderSettings,
   SavingsGoal,
   SavingsTransaction,
@@ -25,7 +33,6 @@ import {
 } from './types';
 import {
   createEmptyData,
-  createEmptyMonthRecord,
   createSampleData,
   loadFromIndexedDB,
   loadInitialDataSync,
@@ -43,6 +50,12 @@ import {
   getTodayISO,
   normalizeCategoryId,
 } from './utils/bengali';
+import {
+  getBazarNodeName,
+  makeBazarItemKey,
+  mapBazarL1ToExpenseCategory,
+  resolveBazarCatalog,
+} from './utils/bazarCatalog';
 import { syncAppNotifications } from './utils/notifications';
 import { BottomNav, NAV_ITEMS } from './components/BottomNav';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAComponents';
@@ -54,7 +67,7 @@ import { ExpensesNavigationFilters } from './components/HomeDailyExpensesCard';
 import { HomeView } from './components/HomeView';
 import { ExpensesView } from './components/ExpensesView';
 import { UpcomingView } from './components/UpcomingView';
-import { PlanningView } from './components/PlanningView';
+import { BazarView } from './components/BazarView';
 import { DebtsView } from './components/DebtsView';
 import { ReportsView } from './components/ReportsView';
 
@@ -102,6 +115,8 @@ export default function App() {
         idbData.incomes.length > 0 ||
         idbData.friends.length > 0 ||
         idbData.upcoming.length > 0 ||
+        (idbData.bazarList && idbData.bazarList.length > 0) ||
+        (idbData.bazarHistory && idbData.bazarHistory.length > 0) ||
         (idbData.transfers && idbData.transfers.length > 0) ||
         (idbData.loans && idbData.loans.length > 0) ||
         (idbData.savingsGoals && idbData.savingsGoals.length > 0) ||
@@ -733,6 +748,7 @@ export default function App() {
                     ? existingExp.linkedLoanId
                     : undefined,
                   linkedUpcomingId: existingExp?.linkedUpcomingId,
+                  linkedBazarTripId: existingExp?.linkedBazarTripId,
                 }
               : e
           )
@@ -898,7 +914,8 @@ export default function App() {
         !deletedExp.linkedDebtSettlementId &&
         !deletedExp.linkedLoanId &&
         !deletedExp.linkedLoanRepaymentId &&
-        !deletedExp.linkedUpcomingId
+        !deletedExp.linkedUpcomingId &&
+        !deletedExp.linkedBazarTripId
     );
 
     updateData((prev) => {
@@ -1443,60 +1460,620 @@ export default function App() {
     notify(isEn ? 'Monthly recurring stopped' : 'মাসিক পুনরাবৃত্তি বন্ধ হয়েছে');
   };
 
-  const handleSaveNextMonthBudget = (nextMonthKey: string, budget: number) => {
-    updateData((prev) => {
-      const existing = prev.nextMonthPlans[nextMonthKey] || {
-        budget: 0,
-        plannedItems: [],
-      };
-      return {
-        ...prev,
-        nextMonthPlans: {
-          ...prev.nextMonthPlans,
-          [nextMonthKey]: { ...existing, budget },
-        },
-        months: prev.months[nextMonthKey]
-          ? prev.months
-          : { ...prev.months, [nextMonthKey]: { ...createEmptyMonthRecord(), budget } },
-      };
-    });
-  };
-
-  const handleAddNextMonthItem = (
-    nextMonthKey: string,
-    item: Omit<PlannedUpcomingItem, 'id'>
+  const handleAddBazarItem = (
+    item: Omit<BazarListItem, 'id' | 'order' | 'bought' | 'createdAt'>
   ) => {
+    const newId = generateId();
     updateData((prev) => {
-      const existing = prev.nextMonthPlans[nextMonthKey] || {
-        budget: 0,
-        plannedItems: [],
+      const maxOrder = (prev.bazarList || []).reduce(
+        (m, i) => Math.max(m, i.order),
+        0
+      );
+      const created: BazarListItem = {
+        ...item,
+        id: newId,
+        order: maxOrder + 1,
+        bought: false,
+        createdAt: Date.now(),
       };
       return {
         ...prev,
-        nextMonthPlans: {
-          ...prev.nextMonthPlans,
-          [nextMonthKey]: {
+        bazarList: [...(prev.bazarList || []), created],
+        settings: { ...prev.settings, onboardingDismissed: true },
+      };
+    });
+    notify(
+      isEn ? `Added ${item.name} to list` : `${item.name} বাজারের লিস্টে যোগ হয়েছে`
+    );
+  };
+
+  const handleUpdateBazarItem = (
+    id: string,
+    updates: Omit<BazarListItem, 'id' | 'order' | 'bought' | 'createdAt'>
+  ) => {
+    updateData((prev) => ({
+      ...prev,
+      bazarList: (prev.bazarList || []).map((it) =>
+        it.id === id ? { ...it, ...updates } : it
+      ),
+    }));
+    notify(isEn ? 'Item updated' : 'আইটেম আপডেট হয়েছে');
+  };
+
+  const handleReorderBazarItem = (id: string, direction: 'up' | 'down') => {
+    updateData((prev) => {
+      const target = (prev.bazarList || []).find((i) => i.id === id);
+      if (!target) return prev;
+      const peers = [...(prev.bazarList || [])]
+        .filter((i) => !i.bought && i.l1Id === target.l1Id && i.l2Id === target.l2Id)
+        .sort((a, b) => a.order - b.order || a.createdAt - b.createdAt);
+      const idx = peers.findIndex((i) => i.id === id);
+      if (idx < 0) return prev;
+      const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+      if (swapIdx < 0 || swapIdx >= peers.length) return prev;
+      const peer = peers[swapIdx];
+      return {
+        ...prev,
+        bazarList: (prev.bazarList || []).map((it) => {
+          if (it.id === target.id) return { ...it, order: peer.order };
+          if (it.id === peer.id) return { ...it, order: target.order };
+          return it;
+        }),
+      };
+    });
+  };
+
+  const handleDeleteBazarItem = (id: string) => {
+    const deleted = (data.bazarList || []).find((i) => i.id === id);
+    updateData((prev) => ({
+      ...prev,
+      bazarList: (prev.bazarList || []).filter((i) => i.id !== id),
+      bazarPurchaseLog: (prev.bazarPurchaseLog || []).filter(
+        (r) => !(r.tripId === 'active' && r.listItemId === id)
+      ),
+    }));
+    if (deleted) {
+      notify(
+        isEn ? `Removed ${deleted.name}` : `${deleted.name} মুছে ফেলা হয়েছে`,
+        () => {
+          updateData((prev) => ({
+            ...prev,
+            bazarList: prev.bazarList.some((i) => i.id === deleted.id)
+              ? prev.bazarList
+              : [...prev.bazarList, deleted],
+          }));
+          notify(isEn ? 'Restored to list' : 'ফিরিয়ে আনা হয়েছে');
+        }
+      );
+    }
+  };
+
+  const handleMarkBazarItemBought = (payload: {
+    itemId: string;
+    actualQty: number;
+    actualUnit: BazarUnit;
+    actualTotalPrice: number;
+    pricePerUnit: number;
+    shopName?: string;
+  }) => {
+    const today = getTodayISO();
+    const now = Date.now();
+    updateData((prev) => {
+      const target = (prev.bazarList || []).find((i) => i.id === payload.itemId);
+      if (!target) return prev;
+      const wasAlreadyBought = target.bought;
+      const itemKey = makeBazarItemKey(target);
+
+      const updatedList = (prev.bazarList || []).map((it) =>
+        it.id === target.id
+          ? {
+              ...it,
+              bought: true,
+              actualQty: payload.actualQty,
+              actualUnit: payload.actualUnit,
+              actualTotalPrice: payload.actualTotalPrice,
+              pricePerUnit: payload.pricePerUnit,
+              shopName: payload.shopName,
+              boughtAt: it.boughtAt || now,
+            }
+          : it
+      );
+
+      const existingLogIdx = (prev.bazarPurchaseLog || []).findIndex(
+        (r) => r.tripId === 'active' && r.listItemId === target.id
+      );
+      const newRecord: BazarPurchaseRecord = {
+        id:
+          existingLogIdx >= 0
+            ? prev.bazarPurchaseLog[existingLogIdx].id
+            : generateId(),
+        itemKey,
+        catalogId: target.catalogId,
+        l1Id: target.l1Id,
+        l2Id: target.l2Id,
+        name: target.name,
+        nameBn: target.nameBn,
+        nameEn: target.nameEn,
+        varietyNote: target.varietyNote,
+        date: today,
+        quantity: payload.actualQty,
+        unit: payload.actualUnit,
+        totalPrice: payload.actualTotalPrice,
+        pricePerUnit: payload.pricePerUnit,
+        shopName: payload.shopName,
+        tripId: 'active',
+        listItemId: target.id,
+        createdAt:
+          existingLogIdx >= 0 ? prev.bazarPurchaseLog[existingLogIdx].createdAt : now,
+      };
+
+      const nextLog =
+        existingLogIdx >= 0
+          ? prev.bazarPurchaseLog.map((r, idx) =>
+              idx === existingLogIdx ? newRecord : r
+            )
+          : [...(prev.bazarPurchaseLog || []), newRecord];
+
+      const prevMeta = prev.bazarItemMeta?.[itemKey] || {};
+      const nextMeta = {
+        ...prev.bazarItemMeta,
+        [itemKey]: {
+          ...prevMeta,
+          lastQty: payload.actualQty,
+          lastUnit: payload.actualUnit,
+          lastPrice: payload.actualTotalPrice,
+          lastPricePerUnit: payload.pricePerUnit,
+          lastShop: payload.shopName || prevMeta.lastShop,
+          lastBoughtAt: now,
+          buyCount: wasAlreadyBought
+            ? prevMeta.buyCount || 1
+            : (prevMeta.buyCount || 0) + 1,
+        },
+      };
+
+      return {
+        ...prev,
+        bazarList: updatedList,
+        bazarPurchaseLog: nextLog,
+        bazarItemMeta: nextMeta,
+      };
+    });
+  };
+
+  const handleUnmarkBazarItemBought = (itemId: string) => {
+    updateData((prev) => ({
+      ...prev,
+      bazarList: (prev.bazarList || []).map((it) =>
+        it.id === itemId
+          ? {
+              ...it,
+              bought: false,
+              actualQty: undefined,
+              actualUnit: undefined,
+              actualTotalPrice: undefined,
+              pricePerUnit: undefined,
+              boughtAt: undefined,
+            }
+          : it
+      ),
+      bazarPurchaseLog: (prev.bazarPurchaseLog || []).filter(
+        (r) => !(r.tripId === 'active' && r.listItemId === itemId)
+      ),
+    }));
+  };
+
+  const handleToggleBazarFavorite = (itemKey: string) => {
+    updateData((prev) => {
+      const existing = prev.bazarItemMeta?.[itemKey] || {};
+      return {
+        ...prev,
+        bazarItemMeta: {
+          ...prev.bazarItemMeta,
+          [itemKey]: {
             ...existing,
-            plannedItems: [...existing.plannedItems, { ...item, id: generateId() }],
+            favorite: !existing.favorite,
           },
         },
       };
     });
-    notify(isEn ? 'Planned expense added' : 'পরিকল্পিত খরচ যোগ হয়েছে');
   };
 
-  const handleDeleteNextMonthItem = (nextMonthKey: string, itemId: string) => {
+  const handleSaveBazarBudget = (
+    tripBudget: BazarTripBudget,
+    monthKey: string,
+    monthlyBudget: number
+  ) => {
+    updateData((prev) => ({
+      ...prev,
+      bazarBudget: tripBudget,
+      bazarMonthlyBudgets: {
+        ...(prev.bazarMonthlyBudgets || {}),
+        [monthKey]: monthlyBudget,
+      },
+    }));
+    notify(isEn ? 'Bazar budget saved' : 'বাজারের বাজেট সেভ হয়েছে');
+  };
+
+  const handleFinishBazarTrip = (params: {
+    account: CashAccountId;
+    date: string;
+    recordMode: 'single' | 'per_category';
+    returnAccount: CashAccountId;
+    extraPaidAccount: CashAccountId;
+  }) => {
     updateData((prev) => {
-      const existing = prev.nextMonthPlans[nextMonthKey];
-      if (!existing) return prev;
+      const bought = (prev.bazarList || []).filter((i) => i.bought);
+      if (bought.length === 0) return prev;
+      const remaining = (prev.bazarList || []).filter((i) => !i.bought);
+      const catalog = resolveBazarCatalog(prev.bazarCustomNodes, true);
+      const now = Date.now();
+      const tripId = generateId();
+      const totalSpent =
+        Math.round(
+          bought.reduce((s, i) => s + (i.actualTotalPrice || 0), 0) * 100
+        ) / 100;
+
+      const hasSepWallet = Boolean(
+        prev.bazarBudget?.walletSeparated && prev.bazarBudget.tripBudget > 0
+      );
+      const walletAcc = prev.bazarBudget?.account || params.account;
+      const walletAmt = hasSepWallet ? prev.bazarBudget.tripBudget : 0;
+      const leftover = hasSepWallet ? Math.max(0, walletAmt - totalSpent) : 0;
+      const excess = hasSepWallet ? Math.max(0, totalSpent - walletAmt) : 0;
+
+      const createdExpenses: ExpenseEntry[] = [];
+      let createdTransfer: TransferEntry | null = null;
+
+      const addSingleOrSplitExpenses = (
+        targetAccount: CashAccountId,
+        targetAmount: number,
+        extraSuffix?: string
+      ) => {
+        if (targetAmount <= 0) return;
+        const expId = generateId();
+        const topNames = bought
+          .slice(0, 3)
+          .map((b) => (isEn ? b.nameEn || b.name : b.nameBn || b.name))
+          .join(', ');
+        const moreText =
+          bought.length > 3
+            ? isEn
+              ? ` +${bought.length - 3}`
+              : ` +${bought.length - 3}টি`
+            : '';
+        createdExpenses.push({
+          id: expId,
+          amount: Math.round(targetAmount * 100) / 100,
+          category: 'groceries',
+          account: targetAccount,
+          date: params.date,
+          note: extraSuffix
+            ? `${isEn ? 'Bazar' : 'বাজার'} (${extraSuffix})`
+            : prev.bazarBudget?.note?.trim()
+              ? `${prev.bazarBudget.note.trim()} (${topNames}${moreText})`
+              : `${isEn ? 'Bazar' : 'বাজার'} (${topNames}${moreText})`,
+          createdAt: now,
+          linkedBazarTripId: tripId,
+        });
+      };
+
+      if (
+        hasSepWallet &&
+        excess > 0 &&
+        params.extraPaidAccount !== walletAcc
+      ) {
+        addSingleOrSplitExpenses(walletAcc, walletAmt);
+        addSingleOrSplitExpenses(
+          params.extraPaidAccount,
+          excess,
+          isEn ? 'extra over wallet' : 'বাজেটের অতিরিক্ত'
+        );
+      } else if (params.recordMode === 'single') {
+        addSingleOrSplitExpenses(hasSepWallet ? walletAcc : params.account, totalSpent);
+      } else {
+        const byL1 = new Map<string, BazarListItem[]>();
+        for (const it of bought) {
+          const arr = byL1.get(it.l1Id) || [];
+          arr.push(it);
+          byL1.set(it.l1Id, arr);
+        }
+        let idx = 0;
+        for (const [l1Id, items] of byL1.entries()) {
+          const catSum =
+            Math.round(
+              items.reduce((s, i) => s + (i.actualTotalPrice || 0), 0) * 100
+            ) / 100;
+          if (catSum <= 0) continue;
+          const l1Name = getBazarNodeName(catalog.l1Map.get(l1Id), lang, l1Id);
+          const namesPreview = items
+            .slice(0, 3)
+            .map((b) => (isEn ? b.nameEn || b.name : b.nameBn || b.name))
+            .join(', ');
+          createdExpenses.push({
+            id: generateId(),
+            amount: catSum,
+            category: mapBazarL1ToExpenseCategory(l1Id),
+            account: hasSepWallet ? walletAcc : params.account,
+            date: params.date,
+            note: `${l1Name} (${namesPreview}${items.length > 3 ? '…' : ''})`,
+            createdAt: now + idx,
+            linkedBazarTripId: tripId,
+          });
+          idx++;
+        }
+      }
+
+      if (hasSepWallet && leftover > 0 && params.returnAccount !== walletAcc) {
+        createdTransfer = {
+          id: generateId(),
+          fromAccount: walletAcc,
+          toAccount: params.returnAccount,
+          amount: Math.round(leftover * 100) / 100,
+          date: params.date,
+          note: isEn ? 'Bazar wallet leftover return' : 'বাজারের বেঁচে যাওয়া টাকা ফেরত',
+          createdAt: now + 20,
+        };
+      }
+
+      const boughtItemIds = new Set(bought.map((b) => b.id));
+      const nextLogs = (prev.bazarPurchaseLog || []).map((rec) =>
+        rec.tripId === 'active' && rec.listItemId && boughtItemIds.has(rec.listItemId)
+          ? { ...rec, tripId, date: params.date }
+          : rec
+      );
+
+      const newTrip: BazarFinishedTrip = {
+        id: tripId,
+        date: params.date,
+        account: hasSepWallet ? walletAcc : params.account,
+        recordMode: params.recordMode,
+        totalSpent,
+        budget: prev.bazarBudget?.tripBudget || 0,
+        walletSeparated: hasSepWallet,
+        walletAccount: hasSepWallet ? walletAcc : undefined,
+        extraPaidAccount: hasSepWallet && excess > 0 ? params.extraPaidAccount : undefined,
+        items: bought,
+        linkedExpenseIds: createdExpenses.map((e) => e.id),
+        linkedTransferId: createdTransfer?.id,
+        createdAt: now,
+      };
+
       return {
         ...prev,
-        nextMonthPlans: {
-          ...prev.nextMonthPlans,
-          [nextMonthKey]: {
-            ...existing,
-            plannedItems: existing.plannedItems.filter((i) => i.id !== itemId),
+        bazarList: remaining,
+        bazarBudget: {
+          ...prev.bazarBudget,
+          tripBudget: 0,
+          note: '',
+          walletSeparated: false,
+        },
+        bazarHistory: [...(prev.bazarHistory || []), newTrip],
+        bazarPurchaseLog: nextLogs,
+        expenses: [...prev.expenses, ...createdExpenses],
+        transfers: createdTransfer
+          ? [...prev.transfers, createdTransfer]
+          : prev.transfers,
+        settings: {
+          ...prev.settings,
+          lastUsedAccount: hasSepWallet ? walletAcc : params.account,
+          onboardingDismissed: true,
+        },
+      };
+    });
+    notify(
+      isEn
+        ? 'Bazar trip saved to Daily Expenses'
+        : 'বাজার শেষ! খরচ দৈনিক খরচে সেভ হয়েছে'
+    );
+  };
+
+  const handleDeleteFinishedBazarTrip = (tripId: string) => {
+    updateData((prev) => {
+      const target = (prev.bazarHistory || []).find((t) => t.id === tripId);
+      if (!target) return prev;
+      const linkedExpSet = new Set(target.linkedExpenseIds || []);
+      return {
+        ...prev,
+        bazarHistory: (prev.bazarHistory || []).filter((t) => t.id !== tripId),
+        expenses: prev.expenses.filter(
+          (e) => e.linkedBazarTripId !== tripId && !linkedExpSet.has(e.id)
+        ),
+        transfers: target.linkedTransferId
+          ? prev.transfers.filter((tr) => tr.id !== target.linkedTransferId)
+          : prev.transfers,
+        bazarPurchaseLog: (prev.bazarPurchaseLog || []).filter(
+          (r) => r.tripId !== tripId
+        ),
+      };
+    });
+    notify(
+      isEn
+        ? 'Bazar trip & linked expenses removed'
+        : 'বাজারের হিসাব ও যুক্ত খরচ মুছে ফেলা হয়েছে'
+    );
+  };
+
+  const handleSaveBazarTemplate = (name: string) => {
+    updateData((prev) => {
+      const items = (prev.bazarList || []).map((i) => ({
+        catalogId: i.catalogId,
+        l1Id: i.l1Id,
+        l2Id: i.l2Id,
+        name: i.name,
+        nameBn: i.nameBn,
+        nameEn: i.nameEn,
+        varietyNote: i.varietyNote,
+        plannedQty: i.plannedQty,
+        unit: i.unit,
+        estimatedPrice: i.estimatedPrice,
+        note: i.note,
+      }));
+      const tpl: BazarSavedTemplate = {
+        id: generateId(),
+        name,
+        budget:
+          prev.bazarBudget?.tripBudget > 0 ? prev.bazarBudget.tripBudget : undefined,
+        items,
+        createdAt: Date.now(),
+      };
+      return {
+        ...prev,
+        bazarTemplates: [...(prev.bazarTemplates || []), tpl],
+      };
+    });
+    notify(isEn ? 'Bazar template saved' : 'বাজার টেমপ্লেট সেভ হয়েছে');
+  };
+
+  const handleLoadBazarTemplate = (tpl: BazarSavedTemplate) => {
+    updateData((prev) => {
+      const existingMax = (prev.bazarList || []).reduce(
+        (m, i) => Math.max(m, i.order),
+        0
+      );
+      const existingKeys = new Set(
+        (prev.bazarList || []).map((i) => makeBazarItemKey(i))
+      );
+      const toAdd: BazarListItem[] = [];
+      tpl.items.forEach((it, idx) => {
+        const key = makeBazarItemKey(it);
+        if (!existingKeys.has(key)) {
+          toAdd.push({
+            ...it,
+            id: generateId(),
+            order: existingMax + idx + 1,
+            bought: false,
+            createdAt: Date.now() + idx,
+          });
+        }
+      });
+      return {
+        ...prev,
+        bazarList: [...(prev.bazarList || []), ...toAdd],
+        bazarBudget:
+          tpl.budget && tpl.budget > 0 && prev.bazarBudget.tripBudget === 0
+            ? { ...prev.bazarBudget, tripBudget: tpl.budget }
+            : prev.bazarBudget,
+      };
+    });
+    notify(isEn ? `Loaded "${tpl.name}"` : `"${tpl.name}" লিস্টে যোগ হয়েছে`);
+  };
+
+  const handleDeleteBazarTemplate = (id: string) => {
+    updateData((prev) => ({
+      ...prev,
+      bazarTemplates: (prev.bazarTemplates || []).filter((t) => t.id !== id),
+    }));
+    notify(isEn ? 'Template deleted' : 'টেমপ্লেট মুছে ফেলা হয়েছে');
+  };
+
+  const handleSaveBazarCustomNode = (input: {
+    level: 1 | 2 | 3;
+    l1Id?: string;
+    l2Id?: string;
+    nameBn: string;
+    nameEn: string;
+    defaultUnit?: BazarUnit;
+    isService?: boolean;
+  }): { id: string; l1Id?: string; l2Id?: string } => {
+    const id = `bazar_c_${generateId()}`;
+    updateData((prev) => {
+      const nodes = prev.bazarCustomNodes || {
+        customL1: [],
+        customL2: [],
+        customL3: [],
+        renamedNodes: {},
+        hiddenNodeIds: [],
+      };
+      if (input.level === 1) {
+        const nextL1: BazarCatalogLevel1 = {
+          id,
+          nameBn: input.nameBn,
+          nameEn: input.nameEn,
+          order: 50 + nodes.customL1.length,
+        };
+        return {
+          ...prev,
+          bazarCustomNodes: {
+            ...nodes,
+            customL1: [...nodes.customL1, nextL1],
           },
+        };
+      }
+      if (input.level === 2) {
+        const nextL2: BazarCatalogLevel2 = {
+          id,
+          l1Id: input.l1Id || 'others',
+          nameBn: input.nameBn,
+          nameEn: input.nameEn,
+        };
+        return {
+          ...prev,
+          bazarCustomNodes: {
+            ...nodes,
+            customL2: [...nodes.customL2, nextL2],
+          },
+        };
+      }
+      const nextL3: BazarCatalogLevel3 = {
+        id,
+        l1Id: input.l1Id || 'others',
+        l2Id: input.l2Id || 'other_general',
+        nameBn: input.nameBn,
+        nameEn: input.nameEn,
+        defaultUnit: input.defaultUnit || 'pcs',
+        isService: input.isService,
+      };
+      return {
+        ...prev,
+        bazarCustomNodes: {
+          ...nodes,
+          customL3: [...nodes.customL3, nextL3],
+        },
+      };
+    });
+    return { id, l1Id: input.l1Id, l2Id: input.l2Id };
+  };
+
+  const handleRenameBazarNode = (nodeId: string, nameBn: string, nameEn: string) => {
+    updateData((prev) => {
+      const nodes = prev.bazarCustomNodes || {
+        customL1: [],
+        customL2: [],
+        customL3: [],
+        renamedNodes: {},
+        hiddenNodeIds: [],
+      };
+      return {
+        ...prev,
+        bazarCustomNodes: {
+          ...nodes,
+          renamedNodes: {
+            ...(nodes.renamedNodes || {}),
+            [nodeId]: { nameBn, nameEn },
+          },
+        },
+      };
+    });
+  };
+
+  const handleToggleHideBazarNode = (nodeId: string) => {
+    updateData((prev) => {
+      const nodes = prev.bazarCustomNodes || {
+        customL1: [],
+        customL2: [],
+        customL3: [],
+        renamedNodes: {},
+        hiddenNodeIds: [],
+      };
+      const hidden = nodes.hiddenNodeIds || [];
+      const exists = hidden.includes(nodeId);
+      return {
+        ...prev,
+        bazarCustomNodes: {
+          ...nodes,
+          hiddenNodeIds: exists
+            ? hidden.filter((x) => x !== nodeId)
+            : [...hidden, nodeId],
         },
       };
     });
@@ -2080,17 +2657,26 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'planning' && (
-          <PlanningView
+        {activeTab === 'bazar' && (
+          <BazarView
             data={data}
-            onSaveNextMonthBudget={handleSaveNextMonthBudget}
-            onAddNextMonthItem={handleAddNextMonthItem}
-            onDeleteNextMonthItem={handleDeleteNextMonthItem}
-            onSaveGoal={handleSaveSavingsGoal}
-            onDeleteGoal={handleDeleteSavingsGoal}
-            onAddSavingsTransaction={handleAddSavingsTransaction}
-            onDeleteSavingsTransaction={handleDeleteSavingsTransaction}
-            onCreateCustomCategory={handleCreateCustomCategory}
+            onAddItem={handleAddBazarItem}
+            onUpdateItem={handleUpdateBazarItem}
+            onReorderItem={handleReorderBazarItem}
+            onDeleteItem={handleDeleteBazarItem}
+            onMarkItemBought={handleMarkBazarItemBought}
+            onUnmarkItemBought={handleUnmarkBazarItemBought}
+            onToggleFavorite={handleToggleBazarFavorite}
+            onSaveBudget={handleSaveBazarBudget}
+            onFinishTrip={handleFinishBazarTrip}
+            onDeleteFinishedTrip={handleDeleteFinishedBazarTrip}
+            onSaveTemplate={handleSaveBazarTemplate}
+            onLoadTemplate={handleLoadBazarTemplate}
+            onDeleteTemplate={handleDeleteBazarTemplate}
+            onSaveCustomNode={handleSaveBazarCustomNode}
+            onRenameNode={handleRenameBazarNode}
+            onToggleHideNode={handleToggleHideBazarNode}
+            onNotify={notify}
           />
         )}
 

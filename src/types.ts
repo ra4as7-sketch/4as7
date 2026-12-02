@@ -35,7 +35,7 @@ export interface CustomCategory {
 export type CashAccountId = 'bkash' | 'bank' | 'cash';
 export type AccountId = CashAccountId | 'loan';
 
-export type TabId = 'home' | 'expenses' | 'upcoming' | 'planning' | 'debts' | 'reports';
+export type TabId = 'home' | 'expenses' | 'upcoming' | 'bazar' | 'debts' | 'reports';
 
 export interface ExpenseEntry {
   id: string;
@@ -50,6 +50,7 @@ export interface ExpenseEntry {
   linkedLoanId?: string;
   linkedLoanRepaymentId?: string;
   linkedUpcomingId?: string;
+  linkedBazarTripId?: string;
 }
 
 export interface ExpenseTemplate {
@@ -157,18 +158,6 @@ export interface MonthlyRecord {
   categoryBudgets: Record<string, number>;
 }
 
-export interface PlannedUpcomingItem {
-  id: string;
-  name: string;
-  category: ExpenseCategory;
-  estimatedAmount: number;
-}
-
-export interface NextMonthPlan {
-  budget: number;
-  plannedItems: PlannedUpcomingItem[];
-}
-
 export interface Friend {
   id: string;
   name: string;
@@ -233,6 +222,157 @@ export interface AppSettings {
   reminders: ReminderSettings;
 }
 
+// =============================================================================
+// BAZAR (বাজার) TYPES
+// =============================================================================
+
+export type BazarUnit =
+  | 'kg'
+  | 'g'
+  | 'l'
+  | 'ml'
+  | 'pcs'
+  | 'hali'
+  | 'dozen'
+  | 'packet'
+  | 'bundle'
+  | 'service';
+
+export interface BazarCatalogLevel1 {
+  id: string;
+  nameBn: string;
+  nameEn: string;
+  order: number;
+}
+
+export interface BazarCatalogLevel2 {
+  id: string;
+  l1Id: string;
+  nameBn: string;
+  nameEn: string;
+}
+
+export interface BazarCatalogLevel3 {
+  id: string;
+  l1Id: string;
+  l2Id: string;
+  nameBn: string;
+  nameEn: string;
+  defaultUnit: BazarUnit;
+  aliases?: string[];
+  isService?: boolean;
+}
+
+export interface BazarCustomNodes {
+  customL1: BazarCatalogLevel1[];
+  customL2: BazarCatalogLevel2[];
+  customL3: BazarCatalogLevel3[];
+  renamedNodes: Record<string, { nameBn: string; nameEn: string }>;
+  hiddenNodeIds: string[];
+}
+
+export interface BazarListItem {
+  id: string;
+  catalogId?: string;
+  l1Id: string;
+  l2Id: string;
+  name: string;
+  nameBn?: string;
+  nameEn?: string;
+  varietyNote?: string;
+  plannedQty: number;
+  unit: BazarUnit;
+  estimatedPrice?: number;
+  note?: string;
+  order: number;
+  bought: boolean;
+  actualQty?: number;
+  actualUnit?: BazarUnit;
+  actualTotalPrice?: number;
+  pricePerUnit?: number;
+  shopName?: string;
+  boughtAt?: number;
+  createdAt: number;
+}
+
+export interface BazarPurchaseRecord {
+  id: string;
+  itemKey: string;
+  catalogId?: string;
+  l1Id: string;
+  l2Id: string;
+  name: string;
+  nameBn?: string;
+  nameEn?: string;
+  varietyNote?: string;
+  date: string; // YYYY-MM-DD
+  quantity: number;
+  unit: BazarUnit;
+  totalPrice: number;
+  pricePerUnit: number;
+  shopName?: string;
+  tripId?: string; // 'active' while in current list, or finished trip id
+  listItemId?: string;
+  createdAt: number;
+}
+
+export interface BazarTripBudget {
+  tripBudget: number;
+  note?: string;
+  account: CashAccountId;
+  walletSeparated: boolean;
+  categoryBudgets: Record<string, number>;
+}
+
+export interface BazarFinishedTrip {
+  id: string;
+  date: string; // YYYY-MM-DD
+  account: CashAccountId;
+  recordMode: 'single' | 'per_category';
+  totalSpent: number;
+  budget: number;
+  walletSeparated?: boolean;
+  walletAccount?: CashAccountId;
+  extraPaidAccount?: CashAccountId;
+  items: BazarListItem[];
+  linkedExpenseIds: string[];
+  linkedTransferId?: string;
+  createdAt: number;
+}
+
+export interface BazarSavedTemplateItem {
+  catalogId?: string;
+  l1Id: string;
+  l2Id: string;
+  name: string;
+  nameBn?: string;
+  nameEn?: string;
+  varietyNote?: string;
+  plannedQty: number;
+  unit: BazarUnit;
+  estimatedPrice?: number;
+  note?: string;
+}
+
+export interface BazarSavedTemplate {
+  id: string;
+  name: string;
+  budget?: number;
+  items: BazarSavedTemplateItem[];
+  createdAt: number;
+}
+
+export interface BazarItemMeta {
+  favorite?: boolean;
+  lastQty?: number;
+  lastUnit?: BazarUnit;
+  lastPrice?: number; // last totalPrice or unit price (we store lastPricePerUnit & lastTotalPrice)
+  lastPricePerUnit?: number;
+  lastShop?: string;
+  buyCount?: number;
+  lastBoughtAt?: number;
+}
+
 export interface HisabData {
   version: number;
   lastActiveMonth: string; // YYYY-MM
@@ -245,12 +385,19 @@ export interface HisabData {
   expenses: ExpenseEntry[];
   upcoming: UpcomingItem[];
   recurringTemplates: RecurringTemplate[];
-  nextMonthPlans: Record<string, NextMonthPlan>;
   friends: Friend[];
   debtTransactions: DebtTransaction[];
   customCategories: CustomCategory[];
   expenseTemplates: ExpenseTemplate[];
   savingsGoals: SavingsGoal[];
   savingsTransactions: SavingsTransaction[];
+  bazarList: BazarListItem[];
+  bazarBudget: BazarTripBudget;
+  bazarPurchaseLog: BazarPurchaseRecord[];
+  bazarHistory: BazarFinishedTrip[];
+  bazarTemplates: BazarSavedTemplate[];
+  bazarMonthlyBudgets: Record<string, number>;
+  bazarItemMeta: Record<string, BazarItemMeta>;
+  bazarCustomNodes: BazarCustomNodes;
   settings: AppSettings;
 }

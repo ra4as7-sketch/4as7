@@ -33,7 +33,6 @@ interface SavingsGoalsSectionProps {
   onDeleteGoal: (goalId: string) => void;
   onAddSavingsTransaction: (tx: Omit<SavingsTransaction, 'id' | 'createdAt'>) => void;
   onDeleteSavingsTransaction?: (txId: string) => void;
-  onOpenPlanning?: () => void;
 }
 
 function computeMonthsLeft(targetDate: string, todayIso: string): number {
@@ -51,7 +50,6 @@ export const SavingsGoalsSection: React.FC<SavingsGoalsSectionProps> = ({
   onDeleteGoal,
   onAddSavingsTransaction,
   onDeleteSavingsTransaction,
-  onOpenPlanning,
 }) => {
   const lang = data.settings.language;
   const isEn = lang === 'en';
@@ -60,6 +58,7 @@ export const SavingsGoalsSection: React.FC<SavingsGoalsSectionProps> = ({
   const balances = useMemo(() => computeAccountBalances(data), [data]);
   const { savedByGoal, totalSaved } = useMemo(() => computeSavingsSummary(data), [data]);
   const goals = data.savingsGoals || [];
+  const [showAllCompact, setShowAllCompact] = useState(false);
 
   // Goal create modal
   const [goalModalOpen, setGoalModalOpen] = useState(false);
@@ -156,7 +155,8 @@ export const SavingsGoalsSection: React.FC<SavingsGoalsSectionProps> = ({
     [data.savingsTransactions]
   );
 
-  const visibleGoals = variant === 'compact' ? goals.slice(0, 3) : goals;
+  const visibleGoals =
+    variant === 'compact' && !showAllCompact ? goals.slice(0, 3) : goals;
 
   return (
     <section className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-3.5">
@@ -177,13 +177,19 @@ export const SavingsGoalsSection: React.FC<SavingsGoalsSectionProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          {variant === 'compact' && onOpenPlanning && (
+          {variant === 'compact' && goals.length > 3 && (
             <button
               type="button"
-              onClick={onOpenPlanning}
+              onClick={() => setShowAllCompact((p) => !p)}
               className="min-h-[36px] px-2 text-xs font-semibold text-teal-700 dark:text-teal-400 hover:underline whitespace-nowrap"
             >
-              {isEn ? 'Manage' : 'সব দেখুন'}
+              {showAllCompact
+                ? isEn
+                  ? 'Show less'
+                  : 'কম দেখুন'
+                : isEn
+                  ? 'See all'
+                  : 'সব দেখুন'}
             </button>
           )}
           <button

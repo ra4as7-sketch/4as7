@@ -2,8 +2,6 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Check,
-  ChevronLeft,
-  ChevronRight,
   Pencil,
   Plus,
   Repeat,
@@ -27,8 +25,6 @@ import {
   getCategoryLabel,
   getCurrentMonthKey,
   getMonthKeyFromDate,
-  getNextMonthKey,
-  getPrevMonthKey,
   getTodayISO,
   normalizeCategoryId,
   parseNumericInput,
@@ -89,7 +85,6 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
   const currentMonth = getCurrentMonthKey();
   const today = getTodayISO();
 
-  const [selectedMonth, setSelectedMonth] = useState<string>(currentMonth);
   const [activeSubTab, setActiveSubTab] = useState<UpcomingTabView>('pending');
 
   const balances = useMemo(() => computeAccountBalances(data), [data]);
@@ -136,67 +131,113 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
     item: UpcomingItem;
   } | null>(null);
 
-  const isViewingCurrentMonth = selectedMonth === currentMonth;
-  const nextMonthKey = getNextMonthKey(selectedMonth);
-
-  const pendingItems = useMemo(() => {
+  const allPendingItems = useMemo(() => {
     return data.upcoming
-      .filter((u) => {
-        if (u.completed) return false;
-        if (isViewingCurrentMonth) {
-          return u.monthKey <= selectedMonth;
-        }
-        return u.monthKey === selectedMonth;
-      })
+      .filter((u) => !u.completed)
       .sort((a, b) => a.expectedDate.localeCompare(b.expectedDate) || a.createdAt - b.createdAt);
-  }, [data.upcoming, selectedMonth, isViewingCurrentMonth]);
+  }, [data.upcoming]);
+
+  const pendingThisMonthItems = useMemo(
+    () => allPendingItems.filter((u) => u.monthKey <= currentMonth),
+    [allPendingItems, currentMonth]
+  );
+
+  const pendingLaterItems = useMemo(
+    () => allPendingItems.filter((u) => u.monthKey > currentMonth),
+    [allPendingItems, currentMonth]
+  );
+
+  const pendingGroupedByMonth = useMemo(() => {
+    const groupsMap = new Map<
+      string,
+      { monthKey: string; isLater: boolean; subtotal: number; items: UpcomingItem[] }
+    >();
+    for (const item of allPendingItems) {
+      const mk = item.monthKey || getMonthKeyFromDate(item.expectedDate);
+      const existing = groupsMap.get(mk);
+      if (existing) {
+        existing.items.push(item);
+        existing.subtotal = Math.round((existing.subtotal + item.amount) * 100) / 100;
+      } else {
+        groupsMap.set(mk, {
+          monthKey: mk,
+          isLater: mk > currentMonth,
+          subtotal: Math.round(item.amount * 100) / 100,
+          items: [item],
+        });
+      }
+    }
+    return Array.from(groupsMap.values()).sort((a, b) => a.monthKey.localeCompare(b.monthKey));
+  }, [allPendingItems, currentMonth]);
 
   const paidItems = useMemo(() => {
     return data.upcoming
-      .filter((u) => {
-        if (!u.completed) return false;
-        const effectiveMonth = u.paidDate ? getMonthKeyFromDate(u.paidDate) : u.monthKey;
-        return effectiveMonth === selectedMonth || u.monthKey === selectedMonth;
-      })
-      .sort((a, b) =>
-        (b.paidDate || b.expectedDate).localeCompare(a.paidDate || a.expectedDate) ||
-        b.createdAt - a.createdAt
+      .filter((u) => u.completed)
+      .sort(
+        (a, b) =>
+          (b.paidDate || b.expectedDate).localeCompare(a.paidDate || a.expectedDate) ||
+          b.createdAt - a.createdAt
       );
-  }, [data.upcoming, selectedMonth]);
+  }, [data.upcoming]);
 
-  const nextMonthPendingCount = useMemo(
-    () => data.upcoming.filter((u) => !u.completed && u.monthKey === nextMonthKey).length,
-    [data.upcoming, nextMonthKey]
+  const paidGroupedByMonth = useMemo(() => {
+    const groupsMap = new Map<
+      string,
+      { monthKey: string; subtotal: number; items: UpcomingItem[] }
+    >();
+    for (const item of paidItems) {
+      const mk = item.paidDate ? getMonthKeyFromDate(item.paidDate) : item.monthKey;
+      const amt = item.paidAmount ?? item.amount;
+      const existing = groupsMap.get(mk);
+      if (existing) {
+        existing.items.push(item);
+        existing.subtotal = Math.round((existing.subtotal + amt) * 100) / 100;
+      } else {
+        groupsMap.set(mk, {
+          monthKey: mk,
+          subtotal: Math.round(amt * 100) / 100,
+          items: [item],
+        });
+      }
+    }
+    return Array.from(groupsMap.values()).sort((a, b) => b.monthKey.localeCompare(a.monthKey));
+  }, [paidItems]);
+
+  const pendingThisMonthTotal = useMemo(
+    () => Math.round(pendingThisMonthItems.reduce((sum, u) => sum + u.amount, 0) * 100) / 100,
+    [pendingThisMonthItems]
   );
 
-  const pendingTotal = useMemo(
-    () => Math.round(pendingItems.reduce((sum, u) => sum + u.amount, 0) * 100) / 100,
-    [pendingItems]
+  const pendingLaterTotal = useMemo(
+    () => Math.round(pendingLaterItems.reduce((sum, u) => sum + u.amount, 0) * 100) / 100,
+    [pendingLaterItems]
   );
 
-  const paidTotal = useMemo(
+  const paidThisMonthTotal = useMemo(
     () =>
       Math.round(
-        paidItems.reduce((sum, u) => sum + (u.paidAmount ?? u.amount), 0) * 100
+        paidItems
+          .filter(
+            (u) => (u.paidDate ? getMonthKeyFromDate(u.paidDate) : u.monthKey) === currentMonth
+          )
+          .reduce((sum, u) => sum + (u.paidAmount ?? u.amount), 0) * 100
       ) / 100,
-    [paidItems]
+    [paidItems, currentMonth]
   );
 
   const currentAccountSummary = useMemo(() => {
     const availableBalance = balances.bkash + balances.bank + balances.cash;
     return {
       availableBalance,
-      afterUpcoming: availableBalance - pendingTotal,
+      afterUpcoming: availableBalance - pendingThisMonthTotal,
     };
-  }, [balances, pendingTotal]);
+  }, [balances, pendingThisMonthTotal]);
 
   const openAddModal = () => {
     setEditingItem(null);
     setName('');
     setAmountStr('');
-    const defaultDate =
-      selectedMonth === currentMonth ? today : `${selectedMonth}-01`;
-    setExpectedDate(defaultDate);
+    setExpectedDate(today);
     setCategory('bills');
     setNote('');
     setIsRecurring(false);
@@ -280,9 +321,6 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
     }
 
     onSaveUpcoming(payload, editingItem?.id);
-    if (!editingItem && itemMonth !== selectedMonth) {
-      setSelectedMonth(itemMonth);
-    }
     setShowFormModal(false);
     setEditingItem(null);
   };
@@ -365,26 +403,13 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
       {/* Top Month & Summary Card */}
       <section className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-3">
         <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => setSelectedMonth(getPrevMonthKey(selectedMonth))}
-              aria-label={isEn ? 'Previous month' : 'আগের মাস'}
-              className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-            <span className="px-1.5 text-sm font-bold text-slate-900 dark:text-slate-100 whitespace-nowrap">
-              {formatBengaliMonthYear(selectedMonth, lang)}
-            </span>
-            <button
-              type="button"
-              onClick={() => setSelectedMonth(getNextMonthKey(selectedMonth))}
-              aria-label={isEn ? 'Next month' : 'পরের মাস'}
-              className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
+          <div>
+            <p className="text-sm font-bold text-slate-900 dark:text-slate-100">
+              {formatBengaliMonthYear(currentMonth, lang)}
+            </p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              {isEn ? 'Upcoming Expenses' : 'আপকামিং খরচ'}
+            </p>
           </div>
 
           <button
@@ -397,22 +422,29 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
           </button>
         </div>
 
-        <div className="flex items-end justify-between gap-3">
+        <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
               {isEn ? 'Total Pending Upcoming Expenses' : 'মোট বাকি আপকামিং খরচ'}
             </p>
             <p className="mt-0.5 text-2xl sm:text-3xl font-bold text-amber-700 dark:text-amber-400 tabular-nums">
-              {formatTaka(pendingTotal, { lang })}
+              {formatTaka(pendingThisMonthTotal, { lang })}
             </p>
+            {pendingLaterTotal > 0 && (
+              <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                {isEn
+                  ? `Coming in future months: ${formatTaka(pendingLaterTotal, { lang })} (not counted above)`
+                  : `পরে আসছে (ভবিষ্যৎ মাস): ${formatTaka(pendingLaterTotal, { lang })} (এই মাসে ধরা হয়নি)`}
+              </p>
+            )}
           </div>
-          {paidItems.length > 0 && (
+          {paidThisMonthTotal > 0 && (
             <div className="text-right">
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                {isEn ? 'Paid this month' : 'পরিশোধিত'}
+                {isEn ? 'Paid this month' : 'এই মাসে পরিশোধিত'}
               </p>
               <p className="text-sm font-bold text-teal-700 dark:text-teal-400 tabular-nums">
-                {formatTaka(paidTotal, { lang })}
+                {formatTaka(paidThisMonthTotal, { lang })}
               </p>
             </div>
           )}
@@ -429,7 +461,7 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
           </div>
           <div>
             <p className="text-slate-500 dark:text-slate-400">
-              {isEn ? 'Balance After Upcoming' : 'আপকামিং পরিশোধের পর থাকবে'}
+              {isEn ? 'After This Month’s Upcoming' : 'এই মাসের বাকি শোধের পর থাকবে'}
             </p>
             <p
               className={`mt-0.5 text-sm font-bold tabular-nums ${
@@ -462,8 +494,8 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
           }`}
         >
           {isEn
-            ? `Pending (${pendingItems.length})`
-            : `বাকি (${formatDigits(pendingItems.length, lang)})`}
+            ? `Pending (${allPendingItems.length})`
+            : `বাকি (${formatDigits(allPendingItems.length, lang)})`}
         </button>
         <button
           type="button"
@@ -482,261 +514,268 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
         </button>
       </div>
 
-      {/* Pending List View (বাকি) */}
+      {/* Pending List View (বাকি) - Grouped by Month */}
       {activeSubTab === 'pending' && (
-        <section className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-4 space-y-2.5">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-              {isEn ? 'Pending Upcoming Expenses' : 'বাকি আপকামিং খরচ'}
-            </h2>
-            <span className="text-xs text-slate-500 dark:text-slate-400">
-              {isEn ? 'Tick to pay & log' : 'টিক দিলে পরিশোধিত হবে'}
-            </span>
-          </div>
-
-          {pendingItems.length === 0 ? (
-            <div className="py-6 text-center space-y-1.5">
+        <div className="space-y-3">
+          {pendingGroupedByMonth.length === 0 ? (
+            <section className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-6 text-center space-y-1.5">
               <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
                 {isEn ? 'No pending upcoming expenses' : 'কোনো বাকি আপকামিং খরচ নেই'}
               </p>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 {isEn
-                  ? 'Add mess bill, hostel rent, mobile or internet bills in advance.'
-                  : 'মেস বিল, হোস্টেল ভাড়া, মোবাইল বা ইন্টারনেট বিল আগে থেকেই লিখে রাখুন।'}
+                  ? 'Add bills, fees, or future expenses for this month or any future month.'
+                  : 'চলতি মাস বা ভবিষ্যতের যেকোনো মাসের সম্ভাব্য খরচ আগে থেকেই লিখে রাখুন।'}
               </p>
-            </div>
+            </section>
           ) : (
-            <div className="space-y-2">
-              {pendingItems.map((item) => {
-                const status = getDueStatus(item.expectedDate);
-                const rowToneClass =
-                  status.tone === 'overdue'
-                    ? 'border-red-500/45 bg-red-500/5 dark:bg-red-950/20'
-                    : status.tone === 'soon'
-                      ? 'border-amber-500/45 bg-amber-500/5 dark:bg-amber-950/20'
-                      : 'border-slate-100 dark:border-slate-800 bg-slate-50/40 dark:bg-[#0B0F14]/40';
-                const checkBorderClass =
-                  status.tone === 'overdue'
-                    ? 'border-red-600 dark:border-red-400'
-                    : status.tone === 'soon'
-                      ? 'border-amber-600 dark:border-amber-400'
-                      : 'border-teal-700 dark:border-teal-400';
-
-                return (
-                  <div
-                    key={item.id}
-                    className={`rounded-xl border p-3 flex items-start justify-between gap-2 ${rowToneClass}`}
-                  >
-                    <div className="flex items-start gap-2.5 min-w-0">
-                      <button
-                        type="button"
-                        onClick={() => handleTickItem(item)}
-                        aria-label={
-                          isEn
-                            ? `Mark ${item.name} as paid`
-                            : `${item.name} পরিশোধিত হিসেবে চিহ্নিত করুন`
-                        }
-                        className="min-h-[42px] min-w-[42px] -ml-1 -mt-1 flex items-center justify-center rounded-xl hover:bg-slate-200/50 dark:hover:bg-slate-800 shrink-0"
-                      >
-                        <span
-                          className={`w-6 h-6 rounded-lg border-2 ${checkBorderClass} flex items-center justify-center`}
-                        />
-                      </button>
-
-                      <div className="min-w-0 pt-0.5">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <CategoryIcon
-                            categoryId={item.category}
-                            customCategories={data.customCategories}
-                            className="w-4 h-4 shrink-0"
-                          />
-                          <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-                            {item.name}
-                          </p>
-                          {status.badge && (
-                            <span
-                              className={`text-[11px] font-bold whitespace-nowrap ${
-                                status.tone === 'overdue'
-                                  ? 'text-red-600 dark:text-red-400'
-                                  : 'text-amber-700 dark:text-amber-400'
-                              }`}
-                            >
-                              · {status.badge}
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-                          {getCategoryLabel(item.category, lang, data.customCategories)} ·{' '}
-                          <span
-                            className={
-                              status.tone === 'overdue'
-                                ? 'text-red-600 dark:text-red-400 font-semibold'
-                                : status.tone === 'soon'
-                                  ? 'text-amber-700 dark:text-amber-400 font-semibold'
-                                  : ''
-                            }
-                          >
-                            {formatBengaliDate(item.expectedDate, false, lang)}
-                          </span>
-                          {item.isMonthlyRecurring &&
-                            (isEn ? ' · Repeat monthly' : ' · প্রতি মাসে')}
-                        </p>
-                        {item.note && (
-                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-                            {item.note}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-0.5 shrink-0">
-                      <span className="text-sm font-bold text-slate-900 dark:text-slate-100 tabular-nums mr-1">
-                        {formatTaka(item.amount, { lang })}
+            pendingGroupedByMonth.map((group) => (
+              <section
+                key={group.monthKey}
+                className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-4 space-y-2.5"
+              >
+                <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-100 dark:border-slate-800">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+                      {formatBengaliMonthYear(group.monthKey, lang)}
+                    </h2>
+                    {group.isLater && (
+                      <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                        · {isEn ? 'Coming later' : 'পরে আসছে'}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => openEditModal(item)}
-                        aria-label={isEn ? 'Edit upcoming expense' : 'সম্পাদনা'}
-                        className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-slate-400 hover:text-teal-700 dark:hover:text-teal-400"
-                      >
-                        <Pencil className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleRequestDelete(item)}
-                        aria-label={isEn ? 'Delete upcoming expense' : 'মুছুন'}
-                        className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-slate-400 hover:text-red-600 dark:hover:text-red-400"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
+                    )}
                   </div>
-                );
-              })}
-            </div>
-          )}
+                  <span className="text-sm font-bold text-slate-900 dark:text-slate-100 tabular-nums shrink-0">
+                    {formatTaka(group.subtotal, { lang })}
+                  </span>
+                </div>
 
-          {nextMonthPendingCount > 0 && (
-            <button
-              type="button"
-              onClick={() => setSelectedMonth(nextMonthKey)}
-              className="w-full min-h-[40px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 text-xs font-semibold text-teal-700 dark:text-teal-400 flex items-center justify-between hover:bg-slate-100 dark:hover:bg-slate-800/70"
-            >
-              <span>
-                {isEn
-                  ? `${formatBengaliMonthYear(nextMonthKey, lang)}: ${nextMonthPendingCount} pending`
-                  : `${formatBengaliMonthYear(nextMonthKey, lang)}-এ ${formatDigits(nextMonthPendingCount, lang)}টি বাকি খরচ রয়েছে`}
-              </span>
-              <span>{isEn ? 'View →' : 'দেখুন →'}</span>
-            </button>
+                <div className="space-y-2">
+                  {group.items.map((item) => {
+                    const status = getDueStatus(item.expectedDate);
+                    const rowToneClass =
+                      status.tone === 'overdue'
+                        ? 'border-red-500/45 bg-red-500/5 dark:bg-red-950/20'
+                        : status.tone === 'soon'
+                          ? 'border-amber-500/45 bg-amber-500/5 dark:bg-amber-950/20'
+                          : 'border-slate-100 dark:border-slate-800 bg-slate-50/40 dark:bg-[#0B0F14]/40';
+                    const checkBorderClass =
+                      status.tone === 'overdue'
+                        ? 'border-red-600 dark:border-red-400'
+                        : status.tone === 'soon'
+                          ? 'border-amber-600 dark:border-amber-400'
+                          : 'border-teal-700 dark:border-teal-400';
+
+                    return (
+                      <div
+                        key={item.id}
+                        className={`rounded-xl border p-3 flex items-start justify-between gap-2 ${rowToneClass}`}
+                      >
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <button
+                            type="button"
+                            onClick={() => handleTickItem(item)}
+                            aria-label={
+                              isEn
+                                ? `Mark ${item.name} as paid`
+                                : `${item.name} পরিশোধিত হিসেবে চিহ্নিত করুন`
+                            }
+                            className="min-h-[42px] min-w-[42px] -ml-1 -mt-1 flex items-center justify-center rounded-xl hover:bg-slate-200/50 dark:hover:bg-slate-800 shrink-0"
+                          >
+                            <span
+                              className={`w-6 h-6 rounded-lg border-2 ${checkBorderClass} flex items-center justify-center`}
+                            />
+                          </button>
+
+                          <div className="min-w-0 pt-0.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <CategoryIcon
+                                categoryId={item.category}
+                                customCategories={data.customCategories}
+                                className="w-4 h-4 shrink-0"
+                              />
+                              <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                {item.name}
+                              </p>
+                              {status.badge && (
+                                <span
+                                  className={`text-[11px] font-bold whitespace-nowrap ${
+                                    status.tone === 'overdue'
+                                      ? 'text-red-600 dark:text-red-400'
+                                      : 'text-amber-700 dark:text-amber-400'
+                                  }`}
+                                >
+                                  · {status.badge}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                              {getCategoryLabel(item.category, lang, data.customCategories)} ·{' '}
+                              <span
+                                className={
+                                  status.tone === 'overdue'
+                                    ? 'text-red-600 dark:text-red-400 font-semibold'
+                                    : status.tone === 'soon'
+                                      ? 'text-amber-700 dark:text-amber-400 font-semibold'
+                                      : ''
+                                }
+                              >
+                                {formatBengaliDate(item.expectedDate, true, lang)}
+                              </span>
+                              {item.isMonthlyRecurring &&
+                                (isEn ? ' · Repeat monthly' : ' · প্রতি মাসে')}
+                            </p>
+                            {item.note && (
+                              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                                {item.note}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          <span className="text-sm font-bold text-slate-900 dark:text-slate-100 tabular-nums mr-1">
+                            {formatTaka(item.amount, { lang })}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(item)}
+                            aria-label={isEn ? 'Edit upcoming expense' : 'সম্পাদনা'}
+                            className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-slate-400 hover:text-teal-700 dark:hover:text-teal-400"
+                          >
+                            <Pencil className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleRequestDelete(item)}
+                            aria-label={isEn ? 'Delete upcoming expense' : 'মুছুন'}
+                            className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-slate-400 hover:text-red-600 dark:hover:text-red-400"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            ))
           )}
-        </section>
+        </div>
       )}
 
       {/* Paid List View (পরিশোধিত) */}
       {activeSubTab === 'paid' && (
-        <section className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-4 space-y-2">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-bold text-slate-800 dark:text-slate-200">
-              {isEn ? 'Paid (Added to Daily Expenses)' : 'পরিশোধিত (দৈনিক খরচে যুক্ত)'}
-            </h2>
-            <span className="text-xs text-slate-500 dark:text-slate-400">
-              {isEn ? 'Untick to undo' : 'আনটিক করলে ফিরিয়ে নেওয়া যাবে'}
-            </span>
-          </div>
-
-          {paidItems.length === 0 ? (
-            <p className="text-xs text-slate-500 dark:text-slate-400 py-6 text-center">
-              {isEn
-                ? 'No paid upcoming expenses in this month yet.'
-                : 'এই মাসে এখনো কোনো আপকামিং খরচ পরিশোধিত হয়নি।'}
-            </p>
+        <div className="space-y-3">
+          {paidGroupedByMonth.length === 0 ? (
+            <section className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-6 text-center">
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {isEn
+                  ? 'No paid upcoming expenses yet.'
+                  : 'এখনো কোনো আপকামিং খরচ পরিশোধিত হয়নি।'}
+              </p>
+            </section>
           ) : (
-            <div className="divide-y divide-slate-100 dark:divide-slate-800">
-              {paidItems.map((item) => {
-                const actualPaidAmt = item.paidAmount ?? item.amount;
-                const effectivePaidDate = item.paidDate || item.expectedDate;
-                return (
-                  <div
-                    key={item.id}
-                    className="py-3 flex items-start justify-between gap-2.5"
-                  >
-                    <div className="flex items-start gap-2.5 min-w-0">
-                      <button
-                        type="button"
-                        onClick={() => handleTickItem(item)}
-                        aria-label={
-                          isEn
-                            ? `Undo ${item.name}`
-                            : `${item.name} অপরিশোধিত অবস্থায় ফেরান`
-                        }
-                        className="min-h-[40px] min-w-[40px] -ml-1 -mt-0.5 flex items-center justify-center rounded-xl shrink-0"
+            paidGroupedByMonth.map((group) => (
+              <section
+                key={group.monthKey}
+                className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-4 space-y-2"
+              >
+                <div className="flex items-center justify-between pb-1.5 border-b border-slate-100 dark:border-slate-800">
+                  <h2 className="text-sm font-bold text-slate-800 dark:text-slate-200">
+                    {formatBengaliMonthYear(group.monthKey, lang)}
+                  </h2>
+                  <span className="text-sm font-bold text-teal-700 dark:text-teal-400 tabular-nums">
+                    {formatTaka(group.subtotal, { lang })}
+                  </span>
+                </div>
+                <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {group.items.map((item) => {
+                    const actualPaidAmt = item.paidAmount ?? item.amount;
+                    const effectivePaidDate = item.paidDate || item.expectedDate;
+                    return (
+                      <div
+                        key={item.id}
+                        className="py-3 flex items-start justify-between gap-2.5"
                       >
-                        <span className="w-6 h-6 rounded-lg bg-teal-700 dark:bg-teal-600 text-white flex items-center justify-center">
-                          <Check className="w-4 h-4" />
-                        </span>
-                      </button>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <CategoryIcon
-                            categoryId={item.category}
-                            customCategories={data.customCategories}
-                            className="w-4 h-4 shrink-0 opacity-75"
-                          />
-                          <p className="text-sm font-medium text-slate-600 dark:text-slate-300 line-through truncate">
-                            {item.name}
-                          </p>
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <button
+                            type="button"
+                            onClick={() => handleTickItem(item)}
+                            aria-label={
+                              isEn
+                                ? `Undo ${item.name}`
+                                : `${item.name} অপরিশোধিত অবস্থায় ফেরান`
+                            }
+                            className="min-h-[40px] min-w-[40px] -ml-1 -mt-0.5 flex items-center justify-center rounded-xl shrink-0"
+                          >
+                            <span className="w-6 h-6 rounded-lg bg-teal-700 dark:bg-teal-600 text-white flex items-center justify-center">
+                              <Check className="w-4 h-4" />
+                            </span>
+                          </button>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <CategoryIcon
+                                categoryId={item.category}
+                                customCategories={data.customCategories}
+                                className="w-4 h-4 shrink-0 opacity-75"
+                              />
+                              <p className="text-sm font-medium text-slate-600 dark:text-slate-300 line-through truncate">
+                                {item.name}
+                              </p>
+                            </div>
+                            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                              {getCategoryLabel(item.category, lang, data.customCategories)} ·{' '}
+                              {isEn ? 'Paid: ' : 'পরিশোধ: '}
+                              {formatBengaliDate(effectivePaidDate, true, lang)}
+                              {item.paidAccount
+                                ? ` · ${getAccountLabel(item.paidAccount, lang)}`
+                                : ''}
+                            </p>
+                            {item.note && (
+                              <p className="text-xs text-slate-400 dark:text-slate-500 truncate">
+                                {item.note}
+                              </p>
+                            )}
+                          </div>
                         </div>
-                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                          {getCategoryLabel(item.category, lang, data.customCategories)} ·{' '}
-                          {isEn ? 'Paid ' : 'পরিশোধ: '}
-                          {formatBengaliDate(effectivePaidDate, false, lang)}
-                          {item.paidAccount
-                            ? ` · ${getAccountLabel(item.paidAccount, lang)}`
-                            : ''}
-                        </p>
-                        {item.note && (
-                          <p className="text-xs text-slate-400 dark:text-slate-500 truncate">
-                            {item.note}
-                          </p>
-                        )}
-                      </div>
-                    </div>
 
-                    <div className="flex items-center gap-0.5 shrink-0">
-                      <div className="text-right mr-1">
-                        <span className="block text-sm font-semibold text-slate-700 dark:text-slate-200 tabular-nums">
-                          {formatTaka(actualPaidAmt, { lang })}
-                        </span>
-                        {actualPaidAmt !== item.amount && (
-                          <span className="block text-[10px] text-slate-400 line-through tabular-nums">
-                            {formatTaka(item.amount, { lang })}
-                          </span>
-                        )}
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          <div className="text-right mr-1">
+                            <span className="block text-sm font-semibold text-slate-700 dark:text-slate-200 tabular-nums">
+                              {formatTaka(actualPaidAmt, { lang })}
+                            </span>
+                            {actualPaidAmt !== item.amount && (
+                              <span className="block text-[10px] text-slate-400 line-through tabular-nums">
+                                {formatTaka(item.amount, { lang })}
+                              </span>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(item)}
+                            aria-label={isEn ? 'Edit paid upcoming expense' : 'সম্পাদনা'}
+                            className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-slate-400 hover:text-teal-700 dark:hover:text-teal-400"
+                          >
+                            <Pencil className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleRequestDelete(item)}
+                            aria-label={isEn ? 'Delete paid upcoming expense' : 'মুছুন'}
+                            className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-slate-400 hover:text-red-600"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => openEditModal(item)}
-                        aria-label={isEn ? 'Edit paid upcoming expense' : 'সম্পাদনা'}
-                        className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-slate-400 hover:text-teal-700 dark:hover:text-teal-400"
-                      >
-                        <Pencil className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleRequestDelete(item)}
-                        aria-label={isEn ? 'Delete paid upcoming expense' : 'মুছুন'}
-                        className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-slate-400 hover:text-red-600"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+                    );
+                  })}
+                </div>
+              </section>
+            ))
           )}
-        </section>
+        </div>
       )}
 
       {/* Monthly Recurring Templates */}

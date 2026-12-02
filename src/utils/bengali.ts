@@ -304,12 +304,25 @@ export function computeAccountBalances(data: HisabData): Record<AccountId, numbe
     }
   }
 
+  // Separated Bazar Wallet ("টাকা আলাদা করুন"): temporarily moves budget out of chosen cash account until Bazar trip finishes
+  if (data.bazarBudget?.walletSeparated && data.bazarBudget.tripBudget > 0) {
+    const bAcc = data.bazarBudget.account || 'cash';
+    balances[bAcc] -= data.bazarBudget.tripBudget;
+  }
+
   balances.loan =
     Math.round(
       (computeLoanTotals(data).totalOutstanding + computeUnsettledLoanDebtsTotal(data)) * 100
     ) / 100;
 
   return balances;
+}
+
+export function computeBazarWalletBalance(data: HisabData): number {
+  if (data.bazarBudget?.walletSeparated && data.bazarBudget.tripBudget > 0) {
+    return Math.round(data.bazarBudget.tripBudget * 100) / 100;
+  }
+  return 0;
 }
 
 export function computeSavingsSummary(data: HisabData): {

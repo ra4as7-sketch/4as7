@@ -2,9 +2,9 @@ import React from 'react';
 import {
   BarChart3,
   CalendarClock,
-  Compass,
   Home,
   ReceiptText,
+  ShoppingBasket,
   Users,
 } from 'lucide-react';
 import { Language, TabId } from '../types';
@@ -24,7 +24,7 @@ export const NAV_ITEMS: {
   { id: 'home', labelBn: 'হোম', labelEn: 'Home', Icon: Home },
   { id: 'expenses', labelBn: 'খরচ', labelEn: 'Expenses', Icon: ReceiptText },
   { id: 'upcoming', labelBn: 'আপকামিং', labelEn: 'Upcoming', Icon: CalendarClock },
-  { id: 'planning', labelBn: 'পরিকল্পনা', labelEn: 'Planning', Icon: Compass },
+  { id: 'bazar', labelBn: 'বাজার', labelEn: 'Bazar', Icon: ShoppingBasket },
   { id: 'debts', labelBn: 'দেনা-পাওনা', labelEn: 'Debts', Icon: Users },
   { id: 'reports', labelBn: 'রিপোর্ট', labelEn: 'Reports', Icon: BarChart3 },
 ];

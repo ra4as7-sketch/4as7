@@ -249,6 +249,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
     );
     const isLoanLinked = Boolean(!isLoanRepayTag && exp.account === 'loan');
     const isFromUpcoming = Boolean(exp.linkedUpcomingId);
+    const isFromBazar = Boolean(exp.linkedBazarTripId);
     const timeStr = formatBengaliTime(exp.createdAt, lang);
     return (
       <div key={exp.id} className="py-3 flex items-center justify-between gap-3">
@@ -266,6 +267,11 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
               {isFromUpcoming && (
                 <span className="text-[11px] font-semibold text-teal-700 dark:text-teal-400 shrink-0">
                   · {isEn ? 'From Upcoming' : 'আপকামিং থেকে'}
+                </span>
+              )}
+              {isFromBazar && (
+                <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 shrink-0">
+                  · {isEn ? 'Bazar' : 'বাজার'}
                 </span>
               )}
               {isDebtLinked && (

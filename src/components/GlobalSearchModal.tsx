@@ -12,7 +12,7 @@ import {
 } from '../utils/bengali';
 import { getIncomeSourceLabel, INCOME_SOURCES } from '../utils/categories';
 
-type SearchRecordType = 'all' | 'expense' | 'income' | 'transfer' | 'savings' | 'debt' | 'loan';
+type SearchRecordType = 'all' | 'expense' | 'income' | 'transfer' | 'savings' | 'debt' | 'loan' | 'bazar';
 
 interface GlobalSearchModalProps {
   isOpen: boolean;
@@ -174,6 +174,22 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
       });
     }
 
+    for (const rec of data.bazarPurchaseLog || []) {
+      const title = isEn ? rec.nameEn || rec.name : rec.nameBn || rec.name;
+      hits.push({
+        id: `bazar-${rec.id}`,
+        type: 'bazar',
+        date: rec.date,
+        createdAt: rec.createdAt,
+        title: rec.varietyNote ? `${title} (${rec.varietyNote})` : title,
+        subtitle: `${rec.quantity} ${rec.unit}${rec.shopName ? ` · ${rec.shopName}` : ''}`,
+        amount: rec.totalPrice,
+        typeLabel: isEn ? 'Bazar' : 'বাজার',
+        badgeColor: 'text-emerald-700 dark:text-emerald-400',
+        searchTokens: `${rec.name} ${rec.nameBn || ''} ${rec.nameEn || ''} ${rec.varietyNote || ''} ${rec.shopName || ''} bazar বাজার ${rec.totalPrice}`.toLowerCase(),
+      });
+    }
+
     return hits.sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
   }, [data, lang, isEn]);
 
@@ -256,6 +272,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
               <option value="savings">{isEn ? 'Savings' : 'সঞ্চয়'}</option>
               <option value="debt">{isEn ? 'Debts' : 'দেনা-পাওনা'}</option>
               <option value="loan">{isEn ? 'Loans' : 'ঋণ'}</option>
+              <option value="bazar">{isEn ? 'Bazar' : 'বাজার'}</option>
             </select>
 
             <input

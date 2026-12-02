@@ -100,13 +100,32 @@ export function createEmptyData(): HisabData {
     expenses: [],
     upcoming: [],
     recurringTemplates: [],
-    nextMonthPlans: {},
     friends: [],
     debtTransactions: [],
     customCategories: [],
     expenseTemplates: [],
     savingsGoals: [],
     savingsTransactions: [],
+    bazarList: [],
+    bazarBudget: {
+      tripBudget: 0,
+      note: '',
+      account: 'cash',
+      walletSeparated: false,
+      categoryBudgets: {},
+    },
+    bazarPurchaseLog: [],
+    bazarHistory: [],
+    bazarTemplates: [],
+    bazarMonthlyBudgets: {},
+    bazarItemMeta: {},
+    bazarCustomNodes: {
+      customL1: [],
+      customL2: [],
+      customL3: [],
+      renamedNodes: {},
+      hiddenNodeIds: [],
+    },
     settings,
   };
 }
@@ -299,19 +318,19 @@ export function createSampleData(existingSettings?: AppSettings): HisabData {
       completed: false,
       createdAt: Date.now() - 86400000,
     },
+    {
+      id: generateId(),
+      name: isEn ? 'Exam Form Fee' : 'পরীক্ষার ফর্ম ফিলাপ',
+      amount: 1200,
+      expectedDate: `${nextMonth}-05`,
+      category: 'exam_fee',
+      note: '',
+      isMonthlyRecurring: false,
+      monthKey: nextMonth,
+      completed: false,
+      createdAt: Date.now() - 86400000,
+    },
   ];
-
-  base.nextMonthPlans[nextMonth] = {
-    budget: 19000,
-    plannedItems: [
-      {
-        id: generateId(),
-        name: isEn ? 'Winter Jacket' : 'শীতের পোশাক',
-        category: 'clothes',
-        estimatedAmount: 2500,
-      },
-    ],
-  };
 
   const friend1 = generateId();
   const friend2 = generateId();
@@ -458,7 +477,6 @@ export function applyMonthRollover(data: HisabData): HisabData {
     ...data,
     months: { ...data.months },
     upcoming: [...data.upcoming],
-    nextMonthPlans: { ...data.nextMonthPlans },
   };
 
   let cursor = data.lastActiveMonth;
@@ -466,12 +484,11 @@ export function applyMonthRollover(data: HisabData): HisabData {
   while (cursor < currentMonth && guard < 24) {
     guard++;
     const nextM = getNextMonthKey(cursor);
-    const plan = updated.nextMonthPlans[nextM];
     const prevRecord = updated.months[cursor] || createEmptyMonthRecord();
 
     if (!updated.months[nextM]) {
       updated.months[nextM] = {
-        budget: plan && plan.budget > 0 ? plan.budget : prevRecord.budget,
+        budget: prevRecord.budget,
         categoryBudgets: { ...prevRecord.categoryBudgets },
       };
     }
@@ -496,25 +513,6 @@ export function applyMonthRollover(data: HisabData): HisabData {
         };
         updated.upcoming.push(item);
         existingNames.add(tpl.name.trim().toLowerCase());
-      }
-    }
-
-    if (plan && plan.plannedItems.length > 0) {
-      for (const pItem of plan.plannedItems) {
-        if (!existingNames.has(pItem.name.trim())) {
-          updated.upcoming.push({
-            id: generateId(),
-            name: pItem.name,
-            amount: pItem.estimatedAmount,
-            expectedDate: `${nextM}-01`,
-            category: normalizeCategoryId(pItem.category),
-            isMonthlyRecurring: false,
-            monthKey: nextM,
-            completed: false,
-            createdAt: Date.now(),
-          });
-          existingNames.add(pItem.name.trim());
-        }
       }
     }
 
@@ -571,21 +569,45 @@ function normalizeLoadedData(raw: Partial<HisabData>): HisabData {
     }
   }
 
-  const nextMonthPlans: HisabData['nextMonthPlans'] = {};
-  if (raw.nextMonthPlans && typeof raw.nextMonthPlans === 'object') {
-    for (const [mk, plan] of Object.entries(raw.nextMonthPlans)) {
-      if (!plan) continue;
-      nextMonthPlans[mk] = {
-        budget: Number(plan.budget) || 0,
-        plannedItems: Array.isArray(plan.plannedItems)
-          ? plan.plannedItems.map((pi) => ({
-              ...pi,
-              category: normalizeCategoryId(pi.category),
-            }))
-          : [],
-      };
+  // Normalize Bazar trip budget
+  const rawBB = raw.bazarBudget;
+  const bazarCategoryBudgets: Record<string, number> = {};
+  if (rawBB?.categoryBudgets && typeof rawBB.categoryBudgets === 'object') {
+    for (const [k, v] of Object.entries(rawBB.categoryBudgets)) {
+      const n = Number(v);
+      if (Number.isFinite(n) && n >= 0) bazarCategoryBudgets[k] = n;
     }
   }
+  const bazarBudget: HisabData['bazarBudget'] = {
+    tripBudget:
+      rawBB && Number.isFinite(Number(rawBB.tripBudget)) && Number(rawBB.tripBudget) >= 0
+        ? Number(rawBB.tripBudget)
+        : 0,
+    note: typeof rawBB?.note === 'string' ? rawBB.note : '',
+    account: isValidCashAccount(rawBB?.account) ? rawBB.account : 'cash',
+    walletSeparated: Boolean(rawBB?.walletSeparated),
+    categoryBudgets: bazarCategoryBudgets,
+  };
+
+  const bazarMonthlyBudgets: Record<string, number> = {};
+  if (raw.bazarMonthlyBudgets && typeof raw.bazarMonthlyBudgets === 'object') {
+    for (const [k, v] of Object.entries(raw.bazarMonthlyBudgets)) {
+      const n = Number(v);
+      if (Number.isFinite(n) && n >= 0) bazarMonthlyBudgets[k] = n;
+    }
+  }
+
+  const rawCustom = raw.bazarCustomNodes;
+  const bazarCustomNodes: HisabData['bazarCustomNodes'] = {
+    customL1: Array.isArray(rawCustom?.customL1) ? rawCustom.customL1 : [],
+    customL2: Array.isArray(rawCustom?.customL2) ? rawCustom.customL2 : [],
+    customL3: Array.isArray(rawCustom?.customL3) ? rawCustom.customL3 : [],
+    renamedNodes:
+      rawCustom?.renamedNodes && typeof rawCustom.renamedNodes === 'object'
+        ? rawCustom.renamedNodes
+        : {},
+    hiddenNodeIds: Array.isArray(rawCustom?.hiddenNodeIds) ? rawCustom.hiddenNodeIds : [],
+  };
 
   const customCategories: CustomCategory[] = Array.isArray(raw.customCategories)
     ? raw.customCategories
@@ -683,7 +705,6 @@ function normalizeLoadedData(raw: Partial<HisabData>): HisabData {
           category: normalizeCategoryId(r.category),
         }))
       : [],
-    nextMonthPlans,
     friends: Array.isArray(raw.friends) ? raw.friends : [],
     debtTransactions: Array.isArray(raw.debtTransactions)
       ? raw.debtTransactions.map((t) => {
@@ -738,6 +759,15 @@ function normalizeLoadedData(raw: Partial<HisabData>): HisabData {
     expenseTemplates,
     savingsGoals,
     savingsTransactions,
+    bazarList: Array.isArray(raw.bazarList) ? raw.bazarList : [],
+    bazarBudget,
+    bazarPurchaseLog: Array.isArray(raw.bazarPurchaseLog) ? raw.bazarPurchaseLog : [],
+    bazarHistory: Array.isArray(raw.bazarHistory) ? raw.bazarHistory : [],
+    bazarTemplates: Array.isArray(raw.bazarTemplates) ? raw.bazarTemplates : [],
+    bazarMonthlyBudgets,
+    bazarItemMeta:
+      raw.bazarItemMeta && typeof raw.bazarItemMeta === 'object' ? raw.bazarItemMeta : {},
+    bazarCustomNodes,
     settings: {
       theme:
         raw.settings?.theme === 'dark'
