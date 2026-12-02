@@ -49,6 +49,7 @@ export interface ExpenseEntry {
   linkedDebtSettlementId?: string;
   linkedLoanId?: string;
   linkedLoanRepaymentId?: string;
+  linkedUpcomingId?: string;
 }
 
 export interface ExpenseTemplate {
@@ -130,9 +131,14 @@ export interface UpcomingItem {
   amount: number;
   expectedDate: string; // YYYY-MM-DD
   category: ExpenseCategory;
+  note?: string;
   isMonthlyRecurring: boolean;
   monthKey: string; // YYYY-MM
   completed: boolean;
+  paidDate?: string; // YYYY-MM-DD
+  paidAmount?: number;
+  paidAccount?: AccountId;
+  nextRecurringItemId?: string;
   convertedExpenseId?: string;
   convertedDebtTxId?: string;
   createdAt: number;

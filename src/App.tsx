@@ -36,8 +36,10 @@ import {
   generateId,
   getCategoryLabel,
   getCurrentMonthKey,
+  getDaysInMonth,
   getDebtTxExpensePortion,
   getMonthKeyFromDate,
+  getNextMonthKey,
   getTodayISO,
   normalizeCategoryId,
 } from './utils/bengali';
@@ -716,6 +718,7 @@ export default function App() {
       let nextLoans = [...(prev.loans || [])];
       let nextRepayments = [...(prev.loanRepayments || [])];
       let nextDebtTxs = [...prev.debtTransactions];
+      let nextUpcoming = [...prev.upcoming];
       let nextExpenses = editId
         ? prev.expenses.map((e) =>
             e.id === editId
@@ -729,6 +732,7 @@ export default function App() {
                   linkedLoanId: existingExp?.linkedLoanRepaymentId
                     ? existingExp.linkedLoanId
                     : undefined,
+                  linkedUpcomingId: existingExp?.linkedUpcomingId,
                 }
               : e
           )
@@ -740,6 +744,19 @@ export default function App() {
               createdAt: now,
             },
           ];
+      if (editId && existingExp?.linkedUpcomingId) {
+        nextUpcoming = nextUpcoming.map((u) =>
+          u.id === existingExp.linkedUpcomingId
+            ? {
+                ...u,
+                paidAmount: entry.amount,
+                paidDate: entry.date,
+                paidAccount: entry.account,
+                category: entry.category,
+              }
+            : u
+        );
+      }
       let linkedLoanId = existingExp?.linkedLoanId;
 
       if (editId) {
@@ -853,6 +870,7 @@ export default function App() {
         loanRepayments: nextRepayments,
         expenses: nextExpenses,
         debtTransactions: nextDebtTxs,
+        upcoming: nextUpcoming,
         expenseTemplates: nextTemplates,
         settings: {
           ...prev.settings,
@@ -879,7 +897,8 @@ export default function App() {
         !deletedExp.linkedDebtTxId &&
         !deletedExp.linkedDebtSettlementId &&
         !deletedExp.linkedLoanId &&
-        !deletedExp.linkedLoanRepaymentId
+        !deletedExp.linkedLoanRepaymentId &&
+        !deletedExp.linkedUpcomingId
     );
 
     updateData((prev) => {
@@ -887,6 +906,7 @@ export default function App() {
       const linkedTxId = targetExp?.linkedDebtTxId;
       const linkedSettlementId = targetExp?.linkedDebtSettlementId;
       const linkedRepayId = targetExp?.linkedLoanRepaymentId;
+      const linkedUpcomingId = targetExp?.linkedUpcomingId;
       const autoLoanIds = new Set(
         (prev.loans || []).filter((l) => l.linkedExpenseId === id).map((l) => l.id)
       );
@@ -917,10 +937,24 @@ export default function App() {
         );
       }
 
+      const nextUpcoming = prev.upcoming.map((u) =>
+        u.id === linkedUpcomingId || u.convertedExpenseId === id
+          ? {
+              ...u,
+              completed: false,
+              convertedExpenseId: undefined,
+              paidDate: undefined,
+              paidAmount: undefined,
+              paidAccount: undefined,
+            }
+          : u
+      );
+
       return {
         ...prev,
         expenses: nextExpenses,
         debtTransactions: nextDebtTxs,
+        upcoming: nextUpcoming,
         loans: (prev.loans || []).filter((l) => l.linkedExpenseId !== id),
         loanRepayments: (prev.loanRepayments || []).filter(
           (r) =>
@@ -946,14 +980,18 @@ export default function App() {
     }
   };
 
-  const handleAddUpcoming = (item: Omit<UpcomingItem, 'id' | 'createdAt' | 'completed'>) => {
-    const newItem: UpcomingItem = {
-      ...item,
-      id: generateId(),
-      completed: false,
-      createdAt: Date.now(),
-    };
+  const handleSaveUpcoming = (
+    item: Omit<UpcomingItem, 'id' | 'createdAt' | 'completed'>,
+    editId?: string,
+    paidUpdates?: {
+      paidAmount?: number;
+      paidDate?: string;
+      paidAccount?: CashAccountId;
+    }
+  ) => {
     updateData((prev) => {
+      const now = Date.now();
+      const existing = editId ? prev.upcoming.find((u) => u.id === editId) : undefined;
       const nextTemplates = [...prev.recurringTemplates];
       if (item.isMonthlyRecurring) {
         const exists = nextTemplates.some(
@@ -969,6 +1007,65 @@ export default function App() {
           });
         }
       }
+
+      if (editId && existing) {
+        const updatedPaidAmt =
+          existing.completed && paidUpdates?.paidAmount !== undefined
+            ? Math.round(paidUpdates.paidAmount * 100) / 100
+            : existing.paidAmount;
+        const updatedPaidDate =
+          existing.completed && paidUpdates?.paidDate
+            ? paidUpdates.paidDate
+            : existing.paidDate;
+        const updatedPaidAcc =
+          existing.completed && paidUpdates?.paidAccount
+            ? paidUpdates.paidAccount
+            : existing.paidAccount;
+
+        const updatedItem: UpcomingItem = {
+          ...existing,
+          ...item,
+          id: editId,
+          completed: existing.completed,
+          createdAt: existing.createdAt,
+          paidAmount: updatedPaidAmt,
+          paidDate: updatedPaidDate,
+          paidAccount: updatedPaidAcc,
+        };
+
+        const noteText = updatedItem.note?.trim()
+          ? `${updatedItem.name} (${updatedItem.note.trim()})`
+          : updatedItem.name;
+
+        const nextExpenses = existing.completed
+          ? prev.expenses.map((e) =>
+              e.id === existing.convertedExpenseId || e.linkedUpcomingId === editId
+                ? {
+                    ...e,
+                    amount: updatedPaidAmt ?? updatedItem.amount,
+                    category: updatedItem.category,
+                    account: updatedPaidAcc || e.account,
+                    date: updatedPaidDate || e.date,
+                    note: noteText,
+                  }
+                : e
+            )
+          : prev.expenses;
+
+        return {
+          ...prev,
+          upcoming: prev.upcoming.map((u) => (u.id === editId ? updatedItem : u)),
+          expenses: nextExpenses,
+          recurringTemplates: nextTemplates,
+        };
+      }
+
+      const newItem: UpcomingItem = {
+        ...item,
+        id: generateId(),
+        completed: false,
+        createdAt: now,
+      };
       return {
         ...prev,
         upcoming: [...prev.upcoming, newItem],
@@ -976,17 +1073,23 @@ export default function App() {
         settings: { ...prev.settings, onboardingDismissed: true },
       };
     });
-    notify(isEn ? 'Upcoming expense added' : 'আপকামিং খরচ যোগ হয়েছে');
+    notify(
+      editId
+        ? isEn
+          ? 'Upcoming expense updated'
+          : 'আপকামিং খরচ আপডেট হয়েছে'
+        : isEn
+          ? 'Upcoming expense added'
+          : 'আপকামিং খরচ যোগ হয়েছে'
+    );
   };
 
   const handleToggleUpcomingComplete = (
     id: string,
-    account?: AccountId,
-    loanOptions?: {
-      friendId?: string;
-      friendName?: string;
-      loanAmount?: number;
-      extraCashAccount?: CashAccountId;
+    params?: {
+      account?: CashAccountId;
+      amount?: number;
+      date?: string;
     }
   ) => {
     const today = getTodayISO();
@@ -996,85 +1099,98 @@ export default function App() {
       if (!target) return prev;
 
       if (!target.completed) {
-        const usedAcc: AccountId = account || prev.settings.lastUsedAccount || 'cash';
+        const usedAcc: CashAccountId =
+          params?.account || prev.settings.lastUsedAccount || 'cash';
+        const paidAmt = Math.round((params?.amount ?? target.amount) * 100) / 100;
+        const paidDate = params?.date || today;
         const now = Date.now();
-
-        if (usedAcc === 'loan') {
-          const { friendId, nextFriends } = resolveOrCreateFriend(prev.friends, loanOptions);
-          const debtTxId = generateId();
-          const expPortion = Math.round(target.amount * 100) / 100;
-          const loanAmt = Math.max(
-            expPortion,
-            Math.round((loanOptions?.loanAmount ?? expPortion) * 100) / 100
-          );
-          const extraCash = Math.max(0, Math.round((loanAmt - expPortion) * 100) / 100);
-          const extraAcc: CashAccountId | undefined =
-            extraCash > 0
-              ? loanOptions?.extraCashAccount || prev.settings.lastUsedAccount || 'cash'
-              : undefined;
-
-          const newDebtTx: DebtTransaction = {
-            id: debtTxId,
-            friendId,
-            type: 'took',
-            amount: loanAmt,
-            expensePortion: expPortion,
-            extraCashAmount: extraCash,
-            extraCashAccount: extraAcc,
-            account: extraAcc || prev.settings.lastUsedAccount || 'cash',
-            date: today,
-            note: target.name,
-            createdAt: now,
-            isLoanExpense: true,
-            expenseCategory: target.category,
-            settlements: [],
-          };
-          msg =
-            extraCash > 0
-              ? isEn
-                ? `${target.name} saved as loan expense & extra cash added to account`
-                : `${target.name} ঋণে করা খরচে যুক্ত হয়েছে এবং অতিরিক্ত নগদ অ্যাকাউন্টে যোগ হয়েছে`
-              : isEn
-                ? `${target.name} saved in Debts as borrowed expense`
-                : `${target.name} ঋণে করা খরচে যুক্ত হয়েছে`;
-          return {
-            ...prev,
-            friends: nextFriends,
-            debtTransactions: [...prev.debtTransactions, newDebtTx],
-            upcoming: prev.upcoming.map((u) =>
-              u.id === id ? { ...u, completed: true, convertedDebtTxId: debtTxId } : u
-            ),
-          };
-        }
-
         const expenseId = generateId();
+        const expenseNote = target.note?.trim()
+          ? `${target.name} (${target.note.trim()})`
+          : target.name;
+
         const newExpense: ExpenseEntry = {
           id: expenseId,
-          amount: target.amount,
+          amount: paidAmt,
           category: target.category,
           account: usedAcc,
-          date: today,
-          note: target.name,
+          date: paidDate,
+          note: expenseNote,
           createdAt: now,
+          linkedUpcomingId: target.id,
         };
-        msg = isEn
-          ? `${target.name} added to daily expenses`
-          : `${target.name} দৈনিক খরচে যুক্ত হয়েছে`;
+
+        let nextRecurringId = target.nextRecurringItemId;
+        let nextMonthNewItem: UpcomingItem | null = null;
+        if (target.isMonthlyRecurring) {
+          const nextMonth = getNextMonthKey(target.monthKey);
+          const alreadyExists = prev.upcoming.some(
+            (u) =>
+              u.id === target.nextRecurringItemId ||
+              (u.monthKey === nextMonth &&
+                u.name.trim().toLowerCase() === target.name.trim().toLowerCase())
+          );
+          if (!alreadyExists) {
+            const rawDay = Number(target.expectedDate.slice(8, 10)) || 1;
+            const maxDay = getDaysInMonth(nextMonth);
+            const clampedDay = String(Math.min(maxDay, Math.max(1, rawDay))).padStart(2, '0');
+            nextRecurringId = generateId();
+            nextMonthNewItem = {
+              id: nextRecurringId,
+              name: target.name,
+              amount: target.amount,
+              expectedDate: `${nextMonth}-${clampedDay}`,
+              category: target.category,
+              note: target.note || '',
+              isMonthlyRecurring: true,
+              monthKey: nextMonth,
+              completed: false,
+              createdAt: now + 1,
+            };
+          }
+        }
+
+        msg = nextMonthNewItem
+          ? isEn
+            ? `${target.name} marked paid & added for next month`
+            : `${target.name} দৈনিক খরচে যুক্ত হয়েছে এবং পরের মাসের আইটেম তৈরি হয়েছে`
+          : isEn
+            ? `${target.name} added to daily expenses`
+            : `${target.name} দৈনিক খরচে যুক্ত হয়েছে`;
+
+        const updatedUpcoming = prev.upcoming.map((u) =>
+          u.id === id
+            ? {
+                ...u,
+                completed: true,
+                paidDate,
+                paidAmount: paidAmt,
+                paidAccount: usedAcc,
+                convertedExpenseId: expenseId,
+                nextRecurringItemId: nextRecurringId,
+              }
+            : u
+        );
+        if (nextMonthNewItem) {
+          updatedUpcoming.push(nextMonthNewItem);
+        }
+
         return {
           ...prev,
           expenses: [...prev.expenses, newExpense],
-          upcoming: prev.upcoming.map((u) =>
-            u.id === id ? { ...u, completed: true, convertedExpenseId: expenseId } : u
-          ),
+          upcoming: updatedUpcoming,
           settings: {
             ...prev.settings,
             lastUsedAccount: usedAcc,
           },
         };
       } else {
-        msg = isEn ? 'Marked as unpaid' : 'অপরিশোধিত অবস্থায় ফেরানো হয়েছে';
+        msg = isEn
+          ? 'Marked as unpaid and balance restored'
+          : 'অপরিশোধিত অবস্থায় ফেরানো হয়েছে এবং ব্যালেন্স পুনরুদ্ধার হয়েছে';
         const convId = target.convertedExpenseId;
         const convDebtId = target.convertedDebtTxId;
+        const autoNextId = target.nextRecurringItemId;
         return {
           ...prev,
           loans: convId
@@ -1082,17 +1198,29 @@ export default function App() {
             : prev.loans || [],
           expenses: prev.expenses.filter(
             (e) =>
+              e.linkedUpcomingId !== id &&
               (!convId || e.id !== convId) &&
               (!convDebtId || e.linkedDebtTxId !== convDebtId)
           ),
           debtTransactions: convDebtId
             ? prev.debtTransactions.filter((t) => t.id !== convDebtId)
             : prev.debtTransactions,
-          upcoming: prev.upcoming.map((u) =>
-            u.id === id
-              ? { ...u, completed: false, convertedExpenseId: undefined, convertedDebtTxId: undefined }
-              : u
-          ),
+          upcoming: prev.upcoming
+            .filter((u) => !(autoNextId && u.id === autoNextId && !u.completed))
+            .map((u) =>
+              u.id === id
+                ? {
+                    ...u,
+                    completed: false,
+                    paidDate: undefined,
+                    paidAmount: undefined,
+                    paidAccount: undefined,
+                    nextRecurringItemId: undefined,
+                    convertedExpenseId: undefined,
+                    convertedDebtTxId: undefined,
+                  }
+                : u
+            ),
         };
       }
     });
@@ -1269,11 +1397,42 @@ export default function App() {
   };
 
   const handleDeleteUpcoming = (id: string) => {
-    updateData((prev) => ({
-      ...prev,
-      upcoming: prev.upcoming.filter((u) => u.id !== id),
-    }));
-    notify(isEn ? 'Removed from upcoming list' : 'আপকামিং তালিকা থেকে মুছে ফেলা হয়েছে');
+    let wasCompleted = false;
+    updateData((prev) => {
+      const target = prev.upcoming.find((u) => u.id === id);
+      wasCompleted = Boolean(target?.completed);
+      const convId = target?.convertedExpenseId;
+      const convDebtId = target?.convertedDebtTxId;
+      return {
+        ...prev,
+        upcoming: prev.upcoming.filter((u) => u.id !== id),
+        expenses: target?.completed
+          ? prev.expenses.filter(
+              (e) =>
+                e.linkedUpcomingId !== id &&
+                (!convId || e.id !== convId) &&
+                (!convDebtId || e.linkedDebtTxId !== convDebtId)
+            )
+          : prev.expenses,
+        debtTransactions:
+          target?.completed && convDebtId
+            ? prev.debtTransactions.filter((t) => t.id !== convDebtId)
+            : prev.debtTransactions,
+        loans:
+          target?.completed && convId
+            ? (prev.loans || []).filter((l) => l.linkedExpenseId !== convId)
+            : prev.loans || [],
+      };
+    });
+    notify(
+      wasCompleted
+        ? isEn
+          ? 'Paid upcoming item and linked expense deleted'
+          : 'পরিশোধিত আপকামিং ও যুক্ত খরচ মুছে ফেলা হয়েছে'
+        : isEn
+          ? 'Removed from upcoming list'
+          : 'আপকামিং তালিকা থেকে মুছে ফেলা হয়েছে'
+    );
   };
 
   const handleDeleteRecurringTemplate = (id: string) => {
@@ -1913,7 +2072,7 @@ export default function App() {
         {activeTab === 'upcoming' && (
           <UpcomingView
             data={data}
-            onAddUpcoming={handleAddUpcoming}
+            onSaveUpcoming={handleSaveUpcoming}
             onToggleComplete={handleToggleUpcomingComplete}
             onDeleteUpcoming={handleDeleteUpcoming}
             onDeleteRecurringTemplate={handleDeleteRecurringTemplate}

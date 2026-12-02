@@ -315,9 +315,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const pendingUpcomingTotal = useMemo(
     () =>
       data.upcoming
-        .filter((u) => u.monthKey === selectedMonth && !u.completed)
+        .filter(
+          (u) =>
+            !u.completed &&
+            (isCurrentMonth ? u.monthKey <= selectedMonth : u.monthKey === selectedMonth)
+        )
         .reduce((sum, u) => sum + u.amount, 0),
-    [data.upcoming, selectedMonth]
+    [data.upcoming, selectedMonth, isCurrentMonth]
   );
 
   const spentByCategory = useMemo(() => {
@@ -751,14 +755,18 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 {formatTaka(totalSpent, { lang })}
               </p>
             </div>
-            <div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                {isEn ? 'Upcoming Due' : 'আপকামিং বাকি'}
+            <button
+              type="button"
+              onClick={() => onNavigateTab('upcoming')}
+              className="text-left group"
+            >
+              <p className="text-xs text-slate-500 dark:text-slate-400 group-hover:underline">
+                {isEn ? 'Upcoming Expenses' : 'আগামী খরচ'}
               </p>
               <p className="mt-0.5 text-base font-bold text-amber-700 dark:text-amber-400 tabular-nums">
                 {formatTaka(pendingUpcomingTotal, { lang })}
               </p>
-            </div>
+            </button>
             <button
               type="button"
               onClick={() => onNavigateTab('debts')}

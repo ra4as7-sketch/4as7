@@ -286,9 +286,16 @@ export const HomeDailyExpensesCard: React.FC<HomeDailyExpensesCardProps> = ({
               className="w-4 h-4"
             />
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-                {exp.note || catLabel}
-              </p>
+              <div className="flex items-center gap-1.5 min-w-0">
+                <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                  {exp.note || catLabel}
+                </p>
+                {exp.linkedUpcomingId && (
+                  <span className="text-[11px] font-semibold text-teal-700 dark:text-teal-400 shrink-0">
+                    · {isEn ? 'From Upcoming' : 'আপকামিং থেকে'}
+                  </span>
+                )}
+              </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                 {exp.note ? `${catLabel} · ` : ''}
                 {getAccountLabel(exp.account || 'cash', lang)}

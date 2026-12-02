@@ -477,11 +477,11 @@ export function applyMonthRollover(data: HisabData): HisabData {
     }
 
     const existingForNext = updated.upcoming.filter((u) => u.monthKey === nextM);
-    const existingNames = new Set(existingForNext.map((u) => u.name.trim()));
+    const existingNames = new Set(existingForNext.map((u) => u.name.trim().toLowerCase()));
     const maxDay = getDaysInMonth(nextM);
 
     for (const tpl of updated.recurringTemplates) {
-      if (!existingNames.has(tpl.name.trim())) {
+      if (!existingNames.has(tpl.name.trim().toLowerCase())) {
         const day = String(Math.min(maxDay, Math.max(1, tpl.dayOfMonth))).padStart(2, '0');
         const item: UpcomingItem = {
           id: generateId(),
@@ -495,7 +495,7 @@ export function applyMonthRollover(data: HisabData): HisabData {
           createdAt: Date.now(),
         };
         updated.upcoming.push(item);
-        existingNames.add(tpl.name.trim());
+        existingNames.add(tpl.name.trim().toLowerCase());
       }
     }
 
@@ -673,6 +673,7 @@ function normalizeLoadedData(raw: Partial<HisabData>): HisabData {
     upcoming: Array.isArray(raw.upcoming)
       ? raw.upcoming.map((u) => ({
           ...u,
+          note: typeof u.note === 'string' ? u.note : '',
           category: normalizeCategoryId(u.category),
         }))
       : [],

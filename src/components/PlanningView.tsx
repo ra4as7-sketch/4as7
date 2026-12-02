@@ -80,7 +80,7 @@ export const PlanningView: React.FC<PlanningViewProps> = ({
       .reduce((s, e) => s + e.amount, 0);
 
     const pendingUpcoming = data.upcoming
-      .filter((u) => u.monthKey === currentMonth && !u.completed)
+      .filter((u) => u.monthKey <= currentMonth && !u.completed)
       .reduce((s, u) => s + u.amount, 0);
 
     const unsettledLoanDebts = computeUnsettledLoanDebtsTotal(data);

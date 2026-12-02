@@ -248,6 +248,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
         normCat === 'debt_repayment'
     );
     const isLoanLinked = Boolean(!isLoanRepayTag && exp.account === 'loan');
+    const isFromUpcoming = Boolean(exp.linkedUpcomingId);
     const timeStr = formatBengaliTime(exp.createdAt, lang);
     return (
       <div key={exp.id} className="py-3 flex items-center justify-between gap-3">
@@ -258,10 +259,15 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
             className="w-4 h-4 mt-0.5 shrink-0"
           />
           <div className="min-w-0">
-            <div className="flex items-center gap-1.5 min-w-0">
+            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0">
               <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
                 {exp.note || getCategoryLabel(exp.category, lang, data.customCategories)}
               </p>
+              {isFromUpcoming && (
+                <span className="text-[11px] font-semibold text-teal-700 dark:text-teal-400 shrink-0">
+                  · {isEn ? 'From Upcoming' : 'আপকামিং থেকে'}
+                </span>
+              )}
               {isDebtLinked && (
                 <span className="text-[11px] font-semibold text-pink-700 dark:text-pink-300 shrink-0">
                   · {isEn ? 'Debt' : 'দেনা'}
