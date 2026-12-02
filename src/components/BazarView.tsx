@@ -555,7 +555,7 @@ export const BazarView: React.FC<BazarViewProps> = ({
           </h1>
         </div>
 
-        <div className="flex items-center gap-1 rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-1">
+        <div className="flex items-center gap-1 max-w-full overflow-x-auto rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-1">
           {(
             [
               { id: 'list', labelBn: 'লিস্ট', labelEn: 'List' },

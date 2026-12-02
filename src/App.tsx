@@ -2497,8 +2497,17 @@ export default function App() {
       const nextHistory = [...tabHistoryRef.current, nextTab];
       if (nextHistory.length > 20) nextHistory.shift();
       tabHistoryRef.current = nextHistory;
+      savedScrollTopRef.current = 0;
+      wasBackgroundLockedRef.current = false;
       setActiveTab(nextTab);
-      mainScrollRef.current?.scrollTo({ top: 0 });
+      if (mainScrollRef.current) {
+        mainScrollRef.current.scrollTop = 0;
+      }
+      requestAnimationFrame(() => {
+        if (mainScrollRef.current) {
+          mainScrollRef.current.scrollTop = 0;
+        }
+      });
       try {
         window.history.pushState({ hisabTab: nextTab }, '');
       } catch {
@@ -2680,14 +2689,22 @@ export default function App() {
         const nextStack = tabHistoryRef.current.slice(0, -1);
         const prevTab = nextStack[nextStack.length - 1] || 'home';
         tabHistoryRef.current = nextStack;
+        savedScrollTopRef.current = 0;
+        wasBackgroundLockedRef.current = false;
         setActiveTab(prevTab);
-        mainScrollRef.current?.scrollTo({ top: 0 });
+        if (mainScrollRef.current) {
+          mainScrollRef.current.scrollTop = 0;
+        }
         return true;
       }
       if (activeTabRef.current !== 'home') {
         tabHistoryRef.current = ['home'];
+        savedScrollTopRef.current = 0;
+        wasBackgroundLockedRef.current = false;
         setActiveTab('home');
-        mainScrollRef.current?.scrollTo({ top: 0 });
+        if (mainScrollRef.current) {
+          mainScrollRef.current.scrollTop = 0;
+        }
         return true;
       }
       return false;

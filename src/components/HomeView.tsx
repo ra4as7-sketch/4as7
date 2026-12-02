@@ -557,8 +557,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
   return (
     <div className="space-y-5">
       {/* Month Selector Row */}
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-1 bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 rounded-xl p-1">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex items-center gap-1 bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 rounded-xl p-1 max-w-full">
           <button
             type="button"
             onClick={() => onChangeMonth(getPrevMonthKey(selectedMonth))}
@@ -581,7 +581,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </button>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {!isCurrentMonth && (
             <button
               type="button"
@@ -774,7 +774,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
           {/* Daily Limit based on Total Available Balance (Excl. Loan) */}
           {isCurrentMonth && (
-            <div className="rounded-xl bg-teal-700/8 dark:bg-teal-500/12 border border-teal-700/15 dark:border-teal-500/20 px-4 py-3 flex items-center justify-between gap-2">
+            <div className="rounded-xl bg-teal-700/8 dark:bg-teal-500/12 border border-teal-700/15 dark:border-teal-500/20 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
               {totalAccountBalance <= 0 ? (
                 <p className="text-sm font-semibold text-red-700 dark:text-red-300 tabular-nums">
                   {isEn
