@@ -25,8 +25,23 @@
   font-variant-numeric: tabular-nums;
 }
 
+:root {
+  --bottom-nav-offset: calc(4rem + env(safe-area-inset-bottom, 0px));
+}
+
 .pb-safe {
   padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.bottom-nav-clearance {
+  padding-bottom: calc(5.25rem + env(safe-area-inset-bottom, 0px));
+}
+
+.modal-above-nav {
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: var(--bottom-nav-offset, calc(4rem + env(safe-area-inset-bottom, 0px)));
 }
 
 @media (prefers-reduced-motion: reduce) {

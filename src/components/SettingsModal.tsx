@@ -40,9 +40,7 @@ import {
 import { CategoryIcon } from './CategoryIcon';
 import { PWAInstallButton } from './PWAComponents';
 
-interface SettingsModalProps {
-  isOpen: boolean;
-  onClose: () => void;
+interface SettingsContentProps {
   data: HisabData;
   onToggleTheme: () => void;
   onToggleCountExpensesInBudget: () => void;
@@ -63,10 +61,15 @@ interface SettingsModalProps {
   onLoadSampleData: () => void;
   onResetAllData: () => void;
   onNotify: (msg: string) => void;
+  onClose?: () => void;
 }
 
-export const SettingsModal: React.FC<SettingsModalProps> = ({
-  isOpen,
+interface SettingsModalProps extends SettingsContentProps {
+  isOpen: boolean;
+  onClose: () => void;
+}
+
+export const SettingsView: React.FC<SettingsContentProps> = ({
   onClose,
   data,
   onToggleTheme,
@@ -104,7 +107,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [catError, setCatError] = useState('');
 
   useEffect(() => {
-    if (!isOpen) return;
     setLowTotalStr(data.settings.lowBalanceTotal > 0 ? String(data.settings.lowBalanceTotal) : '');
     setLowAccStrs({
       bkash: (data.settings.lowBalanceByAccount?.bkash || 0) > 0 ? String(data.settings.lowBalanceByAccount.bkash) : '',
@@ -112,9 +114,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       cash: (data.settings.lowBalanceByAccount?.cash || 0) > 0 ? String(data.settings.lowBalanceByAccount.cash) : '',
     });
     setCatError('');
-  }, [isOpen, data.settings.lowBalanceTotal, data.settings.lowBalanceByAccount]);
-
-  if (!isOpen) return null;
+  }, [data.settings.lowBalanceTotal, data.settings.lowBalanceByAccount]);
 
   const isDark = data.settings.theme === 'dark';
   const lang = data.settings.language;
@@ -223,19 +223,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs"
-      role="dialog"
-      aria-modal="true"
-      aria-label={isEn ? 'Settings' : 'সেটিংস'}
-    >
-      <div className="w-full sm:max-w-md max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#131A22] border-t sm:border border-slate-200 dark:border-slate-800 p-5 shadow-2xl">
-        <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-3 sm:hidden" />
-
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
-            {isEn ? 'Settings & Security' : 'সেটিংস ও নিরাপত্তা'}
-          </h2>
+    <div className={onClose ? 'space-y-4' : 'space-y-4 max-w-2xl mx-auto'}>
+      <div className="flex items-center justify-between">
+        <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+          {isEn ? 'Settings & Security' : 'সেটিংস ও নিরাপত্তা'}
+        </h2>
+        {onClose && (
           <button
             type="button"
             onClick={onClose}
@@ -244,9 +237,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           >
             <X className="w-5 h-5" />
           </button>
-        </div>
+        )}
+      </div>
 
-        <div className="space-y-4">
+      <div className="space-y-4">
           {/* Language Option */}
           <div className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800">
             <div className="flex items-center gap-3">
@@ -763,7 +757,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onClick={() => {
                       onLoadSampleData();
                       setConfirmSample(false);
-                      onClose();
+                      onClose?.();
                     }}
                     className="flex-1 min-h-[38px] rounded-lg bg-amber-600 text-xs font-semibold text-white"
                   >
@@ -802,7 +796,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onClick={() => {
                       onResetAllData();
                       setConfirmReset(false);
-                      onClose();
+                      onClose?.();
                     }}
                     className="flex-1 min-h-[38px] rounded-lg bg-red-600 text-xs font-semibold text-white"
                   >
@@ -812,7 +806,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             )}
           </div>
-        </div>
+      </div>
+    </div>
+  );
+};
+
+export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, ...rest }) => {
+  if (!isOpen) return null;
+  const isEn = rest.data.settings.language === 'en';
+
+  return (
+    <div
+      className="fixed modal-above-nav z-[60] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs"
+      role="dialog"
+      aria-modal="true"
+      aria-label={isEn ? 'Settings' : 'সেটিংস'}
+    >
+      <div className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#131A22] border-t sm:border border-slate-200 dark:border-slate-800 p-5 shadow-2xl">
+        <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-3 sm:hidden" />
+        <SettingsView onClose={onClose} {...rest} />
       </div>
     </div>
   );

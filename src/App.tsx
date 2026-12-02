@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Moon, Search, Settings, Sun } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Moon, Plus, Search, Settings, Sun } from 'lucide-react';
 import {
   AccountId,
   BazarCatalogLevel1,
@@ -57,11 +57,12 @@ import {
   resolveBazarCatalog,
 } from './utils/bazarCatalog';
 import { syncAppNotifications } from './utils/notifications';
-import { BottomNav, NAV_ITEMS } from './components/BottomNav';
+import { BottomNav } from './components/BottomNav';
+import { MoreMenuSheet } from './components/MoreMenuSheet';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAComponents';
 import { PinLockScreen } from './components/PinLockScreen';
 import { QuickExpenseSheet } from './components/QuickExpenseSheet';
-import { SettingsModal } from './components/SettingsModal';
+import { SettingsView } from './components/SettingsModal';
 import { GlobalSearchModal } from './components/GlobalSearchModal';
 import { ExpensesNavigationFilters } from './components/HomeDailyExpensesCard';
 import { HomeView } from './components/HomeView';
@@ -70,6 +71,8 @@ import { UpcomingView } from './components/UpcomingView';
 import { BazarView } from './components/BazarView';
 import { DebtsView } from './components/DebtsView';
 import { ReportsView } from './components/ReportsView';
+import { AccountsView } from './components/AccountsView';
+import { SavingsView } from './components/SavingsView';
 
 export default function App() {
   const [{ data: initialData, isBrandNew }] = useState(() => loadInitialDataSync());
@@ -78,17 +81,31 @@ export default function App() {
     () => Boolean(initialData.settings.pinEnabled && initialData.settings.pinHash)
   );
   const [activeTab, setActiveTab] = useState<TabId>('home');
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [selectedMonth, setSelectedMonth] = useState<string>(() => getCurrentMonthKey());
 
   const [expenseSheetOpen, setExpenseSheetOpen] = useState(false);
   const [expenseQuickMode, setExpenseQuickMode] = useState(true);
   const [editingExpense, setEditingExpense] = useState<ExpenseEntry | null>(null);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [expensesNavFilter, setExpensesNavFilter] =
     useState<ExpensesNavigationFilters | null>(null);
+  const [isKeyboardOpen, setIsKeyboardOpen] = useState(false);
 
   const [toast, setToast] = useState<{ msg: string; onUndo?: () => void } | null>(null);
+
+  const mainScrollRef = useRef<HTMLElement | null>(null);
+  const tabHistoryRef = useRef<TabId[]>(['home']);
+  const activeTabRef = useRef<TabId>('home');
+  const overlaysRef = useRef({ moreMenuOpen: false, expenseSheetOpen: false, searchOpen: false });
+
+  useEffect(() => {
+    activeTabRef.current = activeTab;
+  }, [activeTab]);
+
+  useEffect(() => {
+    overlaysRef.current = { moreMenuOpen, expenseSheetOpen, searchOpen };
+  }, [moreMenuOpen, expenseSheetOpen, searchOpen]);
 
   const lang = data.settings.language;
   const isEn = lang === 'en';
@@ -2462,6 +2479,212 @@ export default function App() {
     });
   };
 
+  const navigateToTab = useCallback(
+    (nextTab: TabId) => {
+      setMoreMenuOpen(false);
+      setExpenseSheetOpen(false);
+      setEditingExpense(null);
+      setSearchOpen(false);
+
+      if (nextTab === activeTabRef.current) {
+        mainScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+
+      const nextHistory = [...tabHistoryRef.current, nextTab];
+      if (nextHistory.length > 20) nextHistory.shift();
+      tabHistoryRef.current = nextHistory;
+      setActiveTab(nextTab);
+      mainScrollRef.current?.scrollTo({ top: 0 });
+      try {
+        window.history.pushState({ hisabTab: nextTab }, '');
+      } catch {
+        // ignore in restricted environments
+      }
+    },
+    []
+  );
+
+  // Mobile soft-keyboard visibility detection (hides BottomNav ONLY while typing with soft keyboard)
+  useEffect(() => {
+    const baselineHeights: Record<'portrait' | 'landscape', number> = {
+      portrait: window.innerHeight,
+      landscape: window.innerHeight,
+    };
+    let blurTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const isEditableTarget = (el: EventTarget | null): boolean => {
+      if (!(el instanceof HTMLElement)) return false;
+      if (el.tagName === 'TEXTAREA') return true;
+      if (el.tagName !== 'INPUT') return false;
+      const type = ((el as HTMLInputElement).type || 'text').toLowerCase();
+      return !['checkbox', 'radio', 'file', 'range', 'button', 'submit', 'reset', 'date', 'time'].includes(
+        type
+      );
+    };
+
+    const evaluateKeyboard = () => {
+      const orientKey = window.innerWidth > window.innerHeight ? 'landscape' : 'portrait';
+      const vvHeight = window.visualViewport?.height ?? window.innerHeight;
+      const focusedEditable = isEditableTarget(document.activeElement);
+
+      if (!focusedEditable) {
+        baselineHeights[orientKey] = Math.max(
+          baselineHeights[orientKey],
+          window.innerHeight,
+          vvHeight
+        );
+        setIsKeyboardOpen(false);
+        return;
+      }
+
+      const isCoarsePointer =
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(pointer: coarse)').matches;
+      const baseline = Math.max(baselineHeights[orientKey], window.innerHeight);
+      const shrunk = baseline - vvHeight > 140;
+
+      setIsKeyboardOpen(Boolean(focusedEditable && (shrunk || (isCoarsePointer && window.innerHeight - vvHeight > 100))));
+    };
+
+    const handleFocusIn = (e: FocusEvent) => {
+      if (blurTimer) {
+        clearTimeout(blurTimer);
+        blurTimer = null;
+      }
+      if (isEditableTarget(e.target)) {
+        // Delay slightly for OS keyboard animation
+        setTimeout(evaluateKeyboard, 120);
+      }
+    };
+
+    const handleFocusOut = () => {
+      if (blurTimer) clearTimeout(blurTimer);
+      blurTimer = setTimeout(evaluateKeyboard, 80);
+    };
+
+    const vv = window.visualViewport;
+    vv?.addEventListener('resize', evaluateKeyboard);
+    window.addEventListener('resize', evaluateKeyboard);
+    document.addEventListener('focusin', handleFocusIn);
+    document.addEventListener('focusout', handleFocusOut);
+
+    return () => {
+      if (blurTimer) clearTimeout(blurTimer);
+      vv?.removeEventListener('resize', evaluateKeyboard);
+      window.removeEventListener('resize', evaluateKeyboard);
+      document.removeEventListener('focusin', handleFocusIn);
+      document.removeEventListener('focusout', handleFocusOut);
+    };
+  }, []);
+
+  // Android / browser hardware back button handler (never removes BottomNav)
+  useEffect(() => {
+    try {
+      window.history.replaceState({ hisabTab: 'home' }, '');
+    } catch {
+      // ignore
+    }
+
+    const stepBack = (): boolean => {
+      const overlays = overlaysRef.current;
+      if (overlays.searchOpen) {
+        setSearchOpen(false);
+        return true;
+      }
+      if (overlays.expenseSheetOpen) {
+        setExpenseSheetOpen(false);
+        setEditingExpense(null);
+        return true;
+      }
+      if (overlays.moreMenuOpen) {
+        setMoreMenuOpen(false);
+        return true;
+      }
+      if (tabHistoryRef.current.length > 1) {
+        const nextStack = tabHistoryRef.current.slice(0, -1);
+        const prevTab = nextStack[nextStack.length - 1] || 'home';
+        tabHistoryRef.current = nextStack;
+        setActiveTab(prevTab);
+        mainScrollRef.current?.scrollTo({ top: 0 });
+        return true;
+      }
+      if (activeTabRef.current !== 'home') {
+        tabHistoryRef.current = ['home'];
+        setActiveTab('home');
+        mainScrollRef.current?.scrollTo({ top: 0 });
+        return true;
+      }
+      return false;
+    };
+
+    const handlePopState = () => {
+      const overlays = overlaysRef.current;
+      const hadOverlay =
+        overlays.searchOpen || overlays.expenseSheetOpen || overlays.moreMenuOpen;
+      const handled = stepBack();
+      if (hadOverlay && handled) {
+        try {
+          window.history.pushState({ hisabTab: activeTabRef.current }, '');
+        } catch {
+          // ignore
+        }
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+
+    let capBackHandle: { remove?: () => Promise<void> | void } | null = null;
+    const capApp = (
+      window as unknown as {
+        Capacitor?: {
+          Plugins?: {
+            App?: {
+              addListener?: (
+                event: string,
+                cb: () => void
+              ) => Promise<{ remove: () => void }> | { remove: () => void };
+            };
+          };
+        };
+      }
+    ).Capacitor?.Plugins?.App;
+
+    if (capApp?.addListener) {
+      Promise.resolve(
+        capApp.addListener('backButton', () => {
+          stepBack();
+        })
+      )
+        .then((handle) => {
+          capBackHandle = handle;
+        })
+        .catch(() => {
+          // ignore if unavailable
+        });
+    }
+
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+      try {
+        capBackHandle?.remove?.();
+      } catch {
+        // ignore
+      }
+    };
+  }, []);
+
+  // Push a history guard when opening top-level sheets so Android back closes them cleanly
+  useEffect(() => {
+    if (moreMenuOpen || expenseSheetOpen || searchOpen) {
+      try {
+        window.history.pushState({ hisabOverlay: true, hisabTab: activeTabRef.current }, '');
+      } catch {
+        // ignore
+      }
+    }
+  }, [moreMenuOpen, expenseSheetOpen, searchOpen]);
+
   if (isLocked) {
     return (
       <PinLockScreen
@@ -2472,41 +2695,33 @@ export default function App() {
     );
   }
 
+  const showQuickAddFab =
+    (activeTab === 'home' || activeTab === 'expenses' || activeTab === 'accounts') &&
+    !moreMenuOpen &&
+    !expenseSheetOpen &&
+    !searchOpen &&
+    !isKeyboardOpen;
+
   return (
-    <div className="min-h-screen bg-[#F6F7F5] dark:bg-[#0B0F14] text-slate-900 dark:text-slate-100">
-      <header className="sticky top-0 z-30 bg-white/90 dark:bg-[#131A22]/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
-        <div className="max-w-5xl mx-auto px-4 h-12 md:h-14 flex items-center justify-between gap-3 md:gap-8">
+    <div
+      className="h-[100dvh] flex flex-col overflow-hidden bg-[#F6F7F5] dark:bg-[#0B0F14] text-slate-900 dark:text-slate-100"
+      style={
+        {
+          '--bottom-nav-offset': isKeyboardOpen
+            ? '0px'
+            : 'calc(4rem + env(safe-area-inset-bottom, 0px))',
+        } as React.CSSProperties
+      }
+    >
+      <header className="shrink-0 z-30 bg-white/95 dark:bg-[#131A22]/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
+        <div className="max-w-5xl mx-auto px-4 h-12 md:h-14 flex items-center justify-between gap-3">
           <button
             type="button"
-            onClick={() => setActiveTab('home')}
+            onClick={() => navigateToTab('home')}
             className="text-lg md:text-xl font-bold text-teal-800 dark:text-teal-400 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 rounded-lg px-1"
           >
             {isEn ? 'Hisab' : 'হিসাব'}
           </button>
-
-          <nav
-            aria-label={isEn ? 'Desktop navigation' : 'ডেস্কটপ নেভিগেশন'}
-            className="hidden md:flex items-center gap-5 text-sm font-medium"
-          >
-            {NAV_ITEMS.map(({ id, labelBn, labelEn }) => {
-              const active = activeTab === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setActiveTab(id)}
-                  aria-current={active ? 'page' : undefined}
-                  className={`py-1 whitespace-nowrap shrink-0 transition-colors border-b-2 ${
-                    active
-                      ? 'text-teal-700 dark:text-teal-400 border-teal-700 dark:border-teal-400 font-semibold'
-                      : 'text-slate-600 dark:text-slate-400 border-transparent hover:text-slate-900 dark:hover:text-slate-100'
-                  }`}
-                >
-                  {isEn ? labelEn : labelBn}
-                </button>
-              );
-            })}
-          </nav>
 
           <div className="flex items-center gap-1 shrink-0">
             <PWAInstallButton variant="compact" lang={lang} />
@@ -2548,9 +2763,13 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={() => setSettingsOpen(true)}
+              onClick={() => navigateToTab('settings')}
               aria-label={isEn ? 'Open settings' : 'সেটিংস খুলুন'}
-              className="min-h-[40px] px-2.5 flex items-center gap-1.5 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold whitespace-nowrap"
+              className={`min-h-[40px] px-2.5 flex items-center gap-1.5 rounded-xl text-xs font-semibold whitespace-nowrap ${
+                activeTab === 'settings'
+                  ? 'bg-teal-700/12 text-teal-700 dark:text-teal-400'
+                  : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
             >
               <Settings className="w-[18px] h-[18px] shrink-0" />
               <span className="hidden sm:inline">{isEn ? 'Settings' : 'সেটিংস'}</span>
@@ -2559,155 +2778,236 @@ export default function App() {
         </div>
       </header>
 
-      <OfflineIndicator lang={lang} />
+      <div className="shrink-0">
+        <OfflineIndicator lang={lang} />
+      </div>
 
-      <main className="max-w-5xl mx-auto px-4 pt-4">
-        {activeTab === 'home' && (
-          <HomeView
-            data={data}
-            selectedMonth={selectedMonth}
-            onChangeMonth={setSelectedMonth}
-            onOpenQuickAdd={() => {
-              setEditingExpense(null);
-              setExpenseQuickMode(true);
-              setExpenseSheetOpen(true);
-            }}
-            onEditExpense={(entry) => {
-              setEditingExpense(entry);
-              setExpenseQuickMode(false);
-              setExpenseSheetOpen(true);
-            }}
-            onDeleteExpenseWithUndo={(entry) => handleDeleteExpense(entry.id)}
-            onToggleDailyCardExpanded={handleToggleDailyCardExpanded}
-            onUseTemplate={handleQuickUseTemplate}
-            onSaveTemplate={handleSaveTemplate}
-            onDeleteTemplate={handleDeleteTemplate}
-            onCreateCustomCategory={handleCreateCustomCategory}
-            onNavigateTab={setActiveTab}
-            onNavigateExpensesWithFilter={(filters) => {
-              if (filters.specificDate) {
-                setSelectedMonth(getMonthKeyFromDate(filters.specificDate));
-              }
-              setExpensesNavFilter(filters);
-              setActiveTab('expenses');
-            }}
-            onUpdateMonthBudget={handleUpdateMonthBudget}
-            onAddIncome={handleAddIncome}
-            onDeleteIncome={handleDeleteIncome}
-            onSaveOpeningBalances={handleSaveOpeningBalances}
-            onAddTransfer={handleAddTransfer}
-            onDeleteTransfer={handleDeleteTransfer}
-            onSaveLoan={handleSaveLoan}
-            onDeleteLoan={handleDeleteLoan}
-            onSaveLoanRepayment={handleSaveLoanRepayment}
-            onDeleteLoanRepayment={handleDeleteLoanRepayment}
-            onSaveSavingsGoal={handleSaveSavingsGoal}
-            onDeleteSavingsGoal={handleDeleteSavingsGoal}
-            onAddSavingsTransaction={handleAddSavingsTransaction}
-            onDeleteSavingsTransaction={handleDeleteSavingsTransaction}
-            onChooseSampleData={() => {
-              setData((prev) => createSampleData(prev.settings));
-              setSelectedMonth(getCurrentMonthKey());
-              notify(isEn ? 'Sample data loaded' : 'নমুনা ডাটা লোড হয়েছে');
-            }}
-            onDismissOnboarding={() => {
-              updateData((prev) => ({
-                ...prev,
-                settings: { ...prev.settings, onboardingDismissed: true },
-              }));
-            }}
-            onNotify={notify}
-          />
-        )}
+      <main
+        ref={mainScrollRef}
+        className="flex-1 min-h-0 overflow-y-auto overscroll-contain bottom-nav-clearance"
+      >
+        <div className="max-w-5xl mx-auto px-4 pt-4">
+          {activeTab === 'home' && (
+            <HomeView
+              data={data}
+              selectedMonth={selectedMonth}
+              onChangeMonth={setSelectedMonth}
+              onOpenQuickAdd={() => {
+                setEditingExpense(null);
+                setExpenseQuickMode(true);
+                setExpenseSheetOpen(true);
+              }}
+              onEditExpense={(entry) => {
+                setEditingExpense(entry);
+                setExpenseQuickMode(false);
+                setExpenseSheetOpen(true);
+              }}
+              onDeleteExpenseWithUndo={(entry) => handleDeleteExpense(entry.id)}
+              onToggleDailyCardExpanded={handleToggleDailyCardExpanded}
+              onUseTemplate={handleQuickUseTemplate}
+              onSaveTemplate={handleSaveTemplate}
+              onDeleteTemplate={handleDeleteTemplate}
+              onCreateCustomCategory={handleCreateCustomCategory}
+              onNavigateTab={navigateToTab}
+              onNavigateExpensesWithFilter={(filters) => {
+                if (filters.specificDate) {
+                  setSelectedMonth(getMonthKeyFromDate(filters.specificDate));
+                }
+                setExpensesNavFilter(filters);
+                navigateToTab('expenses');
+              }}
+              onUpdateMonthBudget={handleUpdateMonthBudget}
+              onAddIncome={handleAddIncome}
+              onDeleteIncome={handleDeleteIncome}
+              onSaveOpeningBalances={handleSaveOpeningBalances}
+              onAddTransfer={handleAddTransfer}
+              onDeleteTransfer={handleDeleteTransfer}
+              onSaveLoan={handleSaveLoan}
+              onDeleteLoan={handleDeleteLoan}
+              onSaveLoanRepayment={handleSaveLoanRepayment}
+              onDeleteLoanRepayment={handleDeleteLoanRepayment}
+              onSaveSavingsGoal={handleSaveSavingsGoal}
+              onDeleteSavingsGoal={handleDeleteSavingsGoal}
+              onAddSavingsTransaction={handleAddSavingsTransaction}
+              onDeleteSavingsTransaction={handleDeleteSavingsTransaction}
+              onChooseSampleData={() => {
+                setData((prev) => createSampleData(prev.settings));
+                setSelectedMonth(getCurrentMonthKey());
+                notify(isEn ? 'Sample data loaded' : 'নমুনা ডাটা লোড হয়েছে');
+              }}
+              onDismissOnboarding={() => {
+                updateData((prev) => ({
+                  ...prev,
+                  settings: { ...prev.settings, onboardingDismissed: true },
+                }));
+              }}
+              onNotify={notify}
+            />
+          )}
 
-        {activeTab === 'expenses' && (
-          <ExpensesView
-            data={data}
-            selectedMonth={selectedMonth}
-            onChangeMonth={setSelectedMonth}
-            onAddNew={() => {
-              setEditingExpense(null);
-              setExpenseQuickMode(false);
-              setExpenseSheetOpen(true);
-            }}
-            onEdit={(entry) => {
-              setEditingExpense(entry);
-              setExpenseQuickMode(false);
-              setExpenseSheetOpen(true);
-            }}
-            onDelete={handleDeleteExpense}
-            onSettleLoanDebt={handleSettleLoanDebt}
-            onUndoDebtSettlement={handleUndoDebtSettlement}
-            onSaveDebtTransaction={handleSaveDebtTransaction}
-            onDeleteDebtTransaction={handleDeleteDebtTransaction}
-            onCreateCustomCategory={handleCreateCustomCategory}
-            navigationFilter={expensesNavFilter}
-            onClearNavigationFilter={() => setExpensesNavFilter(null)}
-          />
-        )}
+          {activeTab === 'expenses' && (
+            <ExpensesView
+              data={data}
+              selectedMonth={selectedMonth}
+              onChangeMonth={setSelectedMonth}
+              onAddNew={() => {
+                setEditingExpense(null);
+                setExpenseQuickMode(false);
+                setExpenseSheetOpen(true);
+              }}
+              onEdit={(entry) => {
+                setEditingExpense(entry);
+                setExpenseQuickMode(false);
+                setExpenseSheetOpen(true);
+              }}
+              onDelete={handleDeleteExpense}
+              onSettleLoanDebt={handleSettleLoanDebt}
+              onUndoDebtSettlement={handleUndoDebtSettlement}
+              onSaveDebtTransaction={handleSaveDebtTransaction}
+              onDeleteDebtTransaction={handleDeleteDebtTransaction}
+              onCreateCustomCategory={handleCreateCustomCategory}
+              navigationFilter={expensesNavFilter}
+              onClearNavigationFilter={() => setExpensesNavFilter(null)}
+            />
+          )}
 
-        {activeTab === 'upcoming' && (
-          <UpcomingView
-            data={data}
-            onSaveUpcoming={handleSaveUpcoming}
-            onToggleComplete={handleToggleUpcomingComplete}
-            onDeleteUpcoming={handleDeleteUpcoming}
-            onDeleteRecurringTemplate={handleDeleteRecurringTemplate}
-            onCreateCustomCategory={handleCreateCustomCategory}
-          />
-        )}
+          {activeTab === 'upcoming' && (
+            <UpcomingView
+              data={data}
+              onSaveUpcoming={handleSaveUpcoming}
+              onToggleComplete={handleToggleUpcomingComplete}
+              onDeleteUpcoming={handleDeleteUpcoming}
+              onDeleteRecurringTemplate={handleDeleteRecurringTemplate}
+              onCreateCustomCategory={handleCreateCustomCategory}
+            />
+          )}
 
-        {activeTab === 'bazar' && (
-          <BazarView
-            data={data}
-            onAddItem={handleAddBazarItem}
-            onUpdateItem={handleUpdateBazarItem}
-            onReorderItem={handleReorderBazarItem}
-            onDeleteItem={handleDeleteBazarItem}
-            onMarkItemBought={handleMarkBazarItemBought}
-            onUnmarkItemBought={handleUnmarkBazarItemBought}
-            onToggleFavorite={handleToggleBazarFavorite}
-            onSaveBudget={handleSaveBazarBudget}
-            onFinishTrip={handleFinishBazarTrip}
-            onDeleteFinishedTrip={handleDeleteFinishedBazarTrip}
-            onSaveTemplate={handleSaveBazarTemplate}
-            onLoadTemplate={handleLoadBazarTemplate}
-            onDeleteTemplate={handleDeleteBazarTemplate}
-            onSaveCustomNode={handleSaveBazarCustomNode}
-            onRenameNode={handleRenameBazarNode}
-            onToggleHideNode={handleToggleHideBazarNode}
-            onNotify={notify}
-          />
-        )}
+          {activeTab === 'bazar' && (
+            <BazarView
+              data={data}
+              onAddItem={handleAddBazarItem}
+              onUpdateItem={handleUpdateBazarItem}
+              onReorderItem={handleReorderBazarItem}
+              onDeleteItem={handleDeleteBazarItem}
+              onMarkItemBought={handleMarkBazarItemBought}
+              onUnmarkItemBought={handleUnmarkBazarItemBought}
+              onToggleFavorite={handleToggleBazarFavorite}
+              onSaveBudget={handleSaveBazarBudget}
+              onFinishTrip={handleFinishBazarTrip}
+              onDeleteFinishedTrip={handleDeleteFinishedBazarTrip}
+              onSaveTemplate={handleSaveBazarTemplate}
+              onLoadTemplate={handleLoadBazarTemplate}
+              onDeleteTemplate={handleDeleteBazarTemplate}
+              onSaveCustomNode={handleSaveBazarCustomNode}
+              onRenameNode={handleRenameBazarNode}
+              onToggleHideNode={handleToggleHideBazarNode}
+              onNotify={notify}
+            />
+          )}
 
-        {activeTab === 'debts' && (
-          <DebtsView
-            data={data}
-            onAddFriend={handleAddFriend}
-            onDeleteFriend={handleDeleteFriend}
-            onSaveDebtTransaction={handleSaveDebtTransaction}
-            onDeleteDebtTransaction={handleDeleteDebtTransaction}
-            onSettleLoanDebt={handleSettleLoanDebt}
-            onUndoDebtSettlement={handleUndoDebtSettlement}
-            onSplitExpense={handleSplitExpense}
-            onCreateCustomCategory={handleCreateCustomCategory}
-            onNotify={notify}
-          />
-        )}
+          {activeTab === 'accounts' && (
+            <AccountsView
+              data={data}
+              onNavigateTab={navigateToTab}
+              onSaveOpeningBalances={handleSaveOpeningBalances}
+              onAddTransfer={handleAddTransfer}
+              onDeleteTransfer={handleDeleteTransfer}
+              onAddIncome={handleAddIncome}
+              onDeleteIncome={handleDeleteIncome}
+              onSaveLoan={handleSaveLoan}
+              onDeleteLoan={handleDeleteLoan}
+              onSaveLoanRepayment={handleSaveLoanRepayment}
+              onDeleteLoanRepayment={handleDeleteLoanRepayment}
+            />
+          )}
 
-        {activeTab === 'reports' && (
-          <ReportsView
-            data={data}
-            expenses={data.expenses}
-            lang={lang}
-            selectedMonth={selectedMonth}
-            onChangeMonth={setSelectedMonth}
-            onNotify={notify}
-          />
-        )}
+          {activeTab === 'debts' && (
+            <DebtsView
+              data={data}
+              onAddFriend={handleAddFriend}
+              onDeleteFriend={handleDeleteFriend}
+              onSaveDebtTransaction={handleSaveDebtTransaction}
+              onDeleteDebtTransaction={handleDeleteDebtTransaction}
+              onSettleLoanDebt={handleSettleLoanDebt}
+              onUndoDebtSettlement={handleUndoDebtSettlement}
+              onSplitExpense={handleSplitExpense}
+              onCreateCustomCategory={handleCreateCustomCategory}
+              onNotify={notify}
+            />
+          )}
+
+          {activeTab === 'reports' && (
+            <ReportsView
+              data={data}
+              expenses={data.expenses}
+              lang={lang}
+              selectedMonth={selectedMonth}
+              onChangeMonth={setSelectedMonth}
+              onNotify={notify}
+            />
+          )}
+
+          {activeTab === 'savings' && (
+            <SavingsView
+              data={data}
+              onSaveGoal={handleSaveSavingsGoal}
+              onDeleteGoal={handleDeleteSavingsGoal}
+              onAddSavingsTransaction={handleAddSavingsTransaction}
+              onDeleteSavingsTransaction={handleDeleteSavingsTransaction}
+            />
+          )}
+
+          {activeTab === 'settings' && (
+            <SettingsView
+              data={data}
+              onToggleTheme={handleToggleTheme}
+              onToggleCountExpensesInBudget={handleToggleCountExpensesInBudget}
+              onChangeLanguage={handleChangeLanguage}
+              onUpdatePin={handleUpdatePin}
+              onUpdateLowBalanceSettings={handleUpdateLowBalanceSettings}
+              onUpdateReminderSettings={handleUpdateReminderSettings}
+              onCreateCustomCategory={handleCreateCustomCategory}
+              onDeleteCustomCategory={handleDeleteCustomCategory}
+              onRestoreData={(restored) => {
+                setData(restored);
+                setSelectedMonth(getCurrentMonthKey());
+              }}
+              onLoadSampleData={() => {
+                setData((prev) => createSampleData(prev.settings));
+                setSelectedMonth(getCurrentMonthKey());
+                notify(isEn ? 'Sample data loaded' : 'নমুনা ডাটা লোড হয়েছে');
+              }}
+              onResetAllData={() => {
+                const fresh = createEmptyData();
+                fresh.settings.theme = data.settings.theme;
+                fresh.settings.language = data.settings.language;
+                fresh.settings.onboardingDismissed = true;
+                setData(fresh);
+                setSelectedMonth(getCurrentMonthKey());
+                notify(isEn ? 'All data cleared' : 'সব ডাটা মুছে ফেলা হয়েছে');
+              }}
+              onNotify={notify}
+            />
+          )}
+        </div>
       </main>
 
-      <BottomNav activeTab={activeTab} lang={lang} onChange={setActiveTab} />
+      {/* Single Persistent Floating Quick-Add "+" Button above BottomNav */}
+      {showQuickAddFab && (
+        <button
+          type="button"
+          onClick={() => {
+            setEditingExpense(null);
+            setExpenseQuickMode(true);
+            setExpenseSheetOpen(true);
+          }}
+          aria-label={isEn ? 'Quick add expense' : 'দ্রুত খরচ যোগ করুন'}
+          style={{ bottom: 'calc(4.75rem + env(safe-area-inset-bottom, 0px))' }}
+          className="fixed right-4 md:right-6 z-[55] w-14 h-14 rounded-full bg-teal-700 hover:bg-teal-800 active:scale-95 text-white shadow-lg shadow-teal-900/25 flex items-center justify-center transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-teal-600"
+        >
+          <Plus className="w-7 h-7" />
+        </button>
+      )}
 
       <QuickExpenseSheet
         isOpen={expenseSheetOpen}
@@ -2732,43 +3032,37 @@ export default function App() {
         onClose={() => setSearchOpen(false)}
       />
 
-      <SettingsModal
-        isOpen={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        data={data}
-        onToggleTheme={handleToggleTheme}
-        onToggleCountExpensesInBudget={handleToggleCountExpensesInBudget}
-        onChangeLanguage={handleChangeLanguage}
-        onUpdatePin={handleUpdatePin}
-        onUpdateLowBalanceSettings={handleUpdateLowBalanceSettings}
-        onUpdateReminderSettings={handleUpdateReminderSettings}
-        onCreateCustomCategory={handleCreateCustomCategory}
-        onDeleteCustomCategory={handleDeleteCustomCategory}
-        onRestoreData={(restored) => {
-          setData(restored);
-          setSelectedMonth(getCurrentMonthKey());
+      <MoreMenuSheet
+        isOpen={moreMenuOpen}
+        activeTab={activeTab}
+        lang={lang}
+        onSelectPage={(page) => navigateToTab(page)}
+        onClose={() => setMoreMenuOpen(false)}
+      />
+
+      {/* Persistent 5-Tab Bottom Bar outside screen content */}
+      <BottomNav
+        activeTab={activeTab}
+        moreOpen={moreMenuOpen}
+        isKeyboardOpen={isKeyboardOpen}
+        lang={lang}
+        onSelectTab={(tab) => navigateToTab(tab)}
+        onToggleMore={() => {
+          setExpenseSheetOpen(false);
+          setSearchOpen(false);
+          setMoreMenuOpen((prev) => !prev);
         }}
-        onLoadSampleData={() => {
-          setData((prev) => createSampleData(prev.settings));
-          setSelectedMonth(getCurrentMonthKey());
-          notify(isEn ? 'Sample data loaded' : 'নমুনা ডাটা লোড হয়েছে');
-        }}
-        onResetAllData={() => {
-          const fresh = createEmptyData();
-          fresh.settings.theme = data.settings.theme;
-          fresh.settings.language = data.settings.language;
-          fresh.settings.onboardingDismissed = true;
-          setData(fresh);
-          setSelectedMonth(getCurrentMonthKey());
-          notify(isEn ? 'All data cleared' : 'সব ডাটা মুছে ফেলা হয়েছে');
-        }}
-        onNotify={notify}
       />
 
       {toast && (
         <div
           role="status"
-          className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold shadow-lg whitespace-nowrap flex items-center gap-3"
+          style={{
+            bottom: isKeyboardOpen
+              ? '1rem'
+              : 'calc(4.75rem + env(safe-area-inset-bottom, 0px))',
+          }}
+          className="fixed left-1/2 -translate-x-1/2 z-[75] px-4 py-2.5 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold shadow-lg whitespace-nowrap flex items-center gap-3"
         >
           <span>{toast.msg}</span>
           {toast.onUndo && (

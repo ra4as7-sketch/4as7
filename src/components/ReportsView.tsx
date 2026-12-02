@@ -231,7 +231,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   };
 
   return (
-    <div className="space-y-4 pb-20 md:pb-10">
+    <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex items-center gap-1 bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 rounded-xl p-1">
           <button

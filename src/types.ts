@@ -35,7 +35,16 @@ export interface CustomCategory {
 export type CashAccountId = 'bkash' | 'bank' | 'cash';
 export type AccountId = CashAccountId | 'loan';
 
-export type TabId = 'home' | 'expenses' | 'upcoming' | 'bazar' | 'debts' | 'reports';
+export type TabId =
+  | 'home'
+  | 'expenses'
+  | 'bazar'
+  | 'upcoming'
+  | 'accounts'
+  | 'debts'
+  | 'reports'
+  | 'savings'
+  | 'settings';
 
 export interface ExpenseEntry {
   id: string;

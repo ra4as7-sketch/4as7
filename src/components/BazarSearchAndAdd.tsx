@@ -756,7 +756,7 @@ export const BazarAddEditModal: React.FC<BazarAddEditModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs"
+      className="fixed modal-above-nav z-[60] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-label={
@@ -769,7 +769,7 @@ export const BazarAddEditModal: React.FC<BazarAddEditModalProps> = ({
             : 'বাজারের আইটেম যোগ করুন'
       }
     >
-      <div className="w-full sm:max-w-lg max-h-[92vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#131A22] border-t sm:border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-2xl">
+      <div className="w-full sm:max-w-lg max-h-full overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#131A22] border-t sm:border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-2xl">
         <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto sm:hidden" />
 
         <div className="flex items-center justify-between gap-2">

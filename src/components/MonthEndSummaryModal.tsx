@@ -56,12 +56,12 @@ export const MonthEndSummaryModal: React.FC<MonthEndSummaryModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs"
+      className="fixed modal-above-nav z-[60] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-label={isEn ? 'Month-End Summary' : 'মাস শেষের সারসংক্ষেপ'}
     >
-      <div className="w-full sm:max-w-lg max-h-[90vh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#131A22] border-t sm:border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
+      <div className="w-full sm:max-w-lg max-h-full flex flex-col rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#131A22] border-t sm:border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
         <div className="p-5 pb-3 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-2">
           <div>
             <p className="text-xs font-semibold text-teal-700 dark:text-teal-400">

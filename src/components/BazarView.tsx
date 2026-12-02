@@ -545,7 +545,7 @@ export const BazarView: React.FC<BazarViewProps> = ({
   };
 
   return (
-    <div className="space-y-4 pb-28 md:pb-12">
+    <div className="space-y-4">
       {/* Header & Sub-navigation */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
@@ -1175,7 +1175,13 @@ export const BazarView: React.FC<BazarViewProps> = ({
 
           {/* Finish Trip Bar ("বাজার শেষ") */}
           {allBought.length > 0 && (
-            <div className="sticky bottom-20 md:bottom-4 z-20 rounded-2xl bg-slate-900 dark:bg-teal-950 border border-slate-700 dark:border-teal-800 p-3.5 shadow-xl flex items-center justify-between gap-3 text-white">
+            <div
+              style={{
+                bottom:
+                  'calc(var(--bottom-nav-offset, calc(4rem + env(safe-area-inset-bottom, 0px))) + 0.5rem)',
+              }}
+              className="sticky z-20 rounded-2xl bg-slate-900 dark:bg-teal-950 border border-slate-700 dark:border-teal-800 p-3.5 shadow-xl flex items-center justify-between gap-3 text-white"
+            >
               <div className="min-w-0">
                 <p className="text-xs text-slate-300">
                   {isEn

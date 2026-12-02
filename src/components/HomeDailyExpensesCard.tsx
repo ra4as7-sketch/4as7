@@ -565,7 +565,7 @@ export const HomeDailyExpensesCard: React.FC<HomeDailyExpensesCardProps> = ({
       {/* Template Create / Edit / Delete Modal */}
       {templateModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs"
+          className="fixed modal-above-nav z-[60] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs"
           role="dialog"
           aria-modal="true"
           aria-label={isEn ? 'Quick Expense Template' : 'দ্রুত খরচ টেমপ্লেট'}
