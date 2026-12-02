@@ -1,0 +1,8 @@
+{
+  "appId": "com.hisab.finance",
+  "appName": "হিসাব",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  }
+}
