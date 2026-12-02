@@ -554,7 +554,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                         setDetailTxId(tx.id);
                       }
                     }}
-                    className="py-3 flex items-center justify-between gap-2.5 cursor-pointer hover:bg-amber-500/8 -mx-2 px-2 rounded-xl transition-colors"
+                    className="py-3 flex items-center justify-between gap-2.5 cursor-pointer hover:bg-amber-500/8 px-2 rounded-xl transition-colors"
                   >
                     <div className="flex items-start gap-2.5 min-w-0">
                       <CategoryIcon

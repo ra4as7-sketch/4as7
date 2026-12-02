@@ -273,7 +273,7 @@ export const HomeDailyExpensesCard: React.FC<HomeDailyExpensesCardProps> = ({
             setSwipeOffsetId(null);
             setSwipeDx(0);
           }}
-          className="relative bg-white dark:bg-[#131A22] py-2.5 flex items-center justify-between gap-2.5 transition-transform duration-150"
+          className="relative touch-pan-y bg-white dark:bg-[#131A22] py-2.5 flex items-center justify-between gap-2.5 transition-transform duration-150"
         >
           <button
             type="button"

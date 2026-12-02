@@ -91,10 +91,13 @@ export default function App() {
   const [expensesNavFilter, setExpensesNavFilter] =
     useState<ExpensesNavigationFilters | null>(null);
   const [isKeyboardOpen, setIsKeyboardOpen] = useState(false);
+  const [hasOpenModal, setHasOpenModal] = useState(false);
 
   const [toast, setToast] = useState<{ msg: string; onUndo?: () => void } | null>(null);
 
   const mainScrollRef = useRef<HTMLElement | null>(null);
+  const savedScrollTopRef = useRef<number>(0);
+  const wasBackgroundLockedRef = useRef<boolean>(false);
   const tabHistoryRef = useRef<TabId[]>(['home']);
   const activeTabRef = useRef<TabId>('home');
   const overlaysRef = useRef({ moreMenuOpen: false, expenseSheetOpen: false, searchOpen: false });
@@ -2505,6 +2508,62 @@ export default function App() {
     []
   );
 
+  // Attempt native/PWA portrait lock and prevent root window scrolling
+  useEffect(() => {
+    try {
+      const orientation = screen.orientation as
+        | (ScreenOrientation & { lock?: (orientation: string) => Promise<void> })
+        | undefined;
+      if (orientation && typeof orientation.lock === 'function') {
+        void orientation.lock('portrait').catch(() => {});
+      }
+    } catch {
+      // ignore if unsupported in browser
+    }
+
+    const resetWindowScroll = () => {
+      if (window.scrollX !== 0 || window.scrollY !== 0) {
+        window.scrollTo(0, 0);
+      }
+    };
+    window.addEventListener('scroll', resetWindowScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', resetWindowScroll);
+    };
+  }, []);
+
+  // Lock background scroll in <main> whenever any modal or bottom sheet is open and restore on close
+  useEffect(() => {
+    const syncDialogLock = () => {
+      const anyDialog = document.querySelectorAll('[role="dialog"]').length > 0;
+      setHasOpenModal(anyDialog);
+    };
+
+    syncDialogLock();
+    const observer = new MutationObserver(syncDialogLock);
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, []);
+
+  const isBackgroundLocked =
+    hasOpenModal || moreMenuOpen || expenseSheetOpen || searchOpen;
+
+  useEffect(() => {
+    const mainEl = mainScrollRef.current;
+    if (!mainEl) return;
+    if (isBackgroundLocked && !wasBackgroundLockedRef.current) {
+      savedScrollTopRef.current = mainEl.scrollTop;
+      wasBackgroundLockedRef.current = true;
+    } else if (!isBackgroundLocked && wasBackgroundLockedRef.current) {
+      wasBackgroundLockedRef.current = false;
+      requestAnimationFrame(() => {
+        if (mainScrollRef.current) {
+          mainScrollRef.current.scrollTop = savedScrollTopRef.current;
+        }
+      });
+    }
+  }, [isBackgroundLocked]);
+
   // Mobile soft-keyboard visibility detection (hides BottomNav ONLY while typing with soft keyboard)
   useEffect(() => {
     const baselineHeights: Record<'portrait' | 'landscape', number> = {
@@ -2512,6 +2571,7 @@ export default function App() {
       landscape: window.innerHeight,
     };
     let blurTimer: ReturnType<typeof setTimeout> | null = null;
+    let scrollFocusTimer: ReturnType<typeof setTimeout> | null = null;
 
     const isEditableTarget = (el: EventTarget | null): boolean => {
       if (!(el instanceof HTMLElement)) return false;
@@ -2552,9 +2612,23 @@ export default function App() {
         clearTimeout(blurTimer);
         blurTimer = null;
       }
+      if (scrollFocusTimer) {
+        clearTimeout(scrollFocusTimer);
+        scrollFocusTimer = null;
+      }
       if (isEditableTarget(e.target)) {
-        // Delay slightly for OS keyboard animation
+        const targetEl = e.target as HTMLElement;
         setTimeout(evaluateKeyboard, 120);
+        scrollFocusTimer = setTimeout(() => {
+          try {
+            targetEl.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+          } catch {
+            // ignore
+          }
+          if (window.scrollX !== 0 || window.scrollY !== 0) {
+            window.scrollTo(0, 0);
+          }
+        }, 220);
       }
     };
 
@@ -2571,6 +2645,7 @@ export default function App() {
 
     return () => {
       if (blurTimer) clearTimeout(blurTimer);
+      if (scrollFocusTimer) clearTimeout(scrollFocusTimer);
       vv?.removeEventListener('resize', evaluateKeyboard);
       window.removeEventListener('resize', evaluateKeyboard);
       document.removeEventListener('focusin', handleFocusIn);
@@ -2704,7 +2779,8 @@ export default function App() {
 
   return (
     <div
-      className="h-[100dvh] flex flex-col overflow-hidden bg-[#F6F7F5] dark:bg-[#0B0F14] text-slate-900 dark:text-slate-100"
+      id="app"
+      className="app-shell bg-[#F6F7F5] dark:bg-[#0B0F14] text-slate-900 dark:text-slate-100"
       style={
         {
           '--bottom-nav-offset': isKeyboardOpen
@@ -2713,8 +2789,8 @@ export default function App() {
         } as React.CSSProperties
       }
     >
-      <header className="shrink-0 z-30 bg-white/95 dark:bg-[#131A22]/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
-        <div className="max-w-5xl mx-auto px-4 h-12 md:h-14 flex items-center justify-between gap-3">
+      <header className="shrink-0 z-30 pt-safe bg-white/95 dark:bg-[#131A22]/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
+        <div className="max-w-5xl mx-auto px-3 sm:px-4 h-12 md:h-14 flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => navigateToTab('home')}
@@ -2784,9 +2860,11 @@ export default function App() {
 
       <main
         ref={mainScrollRef}
-        className="flex-1 min-h-0 overflow-y-auto overscroll-contain bottom-nav-clearance"
+        className={`app-main bottom-nav-clearance ${
+          isBackgroundLocked ? '!overflow-y-hidden' : ''
+        }`}
       >
-        <div className="max-w-5xl mx-auto px-4 pt-4">
+        <div className="max-w-5xl mx-auto px-3 sm:px-4 pt-4">
           {activeTab === 'home' && (
             <HomeView
               data={data}
@@ -3062,7 +3140,7 @@ export default function App() {
               ? '1rem'
               : 'calc(4.75rem + env(safe-area-inset-bottom, 0px))',
           }}
-          className="fixed left-1/2 -translate-x-1/2 z-[75] px-4 py-2.5 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold shadow-lg whitespace-nowrap flex items-center gap-3"
+          className="fixed left-1/2 -translate-x-1/2 z-[75] max-w-[calc(100vw-2rem)] px-4 py-2.5 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold shadow-lg flex flex-wrap items-center justify-center gap-2 text-center"
         >
           <span>{toast.msg}</span>
           {toast.onUndo && (

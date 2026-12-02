@@ -707,7 +707,7 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
                 return (
                   <div
                     key={friend.id}
-                    className={`py-3 px-2 -mx-2 rounded-xl transition-colors ${
+                    className={`py-3 px-2 rounded-xl transition-colors ${
                       isSelected ? 'bg-teal-700/8 dark:bg-teal-500/12' : ''
                     }`}
                   >

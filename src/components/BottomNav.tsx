@@ -55,7 +55,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
     <nav
       aria-label={lang === 'en' ? 'Primary navigation' : 'প্রধান নেভিগেশন'}
       aria-hidden={isKeyboardOpen || undefined}
-      className={`fixed bottom-0 left-0 right-0 w-full z-[80] bg-white/95 dark:bg-[#131A22]/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 pb-safe transition-transform duration-150 ${
+      className={`fixed bottom-0 left-0 right-0 w-full max-w-[100vw] z-[80] bg-white/95 dark:bg-[#131A22]/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 pb-safe overflow-hidden transition-transform duration-150 ${
         isKeyboardOpen ? 'translate-y-full pointer-events-none' : 'translate-y-0'
       }`}
     >
@@ -69,7 +69,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
               type="button"
               onClick={() => onSelectTab(id)}
               aria-current={active ? 'page' : undefined}
-              className={`relative min-h-[48px] py-1.5 flex flex-col items-center justify-center gap-1 px-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-teal-600 ${
+              className={`relative min-h-[48px] py-1.5 flex flex-col items-center justify-center gap-1 px-0.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-teal-600 ${
                 active
                   ? 'text-teal-700 dark:text-teal-400 font-semibold'
                   : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
@@ -95,7 +95,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
           aria-expanded={moreOpen}
           aria-haspopup="dialog"
           aria-current={moreHighlighted ? 'page' : undefined}
-          className={`relative min-h-[48px] py-1.5 flex flex-col items-center justify-center gap-1 px-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-teal-600 ${
+          className={`relative min-h-[48px] py-1.5 flex flex-col items-center justify-center gap-1 px-0.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-teal-600 ${
             moreHighlighted
               ? 'text-teal-700 dark:text-teal-400 font-semibold'
               : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'

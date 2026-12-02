@@ -43,7 +43,7 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
   const digits = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'del'];
 
   return (
-    <div className="min-h-screen flex flex-col items-center justify-center bg-[#F6F7F5] dark:bg-[#0B0F14] px-6 py-8">
+    <div className="app-shell pt-safe pb-safe overflow-y-auto overflow-x-hidden flex flex-col items-center justify-center bg-[#F6F7F5] dark:bg-[#0B0F14] px-4 py-6">
       <div className="w-full max-w-xs flex flex-col items-center">
         <div className="w-14 h-14 rounded-2xl bg-teal-700/10 dark:bg-teal-500/15 text-teal-700 dark:text-teal-400 flex items-center justify-center mb-4">
           <Lock className="w-6 h-6" />

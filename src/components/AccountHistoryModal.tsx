@@ -471,7 +471,7 @@ export const AccountHistoryModal: React.FC<AccountHistoryModalProps> = ({
         </div>
 
         {/* Scrollable History List */}
-        <div className="flex-1 overflow-y-auto -mx-1 px-1">
+        <div className="flex-1 overflow-y-auto overflow-x-hidden px-0.5">
           {transactions.length === 0 ? (
             <div className="py-10 text-center space-y-1">
               <p className="text-sm font-medium text-slate-700 dark:text-slate-300">

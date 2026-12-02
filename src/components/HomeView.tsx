@@ -716,7 +716,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
 
           {/* Three Cash Account Cards (tapping opens ব্যালেন্স / accounts) */}
-          <div className="grid grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-3 gap-2 sm:gap-2.5">
             {CASH_ACCOUNTS.map((acc) => {
               const bal = balances[acc];
               return (
@@ -724,16 +724,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   key={acc}
                   type="button"
                   onClick={() => onNavigateTab('accounts')}
-                  className="p-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 text-left hover:border-teal-600/50 dark:hover:border-teal-500/50 transition-colors min-h-[78px] flex flex-col justify-between"
+                  className="p-2.5 sm:p-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 text-left hover:border-teal-600/50 dark:hover:border-teal-500/50 transition-colors min-h-[76px] flex flex-col justify-between"
                 >
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1 min-w-0">
                     {accountIcon(acc)}
-                    <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 truncate">
+                    <span className="text-[11px] sm:text-xs font-semibold text-slate-700 dark:text-slate-300 truncate">
                       {getAccountLabel(acc, lang)}
                     </span>
                   </div>
                   <p
-                    className={`mt-1.5 text-sm sm:text-base font-bold tabular-nums truncate ${
+                    className={`mt-1.5 text-xs sm:text-base font-bold tabular-nums leading-tight break-words ${
                       bal < 0
                         ? 'text-red-600 dark:text-red-400'
                         : 'text-slate-900 dark:text-slate-100'
@@ -797,36 +797,36 @@ export const HomeView: React.FC<HomeViewProps> = ({
           )}
 
           {/* Monthly Spent, Upcoming & Unsettled Loan Debts Summary */}
-          <div className="grid grid-cols-3 gap-2.5 pt-1 border-t border-slate-100 dark:border-slate-800">
-            <div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+          <div className="grid grid-cols-3 gap-2 sm:gap-2.5 pt-1 border-t border-slate-100 dark:border-slate-800">
+            <div className="min-w-0">
+              <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 leading-tight">
                 {isEn ? 'Spent This Month' : 'এই মাসে খরচ'}
               </p>
-              <p className="mt-0.5 text-base font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+              <p className="mt-0.5 text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 tabular-nums leading-tight break-words">
                 {formatTaka(totalSpent, { lang })}
               </p>
             </div>
             <button
               type="button"
               onClick={() => onNavigateTab('upcoming')}
-              className="text-left group"
+              className="text-left group min-w-0"
             >
-              <p className="text-xs text-slate-500 dark:text-slate-400 group-hover:underline">
+              <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 group-hover:underline leading-tight">
                 {isEn ? 'Upcoming Expenses' : 'আগামী খরচ'}
               </p>
-              <p className="mt-0.5 text-base font-bold text-amber-700 dark:text-amber-400 tabular-nums">
+              <p className="mt-0.5 text-sm sm:text-base font-bold text-amber-700 dark:text-amber-400 tabular-nums leading-tight break-words">
                 {formatTaka(pendingUpcomingTotal, { lang })}
               </p>
             </button>
             <button
               type="button"
               onClick={() => onNavigateTab('debts')}
-              className="text-left group"
+              className="text-left group min-w-0"
             >
-              <p className="text-xs text-slate-500 dark:text-slate-400 group-hover:underline">
+              <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 group-hover:underline leading-tight">
                 {isEn ? 'Unsettled Loans' : 'বাকি ঋণ'}
               </p>
-              <p className="mt-0.5 text-base font-bold text-red-600 dark:text-red-400 tabular-nums">
+              <p className="mt-0.5 text-sm sm:text-base font-bold text-red-600 dark:text-red-400 tabular-nums leading-tight break-words">
                 {formatTaka(unsettledLoanDebts, { lang })}
               </p>
             </button>
@@ -836,7 +836,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <button
               type="button"
               onClick={openIncomeEditor}
-              className="min-h-[46px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0B0F14] flex items-center justify-center gap-2 text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+              className="min-h-[46px] px-2.5 sm:px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0B0F14] flex items-center justify-center gap-1.5 text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors text-center leading-tight"
             >
               <Wallet className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0" />
               <span>{isEn ? 'Add Income' : 'হাতখরচ / আয় যোগ'}</span>
@@ -844,7 +844,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <button
               type="button"
               onClick={onOpenQuickAdd}
-              className="min-h-[46px] px-3 rounded-xl bg-teal-700 hover:bg-teal-800 flex items-center justify-center gap-2 text-xs sm:text-sm font-semibold text-white transition-colors whitespace-nowrap"
+              className="min-h-[46px] px-2.5 sm:px-3 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 flex items-center justify-center gap-1.5 text-xs sm:text-sm font-semibold text-white transition-colors text-center leading-tight"
             >
               <Plus className="w-4 h-4 shrink-0" />
               <span>{isEn ? 'Quick Expense' : 'দ্রুত খরচ লিখুন'}</span>

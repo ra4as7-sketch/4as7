@@ -276,7 +276,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           type="button"
           onClick={() => void handleExportPdf()}
           disabled={exporting !== null}
-          className="min-h-[44px] px-2.5 rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-center gap-1.5"
+          className="min-h-[44px] px-2 py-1.5 rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 text-[11px] sm:text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-center gap-1 min-w-0"
         >
           <FileText className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0" />
           <span className="truncate">{isEn ? 'PDF Report' : 'PDF রিপোর্ট'}</span>
@@ -285,7 +285,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           type="button"
           onClick={() => void handleExportCsv()}
           disabled={exporting !== null}
-          className="min-h-[44px] px-2.5 rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-center gap-1.5"
+          className="min-h-[44px] px-2 py-1.5 rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 text-[11px] sm:text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-center gap-1 min-w-0"
         >
           <FileSpreadsheet className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
           <span className="truncate">{isEn ? 'CSV / Excel' : 'CSV / এক্সেল'}</span>
@@ -293,7 +293,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         <button
           type="button"
           onClick={() => setSummaryOpen(true)}
-          className="min-h-[44px] px-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-xs font-semibold text-white flex items-center justify-center gap-1.5"
+          className="min-h-[44px] px-2 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-[11px] sm:text-xs font-semibold text-white flex items-center justify-center gap-1 min-w-0"
         >
           <Sparkles className="w-4 h-4 shrink-0" />
           <span className="truncate">{isEn ? 'Month Summary' : 'মাসের সারসংক্ষেপ'}</span>
@@ -443,8 +443,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               </div>
 
               <div className="pt-2 overflow-x-auto">
-                <div className="min-w-[300px]">
-                  <div className="h-44 flex items-end gap-[3px] border-b border-slate-200 dark:border-slate-800 pb-1">
+                <div className="w-full">
+                  <div className="h-44 flex items-end gap-[2px] sm:gap-[3px] border-b border-slate-200 dark:border-slate-800 pb-1">
                     {dailyData.map((d) => {
                       const isFocused = inspectedDay?.day === d.day;
                       const isPeak = peakDay.amount > 0 && peakDay.day === d.day;

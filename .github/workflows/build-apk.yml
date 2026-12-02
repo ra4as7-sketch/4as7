@@ -38,6 +38,20 @@ jobs:
           npm install --legacy-peer-deps --no-save --no-audit --no-fund @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/local-notifications@7
           npx cap add android
           npx cap sync android
+          node -e '
+            const fs = require("fs");
+            const p = "android/app/src/main/AndroidManifest.xml";
+            let xml = fs.readFileSync(p, "utf8");
+            if (!xml.includes("android:screenOrientation")) {
+              xml = xml.replace(/<activity\b([^>]*)>/, "<activity$1 android:screenOrientation=\"portrait\">");
+            } else {
+              xml = xml.replace(/android:screenOrientation="[^"]*"/, "android:screenOrientation=\"portrait\"");
+            }
+            if (!xml.includes("android:windowSoftInputMode")) {
+              xml = xml.replace(/<activity\b([^>]*)>/, "<activity$1 android:windowSoftInputMode=\"adjustResize\">");
+            }
+            fs.writeFileSync(p, xml);
+          '
 
       - name: Build Debug APK
         working-directory: android
