@@ -1,0 +1,536 @@
+import React, { useMemo, useState } from 'react';
+import { ArrowLeftRight, Trash2, X } from 'lucide-react';
+import { AccountId, HisabData } from '../types';
+import {
+  ACCOUNT_DOT_BG,
+  ALL_ACCOUNTS,
+  formatBengaliDate,
+  formatTaka,
+  getAccountLabel,
+  getCategoryLabel,
+  getDebtTxExtraCash,
+} from '../utils/bengali';
+
+interface AccountHistoryModalProps {
+  isOpen: boolean;
+  initialAccount: AccountId | 'all';
+  data: HisabData;
+  balances: Record<AccountId, number>;
+  onClose: () => void;
+  onDeleteTransfer: (id: string) => void;
+}
+
+interface UnifiedAccountTx {
+  id: string;
+  date: string;
+  createdAt: number;
+  title: string;
+  subtitle: string;
+  amount: number;
+  direction: 'in' | 'out';
+  account: AccountId;
+  kind: 'income' | 'expense' | 'transfer' | 'debt' | 'loan';
+  rawTransferId?: string;
+  isDebtLinked?: boolean;
+  isLoanLinked?: boolean;
+  isLoanRepaidTag?: boolean;
+}
+
+export const AccountHistoryModal: React.FC<AccountHistoryModalProps> = ({
+  isOpen,
+  initialAccount,
+  data,
+  balances,
+  onClose,
+  onDeleteTransfer,
+}) => {
+  const lang = data.settings.language;
+  const isEn = lang === 'en';
+  const [filterAccount, setFilterAccount] = useState<AccountId | 'all'>(initialAccount);
+
+  React.useEffect(() => {
+    if (isOpen) setFilterAccount(initialAccount);
+  }, [isOpen, initialAccount]);
+
+  const transactions = useMemo(() => {
+    const friendMap = new Map(data.friends.map((f) => [f.id, f.name]));
+    const loanMap = new Map((data.loans || []).map((l) => [l.id, l]));
+    const expenseIds = new Set(data.expenses.map((e) => e.id));
+    const incomeIds = new Set(data.incomes.map((i) => i.id));
+    const items: UnifiedAccountTx[] = [];
+
+    // 1. Incomes (cash accounts only)
+    for (const inc of data.incomes) {
+      const acc = inc.account || 'cash';
+      if (filterAccount !== 'all' && acc !== filterAccount) continue;
+      const sourceLabel = inc.source
+        ? isEn && inc.source === 'দেনা ফেরত'
+          ? 'Debt Return'
+          : inc.source
+        : isEn
+          ? 'Income'
+          : 'আয়';
+      items.push({
+        id: `inc-${inc.id}`,
+        date: inc.date,
+        createdAt: inc.createdAt,
+        title: inc.note,
+        subtitle: `${sourceLabel} · ${getAccountLabel(acc, lang)}`,
+        amount: inc.amount,
+        direction: 'in',
+        account: acc,
+        kind: 'income',
+        isDebtLinked: Boolean(inc.linkedDebtTxId || inc.source === 'দেনা ফেরত'),
+      });
+    }
+
+    // 2. Expenses (cash accounts or Loan)
+    for (const exp of data.expenses) {
+      const acc = exp.account || 'cash';
+      if (filterAccount !== 'all' && acc !== filterAccount) continue;
+
+      const isLoanRepayExp = Boolean(
+        exp.linkedDebtSettlementId ||
+          exp.linkedLoanRepaymentId ||
+          exp.category === 'ঋণ পরিশোধ'
+      );
+      const isLoanFundedExp = acc === 'loan';
+      const isDebtLinked = Boolean(
+        (!exp.linkedDebtSettlementId && exp.linkedDebtTxId) || exp.category === 'দেনা পরিশোধ'
+      );
+
+      items.push({
+        id: `exp-${exp.id}`,
+        date: exp.date,
+        createdAt: exp.createdAt,
+        title: exp.note || getCategoryLabel(exp.category, lang),
+        subtitle: `${getCategoryLabel(exp.category, lang)} · ${getAccountLabel(acc, lang)}`,
+        amount: exp.amount,
+        // On the 'loan' tab, a loan-funded expense increases loan liability (+)
+        direction: filterAccount === 'loan' && isLoanFundedExp ? 'in' : 'out',
+        account: acc,
+        kind: 'expense',
+        isDebtLinked,
+        isLoanRepaidTag: isLoanRepayExp,
+        isLoanLinked: !isLoanRepayExp && (isLoanFundedExp || Boolean(exp.linkedLoanId)),
+      });
+    }
+
+    // 3. Transfers (between cash accounts only)
+    for (const tr of data.transfers || []) {
+      if (filterAccount === 'loan') continue;
+      if (filterAccount === 'all') {
+        items.push({
+          id: `tr-${tr.id}`,
+          date: tr.date,
+          createdAt: tr.createdAt,
+          title:
+            tr.note ||
+            `${getAccountLabel(tr.fromAccount, lang)} → ${getAccountLabel(tr.toAccount, lang)}`,
+          subtitle: `${isEn ? 'Transfer' : 'ট্রান্সফার'} · ${getAccountLabel(tr.fromAccount, lang)} → ${getAccountLabel(tr.toAccount, lang)}`,
+          amount: tr.amount,
+          direction: 'out',
+          account: tr.fromAccount,
+          kind: 'transfer',
+          rawTransferId: tr.id,
+        });
+      } else {
+        if (tr.fromAccount === filterAccount) {
+          items.push({
+            id: `tr-out-${tr.id}`,
+            date: tr.date,
+            createdAt: tr.createdAt,
+            title:
+              tr.note ||
+              (isEn
+                ? `Transfer to ${getAccountLabel(tr.toAccount, lang)}`
+                : `${getAccountLabel(tr.toAccount, lang)}-এ ট্রান্সফার`),
+            subtitle: `${isEn ? 'Transfer Out' : 'ট্রান্সফার গেছে'} · ${getAccountLabel(tr.fromAccount, lang)} → ${getAccountLabel(tr.toAccount, lang)}`,
+            amount: tr.amount,
+            direction: 'out',
+            account: tr.fromAccount,
+            kind: 'transfer',
+            rawTransferId: tr.id,
+          });
+        }
+        if (tr.toAccount === filterAccount) {
+          items.push({
+            id: `tr-in-${tr.id}`,
+            date: tr.date,
+            createdAt: tr.createdAt,
+            title:
+              tr.note ||
+              (isEn
+                ? `Transfer from ${getAccountLabel(tr.fromAccount, lang)}`
+                : `${getAccountLabel(tr.fromAccount, lang)} থেকে এসেছে`),
+            subtitle: `${isEn ? 'Transfer In' : 'ট্রান্সফার এসেছে'} · ${getAccountLabel(tr.fromAccount, lang)} → ${getAccountLabel(tr.toAccount, lang)}`,
+            amount: tr.amount,
+            direction: 'in',
+            account: tr.toAccount,
+            kind: 'transfer',
+            rawTransferId: tr.id,
+          });
+        }
+      }
+    }
+
+    // 4. Loans received & loan liability entries
+    for (const loan of data.loans || []) {
+      if (loan.receivedAccount && (filterAccount === 'all' || filterAccount === loan.receivedAccount)) {
+        items.push({
+          id: `loan-rcv-${loan.id}`,
+          date: loan.date,
+          createdAt: loan.createdAt,
+          title: loan.note ? `${loan.lenderName} (${loan.note})` : loan.lenderName,
+          subtitle: `${isEn ? 'Loan Received (not income)' : 'ঋণ গ্রহণ (আয় নয়)'} · ${getAccountLabel(loan.receivedAccount, lang)}`,
+          amount: loan.amount,
+          direction: 'in',
+          account: loan.receivedAccount,
+          kind: 'loan',
+          isLoanLinked: true,
+        });
+      }
+
+      if (filterAccount === 'loan' && !loan.linkedExpenseId) {
+        items.push({
+          id: `loan-add-${loan.id}`,
+          date: loan.date,
+          createdAt: loan.createdAt,
+          title: loan.note ? `${loan.lenderName} (${loan.note})` : loan.lenderName,
+          subtitle: loan.receivedAccount
+            ? `${isEn ? 'Loan Received into' : 'ঋণ গ্রহণ:'} ${getAccountLabel(loan.receivedAccount, lang)}`
+            : isEn
+              ? 'Loan Liability'
+              : 'ঋণ যুক্ত হয়েছে',
+          amount: loan.amount,
+          direction: 'in',
+          account: 'loan',
+          kind: 'loan',
+          isLoanLinked: true,
+        });
+      }
+    }
+
+    // 5. Loan Repayments (shown on 'loan' tab reducing debt; cash accounts already have linked 'ঋণ পরিশোধ' expense)
+    for (const rep of data.loanRepayments || []) {
+      const loan = loanMap.get(rep.loanId);
+      const lender = loan?.lenderName || (isEn ? 'Loan' : 'ঋণ');
+      if (filterAccount === 'loan') {
+        items.push({
+          id: `loan-rep-${rep.id}`,
+          date: rep.date,
+          createdAt: rep.createdAt,
+          title: rep.note ? `${lender} (${rep.note})` : lender,
+          subtitle: `${isEn ? 'Loan Repayment' : 'ঋণ পরিশোধ'} · ${getAccountLabel(rep.fromAccount, lang)}`,
+          amount: rep.amount,
+          direction: 'out',
+          account: 'loan',
+          kind: 'loan',
+          isLoanLinked: true,
+        });
+      } else if (!rep.linkedExpenseId || !expenseIds.has(rep.linkedExpenseId)) {
+        if (filterAccount === 'all' || filterAccount === rep.fromAccount) {
+          items.push({
+            id: `loan-rep-cash-${rep.id}`,
+            date: rep.date,
+            createdAt: rep.createdAt,
+            title: rep.note ? `${lender} (${rep.note})` : lender,
+            subtitle: `${isEn ? 'Loan Repayment' : 'ঋণ পরিশোধ'} · ${getAccountLabel(rep.fromAccount, lang)}`,
+            amount: rep.amount,
+            direction: 'out',
+            account: rep.fromAccount,
+            kind: 'loan',
+            isLoanLinked: true,
+          });
+        }
+      }
+    }
+
+    // 6. Friends' debt transactions (skip linked repayments already covered by expenses/incomes, and handle loan-funded expense debts)
+    for (const tx of data.debtTransactions) {
+      const fname = friendMap.get(tx.friendId) || (isEn ? 'Friend' : 'বন্ধু');
+      if (tx.isLoanExpense) {
+        const catLabel = getCategoryLabel(tx.expenseCategory || 'অন্যান্য', lang);
+        const extraCash = getDebtTxExtraCash(tx);
+        if (filterAccount === 'loan') {
+          items.push({
+            id: `loan-exp-debt-${tx.id}`,
+            date: tx.date,
+            createdAt: tx.createdAt,
+            title: tx.note ? `${tx.note} (${fname})` : `${catLabel} · ${fname}`,
+            subtitle: `${isEn ? 'Borrowed for expense' : 'খরচের জন্য ধার'} · ${catLabel}`,
+            amount: tx.amount,
+            direction: 'in',
+            account: 'loan',
+            kind: 'loan',
+            isLoanLinked: true,
+          });
+          for (const st of tx.settlements || []) {
+            items.push({
+              id: `loan-exp-settle-${st.id}`,
+              date: st.date,
+              createdAt: st.createdAt,
+              title: tx.note ? `${tx.note} (${fname})` : `${catLabel} · ${fname}`,
+              subtitle: `${isEn ? 'Settled via' : 'সেটেল:'} ${getAccountLabel(st.account, lang)}`,
+              amount: st.amount,
+              direction: 'out',
+              account: 'loan',
+              kind: 'loan',
+              isLoanRepaidTag: true,
+            });
+          }
+        } else {
+          // Cash account or 'all': show extra cash received (if any) and extra cash returned on settlements
+          if (extraCash > 0 && tx.extraCashAccount) {
+            if (filterAccount === 'all' || filterAccount === tx.extraCashAccount) {
+              items.push({
+                id: `loan-extra-in-${tx.id}`,
+                date: tx.date,
+                createdAt: tx.createdAt,
+                title: tx.note ? `${tx.note} (${fname})` : `${fname}`,
+                subtitle: `${isEn ? 'Extra cash from loan (not income)' : 'ঋণ থেকে হাতে পাওয়া নগদ (আয় নয়)'} · ${getAccountLabel(tx.extraCashAccount, lang)}`,
+                amount: extraCash,
+                direction: 'in',
+                account: tx.extraCashAccount,
+                kind: 'loan',
+                isLoanLinked: true,
+              });
+            }
+          }
+          for (const st of tx.settlements || []) {
+            if (filterAccount !== 'all' && filterAccount !== st.account) continue;
+            const linkedExp = st.linkedExpenseId
+              ? data.expenses.find((e) => e.id === st.linkedExpenseId)
+              : undefined;
+            const expDeducted = linkedExp ? linkedExp.amount : 0;
+            const extraOut = Math.max(0, Math.round((st.amount - expDeducted) * 100) / 100);
+            if (extraOut > 0) {
+              items.push({
+                id: `loan-extra-out-${st.id}`,
+                date: st.date,
+                createdAt: st.createdAt,
+                title: tx.note ? `${tx.note} (${fname})` : `${fname}`,
+                subtitle: `${isEn ? 'Borrowed extra cash repaid' : 'অতিরিক্ত ধার ফেরত'} · ${getAccountLabel(st.account, lang)}`,
+                amount: extraOut,
+                direction: 'out',
+                account: st.account,
+                kind: 'loan',
+                isLoanRepaidTag: true,
+              });
+            }
+          }
+        }
+        continue;
+      }
+
+      if (tx.type === 'repayment_paid' && tx.linkedExpenseId && expenseIds.has(tx.linkedExpenseId)) {
+        continue;
+      }
+      if (tx.type === 'repayment_received' && tx.linkedIncomeId && incomeIds.has(tx.linkedIncomeId)) {
+        continue;
+      }
+      const acc = tx.account || 'cash';
+      if (filterAccount !== 'all' && acc !== filterAccount) continue;
+      const isOut = tx.type === 'gave' || tx.type === 'repayment_paid';
+      const actionLabel =
+        tx.type === 'gave'
+          ? isEn
+            ? `Gave to ${fname}`
+            : `${fname}-কে দিয়েছি`
+          : tx.type === 'took'
+            ? isEn
+              ? `Took from ${fname}`
+              : `${fname} থেকে নিয়েছি`
+            : tx.type === 'repayment_received'
+              ? isEn
+                ? `${fname} repaid`
+                : `${fname} ফেরত দিয়েছে`
+              : isEn
+                ? `Repaid ${fname}`
+                : `${fname}-কে পরিশোধ`;
+
+      items.push({
+        id: `debt-${tx.id}`,
+        date: tx.date,
+        createdAt: tx.createdAt,
+        title: tx.note || actionLabel,
+        subtitle: `${actionLabel} · ${getAccountLabel(acc, lang)}`,
+        amount: tx.amount,
+        direction: isOut ? 'out' : 'in',
+        account: acc,
+        kind: 'debt',
+      });
+    }
+
+    return items.sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
+  }, [data, filterAccount, isEn, lang]);
+
+  if (!isOpen) return null;
+
+  const activeTotal =
+    filterAccount === 'all'
+      ? balances.bkash + balances.bank + balances.cash
+      : balances[filterAccount];
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs"
+      role="dialog"
+      aria-modal="true"
+      aria-label={isEn ? 'Account Transaction History' : 'অ্যাকাউন্ট লেনদেনের ইতিহাস'}
+    >
+      <div className="w-full sm:max-w-lg max-h-[88vh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#131A22] border-t sm:border border-slate-200 dark:border-slate-800 p-5 shadow-2xl">
+        <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-3 sm:hidden shrink-0" />
+
+        <div className="flex items-center justify-between mb-3 shrink-0">
+          <div>
+            <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+              {isEn ? 'Account History' : 'অ্যাকাউন্ট লেনদেনের ইতিহাস'}
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+              {filterAccount === 'all'
+                ? isEn
+                  ? 'Available Balance: '
+                  : 'মোট ব্যালেন্স: '
+                : filterAccount === 'loan'
+                  ? isEn
+                    ? 'Loan Outstanding: '
+                    : 'বকেয়া ঋণ: '
+                  : `${getAccountLabel(filterAccount, lang)}: `}
+              <strong
+                className={
+                  filterAccount === 'loan'
+                    ? 'text-red-600 dark:text-red-400'
+                    : 'text-slate-900 dark:text-slate-100'
+                }
+              >
+                {formatTaka(activeTotal, { lang })}
+              </strong>
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+            aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Account Filter Tabs */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-3 shrink-0">
+          {(['all', ...ALL_ACCOUNTS] as const).map((acc) => {
+            const active = filterAccount === acc;
+            return (
+              <button
+                key={acc}
+                type="button"
+                onClick={() => setFilterAccount(acc)}
+                className={`min-h-[38px] px-3 rounded-xl text-xs font-semibold border whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+                  active
+                    ? acc === 'loan'
+                      ? 'bg-red-600 text-white border-red-600'
+                      : 'bg-teal-700 text-white border-teal-700'
+                    : 'bg-slate-50 dark:bg-[#0B0F14] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800'
+                }`}
+              >
+                {acc !== 'all' && (
+                  <span
+                    className={`w-2 h-2 rounded-full ${active ? 'bg-white' : ACCOUNT_DOT_BG[acc]}`}
+                  />
+                )}
+                <span>{acc === 'all' ? (isEn ? 'All' : 'সব') : getAccountLabel(acc, lang)}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Scrollable History List */}
+        <div className="flex-1 overflow-y-auto -mx-1 px-1">
+          {transactions.length === 0 ? (
+            <div className="py-10 text-center space-y-1">
+              <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
+                {isEn ? 'No transactions found' : 'কোনো লেনদেন পাওয়া যায়নি'}
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {isEn
+                  ? 'Income, expenses, transfers, loans, and repayments for this account will appear here.'
+                  : 'এই অ্যাকাউন্টের আয়, খরচ, ট্রান্সফার, ঋণ ও পরিশোধের লেনদেন এখানে দেখাবে।'}
+              </p>
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              {transactions.map((item) => {
+                // On the 'loan' tab, '+' means loan increased (red) and '-' means loan repaid (teal)
+                const isLoanTab = filterAccount === 'loan';
+                const amountColorClass = isLoanTab
+                  ? item.direction === 'in'
+                    ? 'text-red-600 dark:text-red-400'
+                    : 'text-teal-700 dark:text-teal-400'
+                  : item.direction === 'in'
+                    ? 'text-teal-700 dark:text-teal-400'
+                    : 'text-red-600 dark:text-red-400';
+
+                return (
+                  <div key={item.id} className="py-2.5 flex items-center justify-between gap-2.5">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                          {item.title}
+                        </p>
+                        {item.isDebtLinked && (
+                          <span className="inline-block px-1.5 py-0.5 rounded bg-rose-500/12 text-rose-700 dark:text-rose-300 text-[10px] font-semibold shrink-0">
+                            {isEn ? 'Debt' : 'দেনা'}
+                          </span>
+                        )}
+                        {item.isLoanRepaidTag && (
+                          <span className="inline-block px-1.5 py-0.5 rounded bg-red-500/12 text-red-700 dark:text-red-300 text-[10px] font-semibold shrink-0">
+                            {isEn ? 'Loan Repaid' : 'ঋণ পরিশোধ'}
+                          </span>
+                        )}
+                        {item.isLoanLinked && (
+                          <span className="inline-block px-1.5 py-0.5 rounded bg-red-500/12 text-red-700 dark:text-red-300 text-[10px] font-semibold shrink-0">
+                            {isEn ? 'Loan' : 'ঋণ'}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        {item.subtitle} · {formatBengaliDate(item.date, true, lang)}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      {item.kind === 'transfer' && filterAccount === 'all' ? (
+                        <span className="inline-flex items-center gap-1 text-sm font-bold text-slate-700 dark:text-slate-300 tabular-nums">
+                          <ArrowLeftRight className="w-3.5 h-3.5 text-slate-400" />
+                          {formatTaka(item.amount, { lang })}
+                        </span>
+                      ) : (
+                        <span className={`text-sm font-bold tabular-nums ${amountColorClass}`}>
+                          {item.direction === 'in' ? '+' : '-'}
+                          {formatTaka(item.amount, { lang })}
+                        </span>
+                      )}
+
+                      {item.rawTransferId && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteTransfer(item.rawTransferId!)}
+                          aria-label={isEn ? 'Delete transfer' : 'ট্রান্সফার মুছুন'}
+                          className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-400 hover:text-red-600"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

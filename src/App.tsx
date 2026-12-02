@@ -1,0 +1,1729 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Moon, Settings, Sun } from 'lucide-react';
+import {
+  AccountId,
+  CashAccountId,
+  DebtTransaction,
+  ExpenseCategory,
+  ExpenseEntry,
+  Friend,
+  HisabData,
+  IncomeEntry,
+  Language,
+  LoanEntry,
+  LoanRepayment,
+  PlannedUpcomingItem,
+  TabId,
+  TransferEntry,
+  UpcomingItem,
+} from './types';
+import {
+  createEmptyData,
+  createEmptyMonthRecord,
+  createSampleData,
+  loadFromIndexedDB,
+  loadInitialDataSync,
+  persistData,
+} from './storage/db';
+import {
+  computeAccountBalances,
+  generateId,
+  getCategoryLabel,
+  getCurrentMonthKey,
+  getDebtTxExpensePortion,
+  getMonthKeyFromDate,
+  getTodayISO,
+} from './utils/bengali';
+import { BottomNav, NAV_ITEMS } from './components/BottomNav';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAComponents';
+import { PinLockScreen } from './components/PinLockScreen';
+import { QuickExpenseSheet } from './components/QuickExpenseSheet';
+import { SettingsModal } from './components/SettingsModal';
+import { HomeView } from './components/HomeView';
+import { ExpensesView } from './components/ExpensesView';
+import { UpcomingView } from './components/UpcomingView';
+import { PlanningView } from './components/PlanningView';
+import { DebtsView } from './components/DebtsView';
+import { ReportsView } from './components/ReportsView';
+
+export default function App() {
+  const [{ data: initialData, isBrandNew }] = useState(() => loadInitialDataSync());
+  const [data, setData] = useState<HisabData>(initialData);
+  const [isLocked, setIsLocked] = useState<boolean>(
+    () => Boolean(initialData.settings.pinEnabled && initialData.settings.pinHash)
+  );
+  const [activeTab, setActiveTab] = useState<TabId>('home');
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => getCurrentMonthKey());
+
+  const [expenseSheetOpen, setExpenseSheetOpen] = useState(false);
+  const [expenseQuickMode, setExpenseQuickMode] = useState(true);
+  const [editingExpense, setEditingExpense] = useState<ExpenseEntry | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  const [toast, setToast] = useState<string | null>(null);
+
+  const lang = data.settings.language;
+  const isEn = lang === 'en';
+  const accountBalances = useMemo(() => computeAccountBalances(data), [data]);
+
+  const notify = useCallback((msg: string) => {
+    setToast(msg);
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 2600);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  // Recover from IndexedDB if localStorage was empty
+  useEffect(() => {
+    if (!isBrandNew) return;
+    let active = true;
+    void loadFromIndexedDB().then((idbData) => {
+      if (!active || !idbData) return;
+      const hasRecords =
+        idbData.expenses.length > 0 ||
+        idbData.incomes.length > 0 ||
+        idbData.friends.length > 0 ||
+        idbData.upcoming.length > 0 ||
+        (idbData.transfers && idbData.transfers.length > 0) ||
+        (idbData.loans && idbData.loans.length > 0) ||
+        Object.values(idbData.openingBalances || {}).some((v) => v > 0) ||
+        Object.values(idbData.months).some((m) => m.budget > 0);
+      if (hasRecords) {
+        setData(idbData);
+        if (idbData.settings.pinEnabled && idbData.settings.pinHash) {
+          setIsLocked(true);
+        }
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [isBrandNew]);
+
+  // Persist data & sync theme/language on <html>
+  useEffect(() => {
+    persistData(data);
+    const isDark = data.settings.theme === 'dark';
+    document.documentElement.classList.toggle('dark', isDark);
+    document.documentElement.lang = data.settings.language;
+    document.title =
+      data.settings.language === 'en'
+        ? 'Hisab — Personal Budget & Expenses'
+        : 'হিসাব — ব্যক্তিগত বাজেট ও খরচ';
+    const themeMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeMeta) {
+      themeMeta.setAttribute('content', isDark ? '#0B0F14' : '#0F766E');
+    }
+  }, [data]);
+
+  const updateData = useCallback((updater: (prev: HisabData) => HisabData) => {
+    setData((prev) => updater(prev));
+  }, []);
+
+  const handleToggleTheme = () => {
+    updateData((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        theme: prev.settings.theme === 'dark' ? 'light' : 'dark',
+      },
+    }));
+  };
+
+  const handleChangeLanguage = (nextLang: Language) => {
+    updateData((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        language: nextLang,
+      },
+    }));
+  };
+
+  const handleUpdatePin = (enabled: boolean, pinHash: string) => {
+    updateData((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        pinEnabled: enabled,
+        pinHash,
+      },
+    }));
+  };
+
+  const handleToggleCountExpensesInBudget = () => {
+    updateData((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        countExpensesInBudget: !prev.settings.countExpensesInBudget,
+      },
+    }));
+  };
+
+  const handleSaveOpeningBalances = (balances: Record<CashAccountId, number>) => {
+    updateData((prev) => ({
+      ...prev,
+      openingBalances: balances,
+      settings: { ...prev.settings, onboardingDismissed: true },
+    }));
+    notify(isEn ? 'Opening balances saved' : 'শুরুর ব্যালেন্স সংরক্ষিত হয়েছে');
+  };
+
+  const handleAddTransfer = (transfer: Omit<TransferEntry, 'id' | 'createdAt'>) => {
+    updateData((prev) => ({
+      ...prev,
+      transfers: [
+        ...prev.transfers,
+        { ...transfer, id: generateId(), createdAt: Date.now() },
+      ],
+      settings: { ...prev.settings, onboardingDismissed: true },
+    }));
+    notify(isEn ? 'Transfer completed' : 'ট্রান্সফার সম্পন্ন হয়েছে');
+  };
+
+  const handleDeleteTransfer = (id: string) => {
+    updateData((prev) => ({
+      ...prev,
+      transfers: prev.transfers.filter((t) => t.id !== id),
+    }));
+    notify(isEn ? 'Transfer deleted' : 'ট্রান্সফার মুছে ফেলা হয়েছে');
+  };
+
+  const handleUpdateMonthBudget = (
+    monthKey: string,
+    budget: number,
+    categoryBudgets: Record<ExpenseCategory, number>
+  ) => {
+    updateData((prev) => ({
+      ...prev,
+      months: {
+        ...prev.months,
+        [monthKey]: { budget, categoryBudgets },
+      },
+      settings: { ...prev.settings, onboardingDismissed: true },
+    }));
+    notify(isEn ? 'Budget saved' : 'বাজেট সংরক্ষিত হয়েছে');
+  };
+
+  const handleAddIncome = (entry: Omit<IncomeEntry, 'id' | 'createdAt'>) => {
+    updateData((prev) => ({
+      ...prev,
+      incomes: [
+        ...prev.incomes,
+        { ...entry, id: generateId(), createdAt: Date.now() },
+      ],
+      settings: {
+        ...prev.settings,
+        lastUsedAccount: entry.account,
+        onboardingDismissed: true,
+      },
+    }));
+    notify(isEn ? 'Income added to account' : 'আয় অ্যাকাউন্টে যোগ হয়েছে');
+  };
+
+  const handleDeleteIncome = (id: string) => {
+    updateData((prev) => {
+      const targetIncome = prev.incomes.find((i) => i.id === id);
+      const linkedTxId = targetIncome?.linkedDebtTxId;
+      return {
+        ...prev,
+        incomes: prev.incomes.filter((i) => i.id !== id),
+        debtTransactions: prev.debtTransactions.filter(
+          (t) => t.id !== linkedTxId && t.linkedIncomeId !== id
+        ),
+      };
+    });
+    notify(isEn ? 'Income entry deleted' : 'আয়ের তথ্য মুছে ফেলা হয়েছে');
+  };
+
+  const resolveOrCreateFriend = (
+    friends: Friend[],
+    options?: { loanFriendId?: string; loanFriendName?: string; friendId?: string; friendName?: string }
+  ): { friendId: string; nextFriends: Friend[] } => {
+    const idCandidate = options?.loanFriendId || options?.friendId;
+    if (idCandidate && friends.some((f) => f.id === idCandidate)) {
+      return { friendId: idCandidate, nextFriends: friends };
+    }
+    const rawName = (options?.loanFriendName || options?.friendName || '').trim();
+    const fallbackName = rawName || (isEn ? 'Friend' : 'বন্ধু');
+    const existing = friends.find(
+      (f) => f.name.trim().toLowerCase() === fallbackName.toLowerCase()
+    );
+    if (existing) {
+      return { friendId: existing.id, nextFriends: friends };
+    }
+    const created: Friend = {
+      id: generateId(),
+      name: fallbackName,
+      createdAt: Date.now(),
+    };
+    return { friendId: created.id, nextFriends: [...friends, created] };
+  };
+
+  const buildLoanSettlementExpenseNote = (
+    friendName: string,
+    category: ExpenseCategory,
+    origNote: string
+  ): string => {
+    const cleanNote = origNote.trim();
+    if (cleanNote) {
+      return isEn
+        ? `${cleanNote}, borrowed from ${friendName}`
+        : `${cleanNote}, ${friendName}-এর কাছ থেকে ধার`;
+    }
+    const catText = getCategoryLabel(category, lang);
+    return isEn
+      ? `${catText}, borrowed from ${friendName}`
+      : `${catText}, ${friendName}-এর কাছ থেকে ধার`;
+  };
+
+  /**
+   * Re-allocates settlements chronologically for a loan-funded debt transaction:
+   * - Expense portion is expensed FIRST (creating/updating linked ExpenseEntry items)
+   * - Extra cash returned beyond the expense portion does NOT create an ExpenseEntry
+   * - Any orphaned linked ExpenseEntry items are removed
+   */
+  const reconcileLoanExpenseTxAndSettlements = (
+    rawTx: DebtTransaction,
+    friends: Friend[],
+    expenses: ExpenseEntry[]
+  ): { updatedTx: DebtTransaction; nextExpenses: ExpenseEntry[] } => {
+    const friendName =
+      friends.find((f) => f.id === rawTx.friendId)?.name || (isEn ? 'Friend' : 'বন্ধু');
+    const savedCategory = rawTx.expenseCategory || 'অন্যান্য';
+    const totalLoan = Math.max(0, Math.round(rawTx.amount * 100) / 100);
+    const expensePortion = getDebtTxExpensePortion({ ...rawTx, amount: totalLoan });
+    const extraCashAmount = Math.max(0, Math.round((totalLoan - expensePortion) * 100) / 100);
+    const settleExpNote = buildLoanSettlementExpenseNote(friendName, savedCategory, rawTx.note);
+
+    const sortedSettlements = [...(rawTx.settlements || [])].sort(
+      (a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt
+    );
+
+    // Clamp settlements if total loan amount was edited smaller
+    let remainingLoanAllowance = totalLoan;
+    const keptSettlements: typeof sortedSettlements = [];
+    for (const st of sortedSettlements) {
+      if (remainingLoanAllowance <= 0) break;
+      const amt = Math.min(remainingLoanAllowance, Math.round(st.amount * 100) / 100);
+      if (amt <= 0) continue;
+      keptSettlements.push({ ...st, amount: amt });
+      remainingLoanAllowance = Math.max(
+        0,
+        Math.round((remainingLoanAllowance - amt) * 100) / 100
+      );
+    }
+
+    let remainingExpensePortion = expensePortion;
+    const nextExpenses = [...expenses];
+    const activeLinkedExpenseIds = new Set<string>();
+    const reconciledSettlements: typeof keptSettlements = [];
+
+    for (const st of keptSettlements) {
+      const expPaid = Math.min(st.amount, remainingExpensePortion);
+      const roundedExpPaid = Math.round(expPaid * 100) / 100;
+      const extraPaid = Math.max(0, Math.round((st.amount - roundedExpPaid) * 100) / 100);
+      remainingExpensePortion = Math.max(
+        0,
+        Math.round((remainingExpensePortion - roundedExpPaid) * 100) / 100
+      );
+
+      const existingIdx = nextExpenses.findIndex(
+        (e) =>
+          (st.linkedExpenseId && e.id === st.linkedExpenseId) ||
+          e.linkedDebtSettlementId === st.id
+      );
+
+      if (roundedExpPaid > 0) {
+        let linkedExpenseId: string;
+        if (existingIdx >= 0) {
+          linkedExpenseId = nextExpenses[existingIdx].id;
+          nextExpenses[existingIdx] = {
+            ...nextExpenses[existingIdx],
+            amount: roundedExpPaid,
+            category: savedCategory,
+            account: st.account,
+            date: st.date,
+            note: settleExpNote,
+            linkedDebtTxId: rawTx.id,
+            linkedDebtSettlementId: st.id,
+          };
+        } else {
+          linkedExpenseId = generateId();
+          nextExpenses.push({
+            id: linkedExpenseId,
+            amount: roundedExpPaid,
+            category: savedCategory,
+            account: st.account,
+            date: st.date,
+            note: settleExpNote,
+            createdAt: st.createdAt,
+            linkedDebtTxId: rawTx.id,
+            linkedDebtSettlementId: st.id,
+          });
+        }
+        activeLinkedExpenseIds.add(linkedExpenseId);
+        reconciledSettlements.push({
+          ...st,
+          linkedExpenseId,
+          expensePortionPaid: roundedExpPaid,
+          extraCashPortionPaid: extraPaid,
+        });
+      } else {
+        reconciledSettlements.push({
+          ...st,
+          linkedExpenseId: undefined,
+          expensePortionPaid: 0,
+          extraCashPortionPaid: extraPaid,
+        });
+      }
+    }
+
+    // Remove any orphaned settlement expenses for this debtTx
+    const cleanedExpenses = nextExpenses.filter((e) => {
+      if (e.linkedDebtTxId !== rawTx.id) return true;
+      return activeLinkedExpenseIds.has(e.id);
+    });
+
+    const settledTotal =
+      Math.round(reconciledSettlements.reduce((s, st) => s + st.amount, 0) * 100) / 100;
+    const remTotal = Math.max(0, Math.round((totalLoan - settledTotal) * 100) / 100);
+    const latestDate =
+      reconciledSettlements.length > 0
+        ? reconciledSettlements[reconciledSettlements.length - 1].date
+        : undefined;
+
+    const updatedTx: DebtTransaction = {
+      ...rawTx,
+      type: 'took',
+      amount: totalLoan,
+      isLoanExpense: true,
+      expensePortion,
+      extraCashAmount,
+      extraCashAccount:
+        extraCashAmount > 0 ? rawTx.extraCashAccount || 'cash' : undefined,
+      expenseCategory: savedCategory,
+      settlements: reconciledSettlements,
+      settledDate:
+        remTotal === 0 && reconciledSettlements.length > 0 ? latestDate : undefined,
+    };
+
+    return { updatedTx, nextExpenses: cleanedExpenses };
+  };
+
+  const handleSaveExpense = (
+    entry: Omit<ExpenseEntry, 'id' | 'createdAt'>,
+    editId?: string,
+    options?: {
+      loanFriendId?: string;
+      loanFriendName?: string;
+      loanAmount?: number;
+      extraCashAccount?: CashAccountId;
+    }
+  ) => {
+    // Loan-funded expense: does NOT create a normal ExpenseEntry.
+    // Creates an 'I took' DebtTransaction tagged 'খরচের জন্য ধার' with expensePortion & extraCashAmount.
+    if (entry.account === 'loan') {
+      const roundedExpense = Math.round(entry.amount * 100) / 100;
+      const roundedLoan = Math.max(
+        roundedExpense,
+        Math.round((options?.loanAmount ?? roundedExpense) * 100) / 100
+      );
+      const extraCash = Math.max(0, Math.round((roundedLoan - roundedExpense) * 100) / 100);
+
+      updateData((prev) => {
+        const now = Date.now();
+        const { friendId, nextFriends } = resolveOrCreateFriend(prev.friends, options);
+        const extraAcc: CashAccountId | undefined =
+          extraCash > 0
+            ? options?.extraCashAccount || prev.settings.lastUsedAccount || 'cash'
+            : undefined;
+
+        const newDebtTx: DebtTransaction = {
+          id: generateId(),
+          friendId,
+          type: 'took',
+          amount: roundedLoan,
+          expensePortion: roundedExpense,
+          extraCashAmount: extraCash,
+          extraCashAccount: extraAcc,
+          account: extraAcc || prev.settings.lastUsedAccount || 'cash',
+          date: entry.date,
+          note: entry.note.trim(),
+          createdAt: now,
+          isLoanExpense: true,
+          expenseCategory: entry.category,
+          settlements: [],
+        };
+
+        // If user edited an existing expense and switched its payment source to Loan, remove the old expense entry and any old auto-loan link
+        const nextExpenses = editId
+          ? prev.expenses.filter((e) => e.id !== editId)
+          : prev.expenses;
+        const nextLoans = editId
+          ? (prev.loans || []).filter((l) => l.linkedExpenseId !== editId)
+          : prev.loans || [];
+        const nextUpcoming = editId
+          ? prev.upcoming.map((u) =>
+              u.convertedExpenseId === editId
+                ? { ...u, convertedExpenseId: undefined, convertedDebtTxId: newDebtTx.id }
+                : u
+            )
+          : prev.upcoming;
+
+        return {
+          ...prev,
+          friends: nextFriends,
+          debtTransactions: [...prev.debtTransactions, newDebtTx],
+          expenses: nextExpenses,
+          loans: nextLoans,
+          upcoming: nextUpcoming,
+          settings: {
+            ...prev.settings,
+            onboardingDismissed: true,
+          },
+        };
+      });
+      notify(
+        extraCash > 0
+          ? isEn
+            ? 'Saved as loan expense & extra cash added to account'
+            : 'ঋণে করা খরচ সংরক্ষিত এবং অতিরিক্ত নগদ অ্যাকাউন্টে যোগ হয়েছে'
+          : isEn
+            ? 'Saved as borrowed expense'
+            : '“ঋণে করা খরচ” হিসেবে সংরক্ষিত হয়েছে'
+      );
+      return;
+    }
+
+    updateData((prev) => {
+      const now = Date.now();
+      const expId = editId || generateId();
+      const existingExp = editId ? prev.expenses.find((e) => e.id === editId) : undefined;
+      let nextLoans = [...(prev.loans || [])];
+      let nextRepayments = [...(prev.loanRepayments || [])];
+      let nextDebtTxs = [...prev.debtTransactions];
+      let nextExpenses = editId
+        ? prev.expenses.map((e) =>
+            e.id === editId
+              ? {
+                  ...entry,
+                  id: expId,
+                  createdAt: existingExp ? existingExp.createdAt : now,
+                  linkedDebtTxId: existingExp?.linkedDebtTxId,
+                  linkedDebtSettlementId: existingExp?.linkedDebtSettlementId,
+                  linkedLoanRepaymentId: existingExp?.linkedLoanRepaymentId,
+                  linkedLoanId: existingExp?.linkedLoanRepaymentId
+                    ? existingExp.linkedLoanId
+                    : undefined,
+                }
+              : e
+          )
+        : [
+            ...prev.expenses,
+            {
+              ...entry,
+              id: expId,
+              createdAt: now,
+            },
+          ];
+      let linkedLoanId = existingExp?.linkedLoanId;
+
+      if (editId) {
+        const autoCreatedLoan = nextLoans.find((l) => l.linkedExpenseId === editId);
+        if (autoCreatedLoan) {
+          nextLoans = nextLoans.filter((l) => l.id !== autoCreatedLoan.id);
+          nextRepayments = nextRepayments.filter((r) => r.loanId !== autoCreatedLoan.id);
+        }
+        if (!existingExp?.linkedLoanRepaymentId) {
+          linkedLoanId = undefined;
+        }
+      }
+
+      // Sync if editing a linked loan repayment expense
+      if (editId && existingExp?.linkedLoanRepaymentId) {
+        nextRepayments = nextRepayments.map((r) =>
+          r.id === existingExp.linkedLoanRepaymentId
+            ? {
+                ...r,
+                amount: entry.amount,
+                fromAccount: entry.account as CashAccountId,
+                date: entry.date,
+              }
+            : r
+        );
+      }
+
+      // Sync if editing a linked debt settlement expense
+      if (editId && existingExp?.linkedDebtSettlementId && existingExp.linkedDebtTxId) {
+        const settleId = existingExp.linkedDebtSettlementId;
+        const targetTx = nextDebtTxs.find((t) => t.id === existingExp.linkedDebtTxId);
+        if (targetTx) {
+          const oldSt = (targetTx.settlements || []).find((st) => st.id === settleId);
+          const deltaExp = Math.round((entry.amount - existingExp.amount) * 100) / 100;
+          const updatedSettlements = (targetTx.settlements || []).map((st) => {
+            if (st.id !== settleId) return st;
+            const nextStAmount = Math.max(
+              0.01,
+              Math.min(targetTx.amount, Math.round((st.amount + deltaExp) * 100) / 100)
+            );
+            return {
+              ...st,
+              amount: nextStAmount,
+              account: entry.account as CashAccountId,
+              date: entry.date,
+            };
+          });
+          const nextExpPortion =
+            oldSt && (oldSt.extraCashPortionPaid || 0) > 0 && deltaExp !== 0
+              ? Math.max(
+                  0,
+                  Math.min(
+                    targetTx.amount,
+                    Math.round((getDebtTxExpensePortion(targetTx) + deltaExp) * 100) / 100
+                  )
+                )
+              : targetTx.expensePortion;
+          const { updatedTx, nextExpenses: reconciledExp } =
+            reconcileLoanExpenseTxAndSettlements(
+              {
+                ...targetTx,
+                expensePortion: nextExpPortion,
+                settlements: updatedSettlements,
+              },
+              prev.friends,
+              nextExpenses
+            );
+          nextDebtTxs = nextDebtTxs.map((t) => (t.id === targetTx.id ? updatedTx : t));
+          nextExpenses = reconciledExp;
+        }
+      } else if (editId && existingExp?.linkedDebtTxId) {
+        nextDebtTxs = nextDebtTxs.map((t) =>
+          t.id === existingExp.linkedDebtTxId
+            ? {
+                ...t,
+                amount: entry.amount,
+                account: entry.account as CashAccountId,
+                date: entry.date,
+              }
+            : t
+        );
+      }
+
+      if (editId && linkedLoanId && existingExp?.linkedLoanRepaymentId) {
+        nextExpenses = nextExpenses.map((e) =>
+          e.id === expId ? { ...e, linkedLoanId } : e
+        );
+      }
+
+      return {
+        ...prev,
+        loans: nextLoans,
+        loanRepayments: nextRepayments,
+        expenses: nextExpenses,
+        debtTransactions: nextDebtTxs,
+        settings: {
+          ...prev.settings,
+          lastUsedAccount: entry.account as CashAccountId,
+          onboardingDismissed: true,
+        },
+      };
+    });
+    notify(
+      editId
+        ? isEn
+          ? 'Expense updated'
+          : 'খরচ আপডেট হয়েছে'
+        : isEn
+          ? 'Expense added'
+          : 'খরচ যোগ হয়েছে'
+    );
+  };
+
+  const handleDeleteExpense = (id: string) => {
+    updateData((prev) => {
+      const targetExp = prev.expenses.find((e) => e.id === id);
+      const linkedTxId = targetExp?.linkedDebtTxId;
+      const linkedSettlementId = targetExp?.linkedDebtSettlementId;
+      const linkedRepayId = targetExp?.linkedLoanRepaymentId;
+      const autoLoanIds = new Set(
+        (prev.loans || []).filter((l) => l.linkedExpenseId === id).map((l) => l.id)
+      );
+
+      let nextExpenses = prev.expenses.filter((e) => e.id !== id);
+      let nextDebtTxs = prev.debtTransactions;
+
+      if (linkedSettlementId && linkedTxId) {
+        const targetTx = prev.debtTransactions.find((tx) => tx.id === linkedTxId);
+        if (targetTx) {
+          const remainingSettlements = (targetTx.settlements || []).filter(
+            (st) => st.id !== linkedSettlementId && st.linkedExpenseId !== id
+          );
+          const { updatedTx, nextExpenses: reconciledExp } =
+            reconcileLoanExpenseTxAndSettlements(
+              { ...targetTx, settlements: remainingSettlements },
+              prev.friends,
+              nextExpenses
+            );
+          nextDebtTxs = prev.debtTransactions.map((tx) =>
+            tx.id === linkedTxId ? updatedTx : tx
+          );
+          nextExpenses = reconciledExp;
+        }
+      } else {
+        nextDebtTxs = prev.debtTransactions.filter(
+          (t) => t.id !== linkedTxId && t.linkedExpenseId !== id
+        );
+      }
+
+      return {
+        ...prev,
+        expenses: nextExpenses,
+        debtTransactions: nextDebtTxs,
+        loans: (prev.loans || []).filter((l) => l.linkedExpenseId !== id),
+        loanRepayments: (prev.loanRepayments || []).filter(
+          (r) =>
+            r.id !== linkedRepayId &&
+            r.linkedExpenseId !== id &&
+            !autoLoanIds.has(r.loanId)
+        ),
+      };
+    });
+    notify(isEn ? 'Expense deleted' : 'খরচ মুছে ফেলা হয়েছে');
+  };
+
+  const handleAddUpcoming = (item: Omit<UpcomingItem, 'id' | 'createdAt' | 'completed'>) => {
+    const newItem: UpcomingItem = {
+      ...item,
+      id: generateId(),
+      completed: false,
+      createdAt: Date.now(),
+    };
+    updateData((prev) => {
+      const nextTemplates = [...prev.recurringTemplates];
+      if (item.isMonthlyRecurring) {
+        const exists = nextTemplates.some(
+          (t) => t.name.trim().toLowerCase() === item.name.trim().toLowerCase()
+        );
+        if (!exists) {
+          nextTemplates.push({
+            id: generateId(),
+            name: item.name,
+            amount: item.amount,
+            dayOfMonth: Number(item.expectedDate.slice(8, 10)) || 1,
+            category: item.category,
+          });
+        }
+      }
+      return {
+        ...prev,
+        upcoming: [...prev.upcoming, newItem],
+        recurringTemplates: nextTemplates,
+        settings: { ...prev.settings, onboardingDismissed: true },
+      };
+    });
+    notify(isEn ? 'Upcoming expense added' : 'আপকামিং খরচ যোগ হয়েছে');
+  };
+
+  const handleToggleUpcomingComplete = (
+    id: string,
+    account?: AccountId,
+    loanOptions?: {
+      friendId?: string;
+      friendName?: string;
+      loanAmount?: number;
+      extraCashAccount?: CashAccountId;
+    }
+  ) => {
+    const today = getTodayISO();
+    let msg = '';
+    updateData((prev) => {
+      const target = prev.upcoming.find((u) => u.id === id);
+      if (!target) return prev;
+
+      if (!target.completed) {
+        const usedAcc: AccountId = account || prev.settings.lastUsedAccount || 'cash';
+        const now = Date.now();
+
+        if (usedAcc === 'loan') {
+          const { friendId, nextFriends } = resolveOrCreateFriend(prev.friends, loanOptions);
+          const debtTxId = generateId();
+          const expPortion = Math.round(target.amount * 100) / 100;
+          const loanAmt = Math.max(
+            expPortion,
+            Math.round((loanOptions?.loanAmount ?? expPortion) * 100) / 100
+          );
+          const extraCash = Math.max(0, Math.round((loanAmt - expPortion) * 100) / 100);
+          const extraAcc: CashAccountId | undefined =
+            extraCash > 0
+              ? loanOptions?.extraCashAccount || prev.settings.lastUsedAccount || 'cash'
+              : undefined;
+
+          const newDebtTx: DebtTransaction = {
+            id: debtTxId,
+            friendId,
+            type: 'took',
+            amount: loanAmt,
+            expensePortion: expPortion,
+            extraCashAmount: extraCash,
+            extraCashAccount: extraAcc,
+            account: extraAcc || prev.settings.lastUsedAccount || 'cash',
+            date: today,
+            note: target.name,
+            createdAt: now,
+            isLoanExpense: true,
+            expenseCategory: target.category,
+            settlements: [],
+          };
+          msg =
+            extraCash > 0
+              ? isEn
+                ? `${target.name} saved as loan expense & extra cash added to account`
+                : `${target.name} ঋণে করা খরচে যুক্ত হয়েছে এবং অতিরিক্ত নগদ অ্যাকাউন্টে যোগ হয়েছে`
+              : isEn
+                ? `${target.name} saved in Debts as borrowed expense`
+                : `${target.name} ঋণে করা খরচে যুক্ত হয়েছে`;
+          return {
+            ...prev,
+            friends: nextFriends,
+            debtTransactions: [...prev.debtTransactions, newDebtTx],
+            upcoming: prev.upcoming.map((u) =>
+              u.id === id ? { ...u, completed: true, convertedDebtTxId: debtTxId } : u
+            ),
+          };
+        }
+
+        const expenseId = generateId();
+        const newExpense: ExpenseEntry = {
+          id: expenseId,
+          amount: target.amount,
+          category: target.category,
+          account: usedAcc,
+          date: today,
+          note: target.name,
+          createdAt: now,
+        };
+        msg = isEn
+          ? `${target.name} added to daily expenses`
+          : `${target.name} দৈনিক খরচে যুক্ত হয়েছে`;
+        return {
+          ...prev,
+          expenses: [...prev.expenses, newExpense],
+          upcoming: prev.upcoming.map((u) =>
+            u.id === id ? { ...u, completed: true, convertedExpenseId: expenseId } : u
+          ),
+          settings: {
+            ...prev.settings,
+            lastUsedAccount: usedAcc,
+          },
+        };
+      } else {
+        msg = isEn ? 'Marked as unpaid' : 'অপরিশোধিত অবস্থায় ফেরানো হয়েছে';
+        const convId = target.convertedExpenseId;
+        const convDebtId = target.convertedDebtTxId;
+        return {
+          ...prev,
+          loans: convId
+            ? (prev.loans || []).filter((l) => l.linkedExpenseId !== convId)
+            : prev.loans || [],
+          expenses: prev.expenses.filter(
+            (e) =>
+              (!convId || e.id !== convId) &&
+              (!convDebtId || e.linkedDebtTxId !== convDebtId)
+          ),
+          debtTransactions: convDebtId
+            ? prev.debtTransactions.filter((t) => t.id !== convDebtId)
+            : prev.debtTransactions,
+          upcoming: prev.upcoming.map((u) =>
+            u.id === id
+              ? { ...u, completed: false, convertedExpenseId: undefined, convertedDebtTxId: undefined }
+              : u
+          ),
+        };
+      }
+    });
+    if (msg) notify(msg);
+  };
+
+  const handleSaveLoan = (
+    loanData: Omit<LoanEntry, 'id' | 'createdAt'>,
+    editId?: string
+  ) => {
+    updateData((prev) => {
+      const now = Date.now();
+      const loanId = editId || generateId();
+      const existingLoan = editId ? (prev.loans || []).find((l) => l.id === editId) : undefined;
+      const savedLoan: LoanEntry = {
+        ...loanData,
+        id: loanId,
+        createdAt: existingLoan ? existingLoan.createdAt : now,
+      };
+      const nextLoans = editId
+        ? (prev.loans || []).map((l) => (l.id === editId ? savedLoan : l))
+        : [...(prev.loans || []), savedLoan];
+
+      const nextExpenses = existingLoan?.linkedExpenseId
+        ? prev.expenses.map((e) =>
+            e.id === existingLoan.linkedExpenseId
+              ? {
+                  ...e,
+                  amount: savedLoan.amount,
+                  date: savedLoan.date,
+                  note: savedLoan.note || savedLoan.lenderName,
+                }
+              : e
+          )
+        : prev.expenses;
+
+      return {
+        ...prev,
+        loans: nextLoans,
+        expenses: nextExpenses,
+        settings: {
+          ...prev.settings,
+          lastUsedAccount: loanData.receivedAccount || prev.settings.lastUsedAccount,
+          onboardingDismissed: true,
+        },
+      };
+    });
+    notify(
+      editId
+        ? isEn
+          ? 'Loan updated'
+          : 'ঋণের তথ্য আপডেট হয়েছে'
+        : isEn
+          ? 'Loan recorded'
+          : 'ঋণ সংরক্ষিত হয়েছে'
+    );
+  };
+
+  const handleDeleteLoan = (loanId: string) => {
+    updateData((prev) => {
+      const targetLoan = (prev.loans || []).find((l) => l.id === loanId);
+      const repIds = new Set(
+        (prev.loanRepayments || []).filter((r) => r.loanId === loanId).map((r) => r.id)
+      );
+      return {
+        ...prev,
+        loans: (prev.loans || []).filter((l) => l.id !== loanId),
+        loanRepayments: (prev.loanRepayments || []).filter((r) => r.loanId !== loanId),
+        expenses: prev.expenses.filter(
+          (e) =>
+            e.id !== targetLoan?.linkedExpenseId &&
+            e.linkedLoanId !== loanId &&
+            !(e.linkedLoanRepaymentId && repIds.has(e.linkedLoanRepaymentId))
+        ),
+      };
+    });
+    notify(isEn ? 'Loan deleted' : 'ঋণের হিসাব মুছে ফেলা হয়েছে');
+  };
+
+  const handleSaveLoanRepayment = (
+    repaymentData: Omit<LoanRepayment, 'id' | 'createdAt' | 'linkedExpenseId'>,
+    editId?: string
+  ) => {
+    updateData((prev) => {
+      const now = Date.now();
+      const repId = editId || generateId();
+      const oldRep = editId
+        ? (prev.loanRepayments || []).find((r) => r.id === editId)
+        : undefined;
+      const loan = (prev.loans || []).find((l) => l.id === repaymentData.loanId);
+      const lender = loan?.lenderName || (isEn ? 'Loan' : 'ঋণ');
+      const expenseNote = repaymentData.note.trim()
+        ? `${lender} (${repaymentData.note.trim()})`
+        : lender;
+
+      let nextExpenses = [...prev.expenses];
+      let linkedExpenseId = oldRep?.linkedExpenseId;
+
+      if (linkedExpenseId && nextExpenses.some((e) => e.id === linkedExpenseId)) {
+        nextExpenses = nextExpenses.map((e) =>
+          e.id === linkedExpenseId
+            ? {
+                ...e,
+                amount: repaymentData.amount,
+                category: 'ঋণ পরিশোধ',
+                account: repaymentData.fromAccount,
+                date: repaymentData.date,
+                note: expenseNote,
+                linkedLoanId: repaymentData.loanId,
+                linkedLoanRepaymentId: repId,
+              }
+            : e
+        );
+      } else {
+        linkedExpenseId = generateId();
+        nextExpenses.push({
+          id: linkedExpenseId,
+          amount: repaymentData.amount,
+          category: 'ঋণ পরিশোধ',
+          account: repaymentData.fromAccount,
+          date: repaymentData.date,
+          note: expenseNote,
+          createdAt: now,
+          linkedLoanId: repaymentData.loanId,
+          linkedLoanRepaymentId: repId,
+        });
+      }
+
+      const savedRep: LoanRepayment = {
+        ...repaymentData,
+        id: repId,
+        linkedExpenseId,
+        createdAt: oldRep ? oldRep.createdAt : now,
+      };
+
+      const nextReps = editId
+        ? (prev.loanRepayments || []).map((r) => (r.id === editId ? savedRep : r))
+        : [...(prev.loanRepayments || []), savedRep];
+
+      return {
+        ...prev,
+        loanRepayments: nextReps,
+        expenses: nextExpenses,
+        settings: {
+          ...prev.settings,
+          lastUsedAccount: repaymentData.fromAccount,
+        },
+      };
+    });
+    notify(
+      editId
+        ? isEn
+          ? 'Repayment updated'
+          : 'ঋণ পরিশোধ আপডেট হয়েছে'
+        : isEn
+          ? 'Loan repayment recorded'
+          : 'ঋণ পরিশোধ সংরক্ষিত হয়েছে'
+    );
+  };
+
+  const handleDeleteLoanRepayment = (repaymentId: string) => {
+    updateData((prev) => {
+      const targetRep = (prev.loanRepayments || []).find((r) => r.id === repaymentId);
+      return {
+        ...prev,
+        loanRepayments: (prev.loanRepayments || []).filter((r) => r.id !== repaymentId),
+        expenses: prev.expenses.filter(
+          (e) =>
+            e.id !== targetRep?.linkedExpenseId && e.linkedLoanRepaymentId !== repaymentId
+        ),
+      };
+    });
+    notify(isEn ? 'Repayment deleted' : 'পরিশোধ মুছে ফেলা হয়েছে');
+  };
+
+  const handleDeleteUpcoming = (id: string) => {
+    updateData((prev) => ({
+      ...prev,
+      upcoming: prev.upcoming.filter((u) => u.id !== id),
+    }));
+    notify(isEn ? 'Removed from upcoming list' : 'আপকামিং তালিকা থেকে মুছে ফেলা হয়েছে');
+  };
+
+  const handleDeleteRecurringTemplate = (id: string) => {
+    updateData((prev) => ({
+      ...prev,
+      recurringTemplates: prev.recurringTemplates.filter((t) => t.id !== id),
+    }));
+    notify(isEn ? 'Monthly recurring stopped' : 'মাসিক পুনরাবৃত্তি বন্ধ হয়েছে');
+  };
+
+  const handleSaveNextMonthBudget = (nextMonthKey: string, budget: number) => {
+    updateData((prev) => {
+      const existing = prev.nextMonthPlans[nextMonthKey] || {
+        budget: 0,
+        plannedItems: [],
+      };
+      return {
+        ...prev,
+        nextMonthPlans: {
+          ...prev.nextMonthPlans,
+          [nextMonthKey]: { ...existing, budget },
+        },
+        months: prev.months[nextMonthKey]
+          ? prev.months
+          : { ...prev.months, [nextMonthKey]: { ...createEmptyMonthRecord(), budget } },
+      };
+    });
+  };
+
+  const handleAddNextMonthItem = (
+    nextMonthKey: string,
+    item: Omit<PlannedUpcomingItem, 'id'>
+  ) => {
+    updateData((prev) => {
+      const existing = prev.nextMonthPlans[nextMonthKey] || {
+        budget: 0,
+        plannedItems: [],
+      };
+      return {
+        ...prev,
+        nextMonthPlans: {
+          ...prev.nextMonthPlans,
+          [nextMonthKey]: {
+            ...existing,
+            plannedItems: [...existing.plannedItems, { ...item, id: generateId() }],
+          },
+        },
+      };
+    });
+    notify(isEn ? 'Planned expense added' : 'পরিকল্পিত খরচ যোগ হয়েছে');
+  };
+
+  const handleDeleteNextMonthItem = (nextMonthKey: string, itemId: string) => {
+    updateData((prev) => {
+      const existing = prev.nextMonthPlans[nextMonthKey];
+      if (!existing) return prev;
+      return {
+        ...prev,
+        nextMonthPlans: {
+          ...prev.nextMonthPlans,
+          [nextMonthKey]: {
+            ...existing,
+            plannedItems: existing.plannedItems.filter((i) => i.id !== itemId),
+          },
+        },
+      };
+    });
+  };
+
+  const handleAddFriend = (name: string): Friend => {
+    const newFriend: Friend = {
+      id: generateId(),
+      name,
+      createdAt: Date.now(),
+    };
+    updateData((prev) => ({
+      ...prev,
+      friends: [...prev.friends, newFriend],
+      settings: { ...prev.settings, onboardingDismissed: true },
+    }));
+    return newFriend;
+  };
+
+  const handleDeleteFriend = (friendId: string) => {
+    updateData((prev) => {
+      const friendTxs = prev.debtTransactions.filter((t) => t.friendId === friendId);
+      const removedTxIds = new Set(friendTxs.map((t) => t.id));
+      const removedExpIds = new Set(
+        friendTxs.map((t) => t.linkedExpenseId).filter((v): v is string => Boolean(v))
+      );
+      const removedIncIds = new Set(
+        friendTxs.map((t) => t.linkedIncomeId).filter((v): v is string => Boolean(v))
+      );
+      return {
+        ...prev,
+        friends: prev.friends.filter((f) => f.id !== friendId),
+        debtTransactions: prev.debtTransactions.filter((t) => t.friendId !== friendId),
+        expenses: prev.expenses.filter(
+          (e) => !removedExpIds.has(e.id) && !(e.linkedDebtTxId && removedTxIds.has(e.linkedDebtTxId))
+        ),
+        incomes: prev.incomes.filter(
+          (i) => !removedIncIds.has(i.id) && !(i.linkedDebtTxId && removedTxIds.has(i.linkedDebtTxId))
+        ),
+      };
+    });
+    notify(isEn ? 'Friend and transactions deleted' : 'বন্ধু ও লেনদেন মুছে ফেলা হয়েছে');
+  };
+
+  const handleSaveDebtTransaction = (
+    tx: Omit<DebtTransaction, 'id' | 'createdAt' | 'linkedExpenseId' | 'linkedIncomeId'>,
+    editId?: string
+  ) => {
+    updateData((prev) => {
+      const friendName =
+        prev.friends.find((f) => f.id === tx.friendId)?.name || (isEn ? 'Friend' : 'বন্ধু');
+      const linkedNote = tx.note.trim() ? `${friendName} (${tx.note.trim()})` : friendName;
+      const now = Date.now();
+      const txId = editId || generateId();
+      const oldTx = editId ? prev.debtTransactions.find((t) => t.id === editId) : undefined;
+
+      // Special sync when editing a loan-funded expense debt
+      if (oldTx?.isLoanExpense) {
+        const mergedTx: DebtTransaction = {
+          ...oldTx,
+          ...tx,
+          id: txId,
+          type: 'took',
+          isLoanExpense: true,
+          settlements: oldTx.settlements || [],
+        };
+        const { updatedTx, nextExpenses } = reconcileLoanExpenseTxAndSettlements(
+          mergedTx,
+          prev.friends,
+          prev.expenses
+        );
+
+        return {
+          ...prev,
+          debtTransactions: prev.debtTransactions.map((t) => (t.id === editId ? updatedTx : t)),
+          expenses: nextExpenses,
+        };
+      }
+
+      let nextExpenses = [...prev.expenses];
+      let nextIncomes = [...prev.incomes];
+      let linkedExpenseId: string | undefined;
+      let linkedIncomeId: string | undefined;
+
+      // Sync linked expense for repayment_paid
+      if (tx.type === 'repayment_paid') {
+        const existingExpId = oldTx?.linkedExpenseId;
+        const hasExistingExp =
+          existingExpId && nextExpenses.some((e) => e.id === existingExpId);
+        if (hasExistingExp && existingExpId) {
+          linkedExpenseId = existingExpId;
+          nextExpenses = nextExpenses.map((e) =>
+            e.id === existingExpId
+              ? {
+                  ...e,
+                  amount: tx.amount,
+                  category: 'দেনা পরিশোধ',
+                  account: tx.account,
+                  date: tx.date,
+                  note: linkedNote,
+                  linkedDebtTxId: txId,
+                }
+              : e
+          );
+        } else {
+          linkedExpenseId = generateId();
+          nextExpenses.push({
+            id: linkedExpenseId,
+            amount: tx.amount,
+            category: 'দেনা পরিশোধ',
+            account: tx.account,
+            date: tx.date,
+            note: linkedNote,
+            createdAt: now,
+            linkedDebtTxId: txId,
+          });
+        }
+      } else {
+        nextExpenses = nextExpenses.filter(
+          (e) => e.id !== oldTx?.linkedExpenseId && e.linkedDebtTxId !== txId
+        );
+      }
+
+      // Sync linked income for repayment_received
+      if (tx.type === 'repayment_received') {
+        const existingIncId = oldTx?.linkedIncomeId;
+        const hasExistingInc =
+          existingIncId && nextIncomes.some((i) => i.id === existingIncId);
+        if (hasExistingInc && existingIncId) {
+          linkedIncomeId = existingIncId;
+          nextIncomes = nextIncomes.map((i) =>
+            i.id === existingIncId
+              ? {
+                  ...i,
+                  amount: tx.amount,
+                  account: tx.account,
+                  date: tx.date,
+                  note: linkedNote,
+                  source: 'দেনা ফেরত',
+                  monthKey: getMonthKeyFromDate(tx.date),
+                  linkedDebtTxId: txId,
+                }
+              : i
+          );
+        } else {
+          linkedIncomeId = generateId();
+          nextIncomes.push({
+            id: linkedIncomeId,
+            amount: tx.amount,
+            account: tx.account,
+            date: tx.date,
+            note: linkedNote,
+            source: 'দেনা ফেরত',
+            monthKey: getMonthKeyFromDate(tx.date),
+            createdAt: now,
+            linkedDebtTxId: txId,
+          });
+        }
+      } else {
+        nextIncomes = nextIncomes.filter(
+          (i) => i.id !== oldTx?.linkedIncomeId && i.linkedDebtTxId !== txId
+        );
+      }
+
+      const savedTx: DebtTransaction = {
+        ...tx,
+        id: txId,
+        createdAt: oldTx ? oldTx.createdAt : now,
+        linkedExpenseId,
+        linkedIncomeId,
+      };
+
+      const nextDebtTxs = editId
+        ? prev.debtTransactions.map((t) => (t.id === editId ? savedTx : t))
+        : [...prev.debtTransactions, savedTx];
+
+      return {
+        ...prev,
+        debtTransactions: nextDebtTxs,
+        expenses: nextExpenses,
+        incomes: nextIncomes,
+        settings: {
+          ...prev.settings,
+          lastUsedAccount: tx.account,
+          onboardingDismissed: true,
+        },
+      };
+    });
+    notify(
+      editId
+        ? isEn
+          ? 'Transaction updated'
+          : 'লেনদেন আপডেট হয়েছে'
+        : isEn
+          ? 'Transaction saved'
+          : 'লেনদেন সংরক্ষিত হয়েছে'
+    );
+  };
+
+  const handleDeleteDebtTransaction = (txId: string) => {
+    updateData((prev) => {
+      const target = prev.debtTransactions.find((t) => t.id === txId);
+      const linkedSettlementExpIds = new Set(
+        (target?.settlements || [])
+          .map((s) => s.linkedExpenseId)
+          .filter((v): v is string => Boolean(v))
+      );
+      return {
+        ...prev,
+        debtTransactions: prev.debtTransactions.filter((t) => t.id !== txId),
+        expenses: prev.expenses.filter(
+          (e) =>
+            e.id !== target?.linkedExpenseId &&
+            e.linkedDebtTxId !== txId &&
+            !linkedSettlementExpIds.has(e.id)
+        ),
+        incomes: prev.incomes.filter(
+          (i) => i.id !== target?.linkedIncomeId && i.linkedDebtTxId !== txId
+        ),
+        upcoming: prev.upcoming.map((u) =>
+          u.convertedDebtTxId === txId
+            ? { ...u, completed: false, convertedDebtTxId: undefined }
+            : u
+        ),
+      };
+    });
+    notify(isEn ? 'Transaction deleted' : 'লেনদেন মুছে ফেলা হয়েছে');
+  };
+
+  const handleSettleLoanDebt = (
+    debtTxId: string,
+    params: { amount: number; account: CashAccountId; date: string }
+  ) => {
+    let settledCompletely = false;
+    let expenseCreatedAmount = 0;
+    updateData((prev) => {
+      const tx = prev.debtTransactions.find((t) => t.id === debtTxId);
+      if (!tx) return prev;
+      const alreadySettled = (tx.settlements || []).reduce((s, st) => s + st.amount, 0);
+      const remaining = Math.max(0, Math.round((tx.amount - alreadySettled) * 100) / 100);
+      const payAmount = Math.min(remaining, Math.round(params.amount * 100) / 100);
+      if (payAmount <= 0) return prev;
+
+      const now = Date.now();
+      const settlementId = generateId();
+      const nextSettlements = [
+        ...(tx.settlements || []),
+        {
+          id: settlementId,
+          amount: payAmount,
+          account: params.account,
+          date: params.date,
+          createdAt: now,
+        },
+      ];
+
+      const { updatedTx, nextExpenses } = reconcileLoanExpenseTxAndSettlements(
+        { ...tx, settlements: nextSettlements },
+        prev.friends,
+        prev.expenses
+      );
+
+      const newSettlement = updatedTx.settlements?.find((s) => s.id === settlementId);
+      expenseCreatedAmount = newSettlement?.expensePortionPaid || 0;
+      settledCompletely = Boolean(updatedTx.settledDate);
+
+      return {
+        ...prev,
+        debtTransactions: prev.debtTransactions.map((t) =>
+          t.id === debtTxId ? updatedTx : t
+        ),
+        expenses: nextExpenses,
+        settings: {
+          ...prev.settings,
+          lastUsedAccount: params.account,
+        },
+      };
+    });
+    notify(
+      settledCompletely
+        ? expenseCreatedAmount > 0
+          ? isEn
+            ? 'Settled & expense portion added'
+            : 'সেটেল হয়েছে এবং খরচের অংশ দৈনিক খরচে যুক্ত হয়েছে'
+          : isEn
+            ? 'Settled & extra cash returned'
+            : 'সেটেল হয়েছে ও অতিরিক্ত নগদ পরিশোধিত হয়েছে'
+        : expenseCreatedAmount > 0
+          ? isEn
+            ? 'Partial settle saved & added to expenses'
+            : 'আংশিক সেটেল সংরক্ষিত হয়েছে এবং খরচে যুক্ত হয়েছে'
+          : isEn
+            ? 'Partial extra cash return saved'
+            : 'আংশিক নগদ পরিশোধ সংরক্ষিত হয়েছে'
+    );
+  };
+
+  const handleUndoDebtSettlement = (debtTxId: string, settlementId: string) => {
+    updateData((prev) => {
+      const tx = prev.debtTransactions.find((t) => t.id === debtTxId);
+      const targetSettlement = tx?.settlements?.find((s) => s.id === settlementId);
+      if (!tx || !targetSettlement) return prev;
+
+      const remainingSettlements = (tx.settlements || []).filter(
+        (s) => s.id !== settlementId
+      );
+      const filteredExpenses = prev.expenses.filter(
+        (e) =>
+          e.id !== targetSettlement.linkedExpenseId &&
+          e.linkedDebtSettlementId !== settlementId
+      );
+
+      const { updatedTx, nextExpenses } = reconcileLoanExpenseTxAndSettlements(
+        { ...tx, settlements: remainingSettlements, settledDate: undefined },
+        prev.friends,
+        filteredExpenses
+      );
+
+      return {
+        ...prev,
+        debtTransactions: prev.debtTransactions.map((t) =>
+          t.id === debtTxId ? updatedTx : t
+        ),
+        expenses: nextExpenses,
+      };
+    });
+    notify(isEn ? 'Settlement undone & balance restored' : 'সেটেল পূর্বাবস্থায় ফেরানো হয়েছে');
+  };
+
+  const handleSplitExpense = ({
+    totalAmount,
+    totalPeople,
+    friendIds,
+    account,
+    date,
+    note,
+    alsoAddMyExpense,
+    category,
+  }: {
+    totalAmount: number;
+    totalPeople: number;
+    friendIds: string[];
+    account: CashAccountId;
+    date: string;
+    note: string;
+    alsoAddMyExpense: boolean;
+    category: ExpenseCategory;
+  }) => {
+    const perShare = Math.round((totalAmount / totalPeople) * 100) / 100;
+    const newTxs: DebtTransaction[] = friendIds.map((friendId, idx) => ({
+      id: generateId(),
+      friendId,
+      type: 'gave',
+      amount: perShare,
+      account,
+      date,
+      note: isEn ? `${note} (split ${totalPeople})` : `${note} (${totalPeople} জনে ভাগ)`,
+      createdAt: Date.now() + idx,
+    }));
+
+    updateData((prev) => {
+      const nextExpenses = alsoAddMyExpense
+        ? [
+            ...prev.expenses,
+            {
+              id: generateId(),
+              amount: perShare,
+              category,
+              account,
+              date,
+              note: isEn ? `${note} (my share)` : `${note} (আমার অংশ)`,
+              createdAt: Date.now(),
+            },
+          ]
+        : prev.expenses;
+
+      return {
+        ...prev,
+        debtTransactions: [...prev.debtTransactions, ...newTxs],
+        expenses: nextExpenses,
+        settings: {
+          ...prev.settings,
+          lastUsedAccount: account,
+        },
+      };
+    });
+  };
+
+  if (isLocked) {
+    return (
+      <PinLockScreen
+        expectedHash={data.settings.pinHash}
+        lang={lang}
+        onUnlock={() => setIsLocked(false)}
+      />
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-[#F6F7F5] dark:bg-[#0B0F14] text-slate-900 dark:text-slate-100">
+      <header className="sticky top-0 z-30 bg-white/90 dark:bg-[#131A22]/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
+        <div className="max-w-5xl mx-auto px-4 h-12 md:h-14 flex items-center justify-between gap-3 md:gap-8">
+          <button
+            type="button"
+            onClick={() => setActiveTab('home')}
+            className="text-lg md:text-xl font-bold text-teal-800 dark:text-teal-400 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 rounded-lg px-1"
+          >
+            {isEn ? 'Hisab' : 'হিসাব'}
+          </button>
+
+          <nav
+            aria-label={isEn ? 'Desktop navigation' : 'ডেস্কটপ নেভিগেশন'}
+            className="hidden md:flex items-center gap-5 text-sm font-medium"
+          >
+            {NAV_ITEMS.map(({ id, labelBn, labelEn }) => {
+              const active = activeTab === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setActiveTab(id)}
+                  aria-current={active ? 'page' : undefined}
+                  className={`py-1 whitespace-nowrap shrink-0 transition-colors border-b-2 ${
+                    active
+                      ? 'text-teal-700 dark:text-teal-400 border-teal-700 dark:border-teal-400 font-semibold'
+                      : 'text-slate-600 dark:text-slate-400 border-transparent hover:text-slate-900 dark:hover:text-slate-100'
+                  }`}
+                >
+                  {isEn ? labelEn : labelBn}
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="flex items-center gap-1 shrink-0">
+            <PWAInstallButton variant="compact" lang={lang} />
+            <button
+              type="button"
+              onClick={() => handleChangeLanguage(isEn ? 'bn' : 'en')}
+              aria-label={isEn ? 'Switch to Bengali' : 'Switch to English'}
+              className="min-h-[38px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+            >
+              {isEn ? 'বাংলা' : 'EN'}
+            </button>
+            <button
+              type="button"
+              onClick={handleToggleTheme}
+              aria-label={
+                data.settings.theme === 'dark'
+                  ? isEn
+                    ? 'Switch to light mode'
+                    : 'লাইট মোড চালু করুন'
+                  : isEn
+                    ? 'Switch to dark mode'
+                    : 'ডার্ক মোড চালু করুন'
+              }
+              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              {data.settings.theme === 'dark' ? (
+                <Sun className="w-[18px] h-[18px]" />
+              ) : (
+                <Moon className="w-[18px] h-[18px]" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              aria-label={isEn ? 'Open settings' : 'সেটিংস খুলুন'}
+              className="min-h-[40px] px-2.5 flex items-center gap-1.5 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold whitespace-nowrap"
+            >
+              <Settings className="w-[18px] h-[18px] shrink-0" />
+              <span className="hidden sm:inline">{isEn ? 'Settings' : 'সেটিংস'}</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <OfflineIndicator lang={lang} />
+
+      <main className="max-w-5xl mx-auto px-4 pt-4">
+        {activeTab === 'home' && (
+          <HomeView
+            data={data}
+            selectedMonth={selectedMonth}
+            onChangeMonth={setSelectedMonth}
+            onOpenQuickAdd={() => {
+              setEditingExpense(null);
+              setExpenseQuickMode(true);
+              setExpenseSheetOpen(true);
+            }}
+            onNavigateTab={setActiveTab}
+            onUpdateMonthBudget={handleUpdateMonthBudget}
+            onAddIncome={handleAddIncome}
+            onDeleteIncome={handleDeleteIncome}
+            onSaveOpeningBalances={handleSaveOpeningBalances}
+            onAddTransfer={handleAddTransfer}
+            onDeleteTransfer={handleDeleteTransfer}
+            onSaveLoan={handleSaveLoan}
+            onDeleteLoan={handleDeleteLoan}
+            onSaveLoanRepayment={handleSaveLoanRepayment}
+            onDeleteLoanRepayment={handleDeleteLoanRepayment}
+            onChooseSampleData={() => {
+              setData((prev) => createSampleData(prev.settings));
+              setSelectedMonth(getCurrentMonthKey());
+              notify(isEn ? 'Sample data loaded' : 'নমুনা ডাটা লোড হয়েছে');
+            }}
+            onDismissOnboarding={() => {
+              updateData((prev) => ({
+                ...prev,
+                settings: { ...prev.settings, onboardingDismissed: true },
+              }));
+            }}
+          />
+        )}
+
+        {activeTab === 'expenses' && (
+          <ExpensesView
+            data={data}
+            selectedMonth={selectedMonth}
+            onChangeMonth={setSelectedMonth}
+            onAddNew={() => {
+              setEditingExpense(null);
+              setExpenseQuickMode(false);
+              setExpenseSheetOpen(true);
+            }}
+            onEdit={(entry) => {
+              setEditingExpense(entry);
+              setExpenseQuickMode(false);
+              setExpenseSheetOpen(true);
+            }}
+            onDelete={handleDeleteExpense}
+            onSettleLoanDebt={handleSettleLoanDebt}
+            onUndoDebtSettlement={handleUndoDebtSettlement}
+            onSaveDebtTransaction={handleSaveDebtTransaction}
+            onDeleteDebtTransaction={handleDeleteDebtTransaction}
+          />
+        )}
+
+        {activeTab === 'upcoming' && (
+          <UpcomingView
+            data={data}
+            onAddUpcoming={handleAddUpcoming}
+            onToggleComplete={handleToggleUpcomingComplete}
+            onDeleteUpcoming={handleDeleteUpcoming}
+            onDeleteRecurringTemplate={handleDeleteRecurringTemplate}
+          />
+        )}
+
+        {activeTab === 'planning' && (
+          <PlanningView
+            data={data}
+            onSaveNextMonthBudget={handleSaveNextMonthBudget}
+            onAddNextMonthItem={handleAddNextMonthItem}
+            onDeleteNextMonthItem={handleDeleteNextMonthItem}
+          />
+        )}
+
+        {activeTab === 'debts' && (
+          <DebtsView
+            data={data}
+            onAddFriend={handleAddFriend}
+            onDeleteFriend={handleDeleteFriend}
+            onSaveDebtTransaction={handleSaveDebtTransaction}
+            onDeleteDebtTransaction={handleDeleteDebtTransaction}
+            onSettleLoanDebt={handleSettleLoanDebt}
+            onUndoDebtSettlement={handleUndoDebtSettlement}
+            onSplitExpense={handleSplitExpense}
+            onNotify={notify}
+          />
+        )}
+
+        {activeTab === 'reports' && (
+          <ReportsView
+            data={data}
+            expenses={data.expenses}
+            lang={lang}
+            selectedMonth={selectedMonth}
+            onChangeMonth={setSelectedMonth}
+          />
+        )}
+      </main>
+
+      <BottomNav activeTab={activeTab} lang={lang} onChange={setActiveTab} />
+
+      <QuickExpenseSheet
+        isOpen={expenseSheetOpen}
+        lang={lang}
+        defaultAccount={data.settings.lastUsedAccount || 'cash'}
+        balances={accountBalances}
+        friends={data.friends}
+        onClose={() => {
+          setExpenseSheetOpen(false);
+          setEditingExpense(null);
+        }}
+        onSave={handleSaveExpense}
+        initialEntry={editingExpense}
+        quickMode={expenseQuickMode}
+      />
+
+      <SettingsModal
+        isOpen={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        data={data}
+        onToggleTheme={handleToggleTheme}
+        onToggleCountExpensesInBudget={handleToggleCountExpensesInBudget}
+        onChangeLanguage={handleChangeLanguage}
+        onUpdatePin={handleUpdatePin}
+        onRestoreData={(restored) => {
+          setData(restored);
+          setSelectedMonth(getCurrentMonthKey());
+        }}
+        onLoadSampleData={() => {
+          setData((prev) => createSampleData(prev.settings));
+          setSelectedMonth(getCurrentMonthKey());
+          notify(isEn ? 'Sample data loaded' : 'নমুনা ডাটা লোড হয়েছে');
+        }}
+        onResetAllData={() => {
+          const fresh = createEmptyData();
+          fresh.settings.theme = data.settings.theme;
+          fresh.settings.language = data.settings.language;
+          fresh.settings.onboardingDismissed = true;
+          setData(fresh);
+          setSelectedMonth(getCurrentMonthKey());
+          notify(isEn ? 'All data cleared' : 'সব ডাটা মুছে ফেলা হয়েছে');
+        }}
+        onNotify={notify}
+      />
+
+      {toast && (
+        <div
+          role="status"
+          className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold shadow-lg whitespace-nowrap"
+        >
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}
