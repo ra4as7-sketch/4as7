@@ -7,10 +7,15 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { AccountId, CashAccountId, ExpenseCategory, HisabData, UpcomingItem } from '../types';
 import {
-  CATEGORIES,
-  CATEGORY_DOT_BG,
+  AccountId,
+  CashAccountId,
+  CategoryGroupId,
+  ExpenseCategory,
+  HisabData,
+  UpcomingItem,
+} from '../types';
+import {
   computeAccountBalances,
   formatBengaliDate,
   formatBengaliMonthYear,
@@ -23,6 +28,8 @@ import {
   parseNumericInput,
 } from '../utils/bengali';
 import { AccountSelector } from './AccountSelector';
+import { CategoryIcon } from './CategoryIcon';
+import { CategoryPicker } from './CategoryPicker';
 
 interface UpcomingViewProps {
   data: HisabData;
@@ -39,6 +46,11 @@ interface UpcomingViewProps {
   ) => void;
   onDeleteUpcoming: (id: string) => void;
   onDeleteRecurringTemplate: (id: string) => void;
+  onCreateCustomCategory?: (input: {
+    nameBn: string;
+    nameEn: string;
+    groupId: CategoryGroupId;
+  }) => string;
 }
 
 export const UpcomingView: React.FC<UpcomingViewProps> = ({
@@ -47,6 +59,7 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
   onToggleComplete,
   onDeleteUpcoming,
   onDeleteRecurringTemplate,
+  onCreateCustomCategory,
 }) => {
   const lang = data.settings.language;
   const isEn = lang === 'en';
@@ -59,7 +72,7 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
   const [name, setName] = useState('');
   const [amountStr, setAmountStr] = useState('');
   const [expectedDate, setExpectedDate] = useState(today);
-  const [category, setCategory] = useState<ExpenseCategory>('বিল');
+  const [category, setCategory] = useState<ExpenseCategory>('bills');
   const [isRecurring, setIsRecurring] = useState(false);
   const [error, setError] = useState('');
 
@@ -102,7 +115,7 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
     setName('');
     setAmountStr('');
     setExpectedDate(today);
-    setCategory('বিল');
+    setCategory('bills');
     setIsRecurring(false);
     setError('');
     setShowAddModal(true);
@@ -290,13 +303,17 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
 
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
-                      <span className={`w-2 h-2 rounded-full shrink-0 ${CATEGORY_DOT_BG[item.category]}`} />
+                      <CategoryIcon
+                        categoryId={item.category}
+                        customCategories={data.customCategories}
+                        className="w-4 h-4 shrink-0"
+                      />
                       <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
                         {item.name}
                       </p>
                     </div>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      {getCategoryLabel(item.category, lang)} ·{' '}
+                      {getCategoryLabel(item.category, lang, data.customCategories)} ·{' '}
                       {formatBengaliDate(item.expectedDate, false, lang)}
                       {item.isMonthlyRecurring && (isEn ? ' · Monthly recurring' : ' · মাসিক পুনরাবৃত্তি')}
                     </p>
@@ -349,7 +366,7 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
                       {item.name}
                     </p>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      {getCategoryLabel(item.category, lang)} ·{' '}
+                      {getCategoryLabel(item.category, lang, data.customCategories)} ·{' '}
                       {formatBengaliDate(item.expectedDate, false, lang)}
                     </p>
                   </div>
@@ -390,7 +407,7 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
                     {tpl.name}
                   </p>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {getCategoryLabel(tpl.category, lang)} ·{' '}
+                    {getCategoryLabel(tpl.category, lang, data.customCategories)} ·{' '}
                     {isEn ? 'Auto-added every month' : 'প্রতি মাসে স্বয়ংক্রিয়ভাবে যুক্ত হয়'}
                   </p>
                 </div>
@@ -572,7 +589,7 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
           aria-modal="true"
           aria-label={isEn ? 'Add Upcoming Expense' : 'নতুন আপকামিং খরচ যোগ'}
         >
-          <div className="w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#131A22] border-t sm:border border-slate-200 dark:border-slate-800 p-5 shadow-2xl">
+          <div className="w-full sm:max-w-md max-h-[92vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#131A22] border-t sm:border border-slate-200 dark:border-slate-800 p-5 shadow-2xl">
             <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-3 sm:hidden" />
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">
@@ -636,27 +653,14 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
                 </div>
               </div>
 
-              <div>
-                <span className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
-                  {isEn ? 'Category' : 'ক্যাটাগরি'}
-                </span>
-                <div className="flex flex-wrap gap-1.5">
-                  {CATEGORIES.map((cat) => (
-                    <button
-                      key={cat}
-                      type="button"
-                      onClick={() => setCategory(cat)}
-                      className={`min-h-[38px] px-3 rounded-xl text-xs font-semibold border ${
-                        category === cat
-                          ? 'bg-teal-700 text-white border-teal-700'
-                          : 'bg-slate-50 dark:bg-[#0B0F14] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800'
-                      }`}
-                    >
-                      {getCategoryLabel(cat, lang)}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              <CategoryPicker
+                value={category}
+                onChange={setCategory}
+                customCategories={data.customCategories}
+                onCreateCustomCategory={onCreateCustomCategory}
+                lang={lang}
+                label={isEn ? 'Category' : 'ক্যাটাগরি'}
+              />
 
               <label className="flex items-center gap-3 p-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 cursor-pointer min-h-[48px]">
                 <input

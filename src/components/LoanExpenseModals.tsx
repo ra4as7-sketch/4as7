@@ -10,13 +10,14 @@ import {
 import {
   AccountId,
   CashAccountId,
+  CategoryGroupId,
+  CustomCategory,
   DebtTransaction,
   ExpenseCategory,
   Friend,
   Language,
 } from '../types';
 import {
-  CATEGORIES,
   formatBengaliDate,
   formatTaka,
   getAccountLabel,
@@ -30,6 +31,7 @@ import {
   parseNumericInput,
 } from '../utils/bengali';
 import { AccountSelector } from './AccountSelector';
+import { CategoryPicker } from './CategoryPicker';
 
 export type PendingSettledLoanConfirm =
   | { kind: 'delete'; tx: DebtTransaction }
@@ -42,6 +44,7 @@ export type PendingSettledLoanConfirm =
 interface SettleLoanExpenseModalProps {
   tx: DebtTransaction | null;
   friends: Friend[];
+  customCategories?: CustomCategory[];
   balances: Record<AccountId, number>;
   defaultAccount: CashAccountId;
   lang: Language;
@@ -55,6 +58,7 @@ interface SettleLoanExpenseModalProps {
 export const SettleLoanExpenseModal: React.FC<SettleLoanExpenseModalProps> = ({
   tx,
   friends,
+  customCategories = [],
   balances,
   defaultAccount,
   lang,
@@ -132,7 +136,7 @@ export const SettleLoanExpenseModal: React.FC<SettleLoanExpenseModalProps> = ({
               {isEn ? 'Settle Loan Expense' : 'ঋণের খরচ সেটেল করুন'}
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              {friendName} · {getCategoryLabel(tx.expenseCategory || 'অন্যান্য', lang)}
+              {friendName} · {getCategoryLabel(tx.expenseCategory || 'others', lang, customCategories)}
               {tx.note ? ` · ${tx.note}` : ''}
             </p>
           </div>
@@ -225,8 +229,8 @@ export const SettleLoanExpenseModal: React.FC<SettleLoanExpenseModalProps> = ({
               {expPortionPreview > 0 && (
                 <p>
                   {isEn
-                    ? `• Records ${formatTaka(expPortionPreview, { lang })} as “${getCategoryLabel(tx.expenseCategory || 'অন্যান্য', lang)}” expense (tagged Loan Repaid) on ${date}.`
-                    : `• “${tx.expenseCategory || 'অন্যান্য'}” ক্যাটাগরিতে ${formatTaka(expPortionPreview, { lang })} খরচ যুক্ত হবে (ট্যাগ: ঋণ পরিশোধ)।`}
+                    ? `• Records ${formatTaka(expPortionPreview, { lang })} as “${getCategoryLabel(tx.expenseCategory || 'others', lang, customCategories)}” expense (tagged Loan Repaid) on ${date}.`
+                    : `• “${getCategoryLabel(tx.expenseCategory || 'others', lang, customCategories)}” ক্যাটাগরিতে ${formatTaka(expPortionPreview, { lang })} খরচ যুক্ত হবে (ট্যাগ: ঋণ পরিশোধ)।`}
                 </p>
               )}
               {extraCashPreview > 0 && (
@@ -265,6 +269,7 @@ export const SettleLoanExpenseModal: React.FC<SettleLoanExpenseModalProps> = ({
 interface LoanExpenseDetailModalProps {
   tx: DebtTransaction | null;
   friends: Friend[];
+  customCategories?: CustomCategory[];
   lang: Language;
   onClose: () => void;
   onOpenSettle: (tx: DebtTransaction) => void;
@@ -276,6 +281,7 @@ interface LoanExpenseDetailModalProps {
 export const LoanExpenseDetailModal: React.FC<LoanExpenseDetailModalProps> = ({
   tx,
   friends,
+  customCategories = [],
   lang,
   onClose,
   onOpenSettle,
@@ -286,7 +292,7 @@ export const LoanExpenseDetailModal: React.FC<LoanExpenseDetailModalProps> = ({
   if (!tx) return null;
   const isEn = lang === 'en';
   const friendName = friends.find((f) => f.id === tx.friendId)?.name || (isEn ? 'Friend' : 'বন্ধু');
-  const catLabel = getCategoryLabel(tx.expenseCategory || 'অন্যান্য', lang);
+  const catLabel = getCategoryLabel(tx.expenseCategory || 'others', lang, customCategories);
   const expPortion = getDebtTxExpensePortion(tx);
   const extraCash = getDebtTxExtraCash(tx);
   const settledSum = getDebtTxSettledAmount(tx);
@@ -494,6 +500,12 @@ export const LoanExpenseDetailModal: React.FC<LoanExpenseDetailModalProps> = ({
 interface EditLoanExpenseModalProps {
   tx: DebtTransaction | null;
   friends: Friend[];
+  customCategories?: CustomCategory[];
+  onCreateCustomCategory?: (input: {
+    nameBn: string;
+    nameEn: string;
+    groupId: CategoryGroupId;
+  }) => string;
   balances: Record<AccountId, number>;
   lang: Language;
   onClose: () => void;
@@ -507,6 +519,8 @@ interface EditLoanExpenseModalProps {
 export const EditLoanExpenseModal: React.FC<EditLoanExpenseModalProps> = ({
   tx,
   friends,
+  customCategories = [],
+  onCreateCustomCategory,
   balances,
   lang,
   onClose,
@@ -517,7 +531,7 @@ export const EditLoanExpenseModal: React.FC<EditLoanExpenseModalProps> = ({
   const [expenseAmountStr, setExpenseAmountStr] = useState('');
   const [loanAmountStr, setLoanAmountStr] = useState('');
   const [extraCashAccount, setExtraCashAccount] = useState<CashAccountId>('cash');
-  const [category, setCategory] = useState<ExpenseCategory>('খাবার');
+  const [category, setCategory] = useState<ExpenseCategory>('food');
   const [date, setDate] = useState('');
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
@@ -528,7 +542,7 @@ export const EditLoanExpenseModal: React.FC<EditLoanExpenseModalProps> = ({
     setExpenseAmountStr(String(getDebtTxExpensePortion(tx)));
     setLoanAmountStr(String(tx.amount));
     setExtraCashAccount(tx.extraCashAccount || tx.account || 'cash');
-    setCategory(tx.expenseCategory || 'খাবার');
+    setCategory(tx.expenseCategory || 'food');
     setDate(tx.date);
     setNote(tx.note || '');
     setError('');
@@ -687,27 +701,14 @@ export const EditLoanExpenseModal: React.FC<EditLoanExpenseModalProps> = ({
             />
           )}
 
-          <div>
-            <span className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
-              {isEn ? 'Category' : 'ক্যাটাগরি'}
-            </span>
-            <div className="flex flex-wrap gap-1.5">
-              {CATEGORIES.map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setCategory(cat)}
-                  className={`min-h-[38px] px-3 rounded-xl text-xs font-semibold border whitespace-nowrap ${
-                    category === cat
-                      ? 'bg-teal-700 text-white border-teal-700'
-                      : 'bg-slate-50 dark:bg-[#0B0F14] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800'
-                  }`}
-                >
-                  {getCategoryLabel(cat, lang)}
-                </button>
-              ))}
-            </div>
-          </div>
+          <CategoryPicker
+            value={category}
+            onChange={setCategory}
+            customCategories={customCategories}
+            onCreateCustomCategory={onCreateCustomCategory}
+            lang={lang}
+            label={isEn ? 'Category' : 'ক্যাটাগরি'}
+          />
 
           <div className="grid grid-cols-2 gap-3">
             <div>

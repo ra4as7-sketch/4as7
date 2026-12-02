@@ -1,9 +1,14 @@
 import React, { useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Plus, Trash2 } from 'lucide-react';
-import { ExpenseCategory, HisabData, PlannedUpcomingItem } from '../types';
 import {
-  CATEGORIES,
-  CATEGORY_DOT_BG,
+  CategoryGroupId,
+  ExpenseCategory,
+  HisabData,
+  PlannedUpcomingItem,
+  SavingsGoal,
+  SavingsTransaction,
+} from '../types';
+import {
   computeAccountBalances,
   computeUnsettledLoanDebtsTotal,
   formatBengaliMonthYear,
@@ -18,12 +23,24 @@ import {
   getTodayISO,
   parseNumericInput,
 } from '../utils/bengali';
+import { CategoryIcon } from './CategoryIcon';
+import { CategoryPicker } from './CategoryPicker';
+import { SavingsGoalsSection } from './SavingsGoalsSection';
 
 interface PlanningViewProps {
   data: HisabData;
   onSaveNextMonthBudget: (nextMonthKey: string, budget: number) => void;
   onAddNextMonthItem: (nextMonthKey: string, item: Omit<PlannedUpcomingItem, 'id'>) => void;
   onDeleteNextMonthItem: (nextMonthKey: string, itemId: string) => void;
+  onSaveGoal: (goal: Omit<SavingsGoal, 'id' | 'createdAt'>, editId?: string) => void;
+  onDeleteGoal: (goalId: string) => void;
+  onAddSavingsTransaction: (tx: Omit<SavingsTransaction, 'id' | 'createdAt'>) => void;
+  onDeleteSavingsTransaction: (txId: string) => void;
+  onCreateCustomCategory?: (input: {
+    nameBn: string;
+    nameEn: string;
+    groupId: CategoryGroupId;
+  }) => string;
 }
 
 export const PlanningView: React.FC<PlanningViewProps> = ({
@@ -31,6 +48,11 @@ export const PlanningView: React.FC<PlanningViewProps> = ({
   onSaveNextMonthBudget,
   onAddNextMonthItem,
   onDeleteNextMonthItem,
+  onSaveGoal,
+  onDeleteGoal,
+  onAddSavingsTransaction,
+  onDeleteSavingsTransaction,
+  onCreateCustomCategory,
 }) => {
   const lang = data.settings.language;
   const isEn = lang === 'en';
@@ -46,7 +68,7 @@ export const PlanningView: React.FC<PlanningViewProps> = ({
   const [budgetSavedMsg, setBudgetSavedMsg] = useState('');
   const [itemName, setItemName] = useState('');
   const [itemAmountStr, setItemAmountStr] = useState('');
-  const [itemCategory, setItemCategory] = useState<ExpenseCategory>('কেনাকাটা');
+  const [itemCategory, setItemCategory] = useState<ExpenseCategory>('shopping');
   const [formError, setFormError] = useState('');
 
   const projections = useMemo(() => {
@@ -232,6 +254,16 @@ export const PlanningView: React.FC<PlanningViewProps> = ({
         )}
       </section>
 
+      {/* Savings Goals Section */}
+      <SavingsGoalsSection
+        data={data}
+        variant="full"
+        onSaveGoal={onSaveGoal}
+        onDeleteGoal={onDeleteGoal}
+        onAddSavingsTransaction={onAddSavingsTransaction}
+        onDeleteSavingsTransaction={onDeleteSavingsTransaction}
+      />
+
       {/* Next Month Advance Planning */}
       <section className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4">
         <div>
@@ -304,26 +336,20 @@ export const PlanningView: React.FC<PlanningViewProps> = ({
             />
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap gap-1.5">
-              {CATEGORIES.map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setItemCategory(cat)}
-                  className={`min-h-[36px] px-2.5 rounded-lg text-xs font-medium border ${
-                    itemCategory === cat
-                      ? 'bg-teal-700 text-white border-teal-700'
-                      : 'bg-slate-50 dark:bg-[#0B0F14] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800'
-                  }`}
-                >
-                  {getCategoryLabel(cat, lang)}
-                </button>
-              ))}
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2.5">
+            <div className="flex-1">
+              <CategoryPicker
+                value={itemCategory}
+                onChange={setItemCategory}
+                customCategories={data.customCategories}
+                onCreateCustomCategory={onCreateCustomCategory}
+                lang={lang}
+                label={isEn ? 'Category' : 'ক্যাটাগরি'}
+              />
             </div>
             <button
               type="submit"
-              className="min-h-[42px] px-4 rounded-xl bg-slate-900 dark:bg-teal-600 text-xs font-semibold text-white flex items-center gap-1.5 whitespace-nowrap"
+              className="min-h-[46px] px-4 rounded-xl bg-slate-900 dark:bg-teal-600 text-xs font-semibold text-white flex items-center justify-center gap-1.5 whitespace-nowrap"
             >
               <Plus className="w-4 h-4" />
               <span>{isEn ? 'Add to Plan' : 'তালিকায় যোগ'}</span>
@@ -357,13 +383,17 @@ export const PlanningView: React.FC<PlanningViewProps> = ({
               {nextPlan.plannedItems.map((item) => (
                 <div key={item.id} className="py-2.5 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <span className={`w-2 h-2 rounded-full shrink-0 ${CATEGORY_DOT_BG[item.category]}`} />
+                    <CategoryIcon
+                      categoryId={item.category}
+                      customCategories={data.customCategories}
+                      className="w-4 h-4"
+                    />
                     <div className="min-w-0">
                       <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
                         {item.name}
                       </p>
                       <p className="text-xs text-slate-500 dark:text-slate-400">
-                        {getCategoryLabel(item.category, lang)}
+                        {getCategoryLabel(item.category, lang, data.customCategories)}
                       </p>
                     </div>
                   </div>

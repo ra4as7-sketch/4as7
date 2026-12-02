@@ -2,13 +2,16 @@ import {
   AccountId,
   AppSettings,
   CashAccountId,
-  ExpenseCategory,
+  CustomCategory,
+  ExpenseTemplate,
   HisabData,
   MonthlyRecord,
+  ReminderSettings,
+  SavingsGoal,
+  SavingsTransaction,
   UpcomingItem,
 } from '../types';
 import {
-  ALL_CATEGORIES,
   CASH_ACCOUNTS,
   generateId,
   getCurrentMonthKey,
@@ -16,6 +19,11 @@ import {
   getNextMonthKey,
   getTodayISO,
 } from '../utils/bengali';
+import {
+  BUILTIN_CATEGORIES,
+  normalizeCategoryId,
+  normalizeIncomeSource,
+} from '../utils/categories';
 
 const STORAGE_KEY = 'hisab_app_data_v1';
 const THEME_KEY = 'hisab_theme';
@@ -24,22 +32,28 @@ const IDB_NAME = 'hisab_indexed_db';
 const IDB_STORE = 'state';
 const IDB_RECORD_KEY = 'hisab_main';
 
-export function createEmptyCategoryBudgets(): Record<ExpenseCategory, number> {
-  return {
-    খাবার: 0,
-    যাতায়াত: 0,
-    বিল: 0,
-    কেনাকাটা: 0,
-    অন্যান্য: 0,
-    'দেনা পরিশোধ': 0,
-    'ঋণ পরিশোধ': 0,
-  };
+export function createEmptyCategoryBudgets(): Record<string, number> {
+  const rec: Record<string, number> = {};
+  for (const cat of BUILTIN_CATEGORIES) {
+    rec[cat.id] = 0;
+  }
+  return rec;
 }
 
 export function createEmptyMonthRecord(): MonthlyRecord {
   return {
     budget: 0,
     categoryBudgets: createEmptyCategoryBudgets(),
+  };
+}
+
+export function createDefaultReminderSettings(): ReminderSettings {
+  return {
+    upcomingEnabled: true,
+    debtDueEnabled: true,
+    dailyEnabled: false,
+    dailyTime: '21:00',
+    lowBalanceEnabled: true,
   };
 }
 
@@ -62,10 +76,14 @@ export function createEmptyData(): HisabData {
     pinEnabled: false,
     pinHash: '',
     onboardingDismissed: false,
+    dailyCardExpanded: true,
+    lowBalanceTotal: 0,
+    lowBalanceByAccount: {},
+    reminders: createDefaultReminderSettings(),
   };
 
   return {
-    version: 1,
+    version: 2,
     lastActiveMonth: currentMonth,
     openingBalances: {
       bkash: 0,
@@ -85,6 +103,10 @@ export function createEmptyData(): HisabData {
     nextMonthPlans: {},
     friends: [],
     debtTransactions: [],
+    customCategories: [],
+    expenseTemplates: [],
+    savingsGoals: [],
+    savingsTransactions: [],
     settings,
   };
 }
@@ -96,7 +118,8 @@ export function createSampleData(existingSettings?: AppSettings): HisabData {
   const year = currentMonth.slice(0, 4);
   const mon = currentMonth.slice(5, 7);
   const dayNum = Math.max(1, Number(today.slice(8, 10)));
-  const dateAtDay = (d: number) => `${year}-${mon}-${String(Math.min(dayNum, Math.max(1, d))).padStart(2, '0')}`;
+  const dateAtDay = (d: number) =>
+    `${year}-${mon}-${String(Math.min(dayNum, Math.max(1, d))).padStart(2, '0')}`;
   const futureDay = (d: number) => {
     const maxD = getDaysInMonth(currentMonth);
     return `${year}-${mon}-${String(Math.min(maxD, Math.max(dayNum, d))).padStart(2, '0')}`;
@@ -130,23 +153,23 @@ export function createSampleData(existingSettings?: AppSettings): HisabData {
   base.months[currentMonth] = {
     budget: 18000,
     categoryBudgets: {
-      খাবার: 6000,
-      যাতায়াত: 2500,
-      বিল: 4500,
-      কেনাকাটা: 3000,
-      অন্যান্য: 2000,
-      'দেনা পরিশোধ': 0,
-      'ঋণ পরিশোধ': 0,
+      ...createEmptyCategoryBudgets(),
+      food: 6000,
+      transport: 2500,
+      bills: 4500,
+      shopping: 3000,
+      others: 2000,
     },
   };
 
   base.incomes = [
     {
       id: generateId(),
-      amount: 2500,
+      amount: 3500,
       account: 'bkash',
       date: dateAtDay(1),
-      note: isEn ? 'Tuition / Pocket money' : 'টিউশনি / হাতখরচ',
+      source: 'tuition',
+      note: isEn ? 'Month tuition' : 'মাসের টিউশনি',
       monthKey: currentMonth,
       createdAt: Date.now() - 86400000 * 3,
     },
@@ -156,7 +179,7 @@ export function createSampleData(existingSettings?: AppSettings): HisabData {
     {
       id: generateId(),
       amount: 180,
-      category: 'খাবার',
+      category: 'food',
       account: 'cash',
       date: today,
       note: isEn ? 'Lunch' : 'দুপুরের খাবার',
@@ -164,30 +187,72 @@ export function createSampleData(existingSettings?: AppSettings): HisabData {
     },
     {
       id: generateId(),
-      amount: 70,
-      category: 'যাতায়াত',
+      amount: 40,
+      category: 'bus_fare',
       account: 'cash',
       date: today,
-      note: isEn ? 'Rickshaw & bus fare' : 'রিকশা ও বাস ভাড়া',
+      note: isEn ? 'Bus fare' : 'বাস ভাড়া',
       createdAt: Date.now() - 3600000 * 2,
     },
     {
       id: generateId(),
       amount: 420,
-      category: 'খাবার',
+      category: 'groceries',
       account: 'bkash',
       date: dateAtDay(Math.max(1, dayNum - 1)),
-      note: isEn ? 'Weekly groceries' : 'সাপ্তাহিক বাজার',
+      note: isEn ? 'Weekly groceries' : 'সাপ্তাহিক খুচরা বাজার',
       createdAt: Date.now() - 86400000,
     },
     {
       id: generateId(),
       amount: 1200,
-      category: 'কেনাকাটা',
+      category: 'books',
       account: 'bank',
       date: dateAtDay(Math.max(1, dayNum - 2)),
-      note: isEn ? 'Notebooks & essentials' : 'নোটবুক ও প্রয়োজনীয় সামগ্রী',
+      note: isEn ? 'Course books & stationery' : 'কোর্সের বই ও খাতা',
       createdAt: Date.now() - 86400000 * 2,
+    },
+  ];
+
+  base.expenseTemplates = [
+    {
+      id: generateId(),
+      name: isEn ? 'Bus Fare' : 'বাস ভাড়া',
+      amount: 20,
+      category: 'bus_fare',
+      account: 'cash',
+      createdAt: Date.now() - 86400000,
+    },
+    {
+      id: generateId(),
+      name: isEn ? 'Tea' : 'চা',
+      amount: 10,
+      category: 'tea_coffee',
+      account: 'cash',
+      createdAt: Date.now() - 86400000,
+    },
+  ];
+
+  const phoneGoalId = generateId();
+  base.savingsGoals = [
+    {
+      id: phoneGoalId,
+      name: isEn ? 'New Phone' : 'নতুন ফোন',
+      targetAmount: 15000,
+      targetDate: futureDay(Math.min(getDaysInMonth(currentMonth), dayNum + 180)),
+      createdAt: Date.now() - 86400000 * 4,
+    },
+  ];
+  base.savingsTransactions = [
+    {
+      id: generateId(),
+      goalId: phoneGoalId,
+      type: 'deposit',
+      amount: 2000,
+      account: 'bank',
+      date: dateAtDay(1),
+      note: isEn ? 'Monthly savings' : 'মাসিক সঞ্চয়',
+      createdAt: Date.now() - 86400000 * 3,
     },
   ];
 
@@ -197,27 +262,27 @@ export function createSampleData(existingSettings?: AppSettings): HisabData {
   base.recurringTemplates = [
     {
       id: rentTemplateId,
-      name: isEn ? 'House Rent' : 'বাসা ভাড়া',
+      name: isEn ? 'Mess / Rent' : 'মেস বিল',
       amount: 5500,
       dayOfMonth: 5,
-      category: 'বিল',
+      category: 'mess_bill',
     },
     {
       id: netTemplateId,
-      name: isEn ? 'WiFi & Mobile Bill' : 'ওয়াইফাই ও মোবাইল বিল',
+      name: isEn ? 'Internet & Talktime' : 'ইন্টারনেট ও টকটাইম',
       amount: 1100,
       dayOfMonth: 10,
-      category: 'বিল',
+      category: 'internet_talktime',
     },
   ];
 
   base.upcoming = [
     {
       id: generateId(),
-      name: isEn ? 'House Rent' : 'বাসা ভাড়া',
+      name: isEn ? 'Mess / Rent' : 'মেস বিল',
       amount: 5500,
       expectedDate: futureDay(5),
-      category: 'বিল',
+      category: 'mess_bill',
       isMonthlyRecurring: true,
       monthKey: currentMonth,
       completed: false,
@@ -225,10 +290,10 @@ export function createSampleData(existingSettings?: AppSettings): HisabData {
     },
     {
       id: generateId(),
-      name: isEn ? 'WiFi & Mobile Bill' : 'ওয়াইফাই ও মোবাইল বিল',
+      name: isEn ? 'Internet & Talktime' : 'ইন্টারনেট ও টকটাইম',
       amount: 1100,
       expectedDate: futureDay(10),
-      category: 'বিল',
+      category: 'internet_talktime',
       isMonthlyRecurring: true,
       monthKey: currentMonth,
       completed: false,
@@ -242,7 +307,7 @@ export function createSampleData(existingSettings?: AppSettings): HisabData {
       {
         id: generateId(),
         name: isEn ? 'Winter Jacket' : 'শীতের পোশাক',
-        category: 'কেনাকাটা',
+        category: 'clothes',
         estimatedAmount: 2500,
       },
     ],
@@ -271,7 +336,7 @@ export function createSampleData(existingSettings?: AppSettings): HisabData {
     account: 'bkash',
     date: today,
     note: friend1Name,
-    source: 'দেনা ফেরত',
+    source: 'debt_return',
     monthKey: currentMonth,
     createdAt: Date.now() - 3600000 * 5,
     linkedDebtTxId: sampleRepayTxId,
@@ -319,7 +384,7 @@ export function createSampleData(existingSettings?: AppSettings): HisabData {
       note: isEn ? 'Snacks & tea' : 'সন্ধ্যার নাস্তা',
       createdAt: Date.now() - 3600000 * 1,
       isLoanExpense: true,
-      expenseCategory: 'খাবার',
+      expenseCategory: 'breakfast_snacks',
       expensePortion: 350,
       extraCashAmount: 150,
       extraCashAccount: 'cash',
@@ -347,7 +412,7 @@ export function createSampleData(existingSettings?: AppSettings): HisabData {
   base.expenses.push({
     id: sampleLoanExpId,
     amount: 500,
-    category: 'ঋণ পরিশোধ',
+    category: 'loan_repayment',
     account: 'cash',
     date: today,
     note: isEn ? 'Karim Bhai' : 'করিম ভাই',
@@ -389,7 +454,7 @@ export function applyMonthRollover(data: HisabData): HisabData {
     return data;
   }
 
-  let updated: HisabData = {
+  const updated: HisabData = {
     ...data,
     months: { ...data.months },
     upcoming: [...data.upcoming],
@@ -415,7 +480,6 @@ export function applyMonthRollover(data: HisabData): HisabData {
     const existingNames = new Set(existingForNext.map((u) => u.name.trim()));
     const maxDay = getDaysInMonth(nextM);
 
-    // 1. Add recurring templates
     for (const tpl of updated.recurringTemplates) {
       if (!existingNames.has(tpl.name.trim())) {
         const day = String(Math.min(maxDay, Math.max(1, tpl.dayOfMonth))).padStart(2, '0');
@@ -424,7 +488,7 @@ export function applyMonthRollover(data: HisabData): HisabData {
           name: tpl.name,
           amount: tpl.amount,
           expectedDate: `${nextM}-${day}`,
-          category: tpl.category,
+          category: normalizeCategoryId(tpl.category),
           isMonthlyRecurring: true,
           monthKey: nextM,
           completed: false,
@@ -435,7 +499,6 @@ export function applyMonthRollover(data: HisabData): HisabData {
       }
     }
 
-    // 2. Add planned items from nextMonthPlans
     if (plan && plan.plannedItems.length > 0) {
       for (const pItem of plan.plannedItems) {
         if (!existingNames.has(pItem.name.trim())) {
@@ -444,7 +507,7 @@ export function applyMonthRollover(data: HisabData): HisabData {
             name: pItem.name,
             amount: pItem.estimatedAmount,
             expectedDate: `${nextM}-01`,
-            category: pItem.category,
+            category: normalizeCategoryId(pItem.category),
             isMonthlyRecurring: false,
             monthKey: nextM,
             completed: false,
@@ -470,13 +533,17 @@ function normalizeLoadedData(raw: Partial<HisabData>): HisabData {
     for (const [k, v] of Object.entries(raw.months)) {
       const catBudgets = createEmptyCategoryBudgets();
       if (v && v.categoryBudgets) {
-        for (const cat of ALL_CATEGORIES) {
-          const val = Number(v.categoryBudgets[cat]);
-          catBudgets[cat] = Number.isFinite(val) && val >= 0 ? val : 0;
+        for (const [rawCat, rawVal] of Object.entries(v.categoryBudgets)) {
+          const val = Number(rawVal);
+          if (Number.isFinite(val) && val >= 0) {
+            const normCat = normalizeCategoryId(rawCat);
+            catBudgets[normCat] = Math.max(catBudgets[normCat] || 0, val);
+          }
         }
       }
       months[k] = {
-        budget: v && Number.isFinite(Number(v.budget)) && Number(v.budget) >= 0 ? Number(v.budget) : 0,
+        budget:
+          v && Number.isFinite(Number(v.budget)) && Number(v.budget) >= 0 ? Number(v.budget) : 0,
         categoryBudgets: catBudgets,
       };
     }
@@ -504,8 +571,85 @@ function normalizeLoadedData(raw: Partial<HisabData>): HisabData {
     }
   }
 
+  const nextMonthPlans: HisabData['nextMonthPlans'] = {};
+  if (raw.nextMonthPlans && typeof raw.nextMonthPlans === 'object') {
+    for (const [mk, plan] of Object.entries(raw.nextMonthPlans)) {
+      if (!plan) continue;
+      nextMonthPlans[mk] = {
+        budget: Number(plan.budget) || 0,
+        plannedItems: Array.isArray(plan.plannedItems)
+          ? plan.plannedItems.map((pi) => ({
+              ...pi,
+              category: normalizeCategoryId(pi.category),
+            }))
+          : [],
+      };
+    }
+  }
+
+  const customCategories: CustomCategory[] = Array.isArray(raw.customCategories)
+    ? raw.customCategories
+        .filter((c) => c && (c.nameBn || c.nameEn))
+        .map((c) => ({
+          ...c,
+          nameBn: (c.nameBn || c.nameEn).trim(),
+          nameEn: (c.nameEn || c.nameBn).trim(),
+          groupId: c.groupId || 'others',
+          color: c.color || '#0F766E',
+        }))
+    : [];
+
+  const expenseTemplates: ExpenseTemplate[] = Array.isArray(raw.expenseTemplates)
+    ? raw.expenseTemplates.map((t) => ({
+        ...t,
+        category: normalizeCategoryId(t.category),
+        account: isValidCashAccount(t.account) ? t.account : 'cash',
+      }))
+    : [];
+
+  const savingsGoals: SavingsGoal[] = Array.isArray(raw.savingsGoals) ? raw.savingsGoals : [];
+  const savingsTransactions: SavingsTransaction[] = Array.isArray(raw.savingsTransactions)
+    ? raw.savingsTransactions.map((s) => ({
+        ...s,
+        account: isValidCashAccount(s.account) ? s.account : 'cash',
+      }))
+    : [];
+
+  const defaultReminders = createDefaultReminderSettings();
+  const rawRem = raw.settings?.reminders;
+  const reminders: ReminderSettings = {
+    upcomingEnabled:
+      typeof rawRem?.upcomingEnabled === 'boolean'
+        ? rawRem.upcomingEnabled
+        : defaultReminders.upcomingEnabled,
+    debtDueEnabled:
+      typeof rawRem?.debtDueEnabled === 'boolean'
+        ? rawRem.debtDueEnabled
+        : defaultReminders.debtDueEnabled,
+    dailyEnabled:
+      typeof rawRem?.dailyEnabled === 'boolean'
+        ? rawRem.dailyEnabled
+        : defaultReminders.dailyEnabled,
+    dailyTime:
+      typeof rawRem?.dailyTime === 'string' && /^\d{2}:\d{2}$/.test(rawRem.dailyTime)
+        ? rawRem.dailyTime
+        : defaultReminders.dailyTime,
+    lowBalanceEnabled:
+      typeof rawRem?.lowBalanceEnabled === 'boolean'
+        ? rawRem.lowBalanceEnabled
+        : defaultReminders.lowBalanceEnabled,
+  };
+
+  const lowBalanceByAccount: Partial<Record<CashAccountId, number>> = {};
+  if (raw.settings?.lowBalanceByAccount && typeof raw.settings.lowBalanceByAccount === 'object') {
+    for (const acc of CASH_ACCOUNTS) {
+      const v = Number(raw.settings.lowBalanceByAccount[acc]);
+      if (Number.isFinite(v) && v > 0) lowBalanceByAccount[acc] = v;
+    }
+  }
+
   const normalized: HisabData = {
-    version: 1,
+    version: 2,
     lastActiveMonth: typeof raw.lastActiveMonth === 'string' ? raw.lastActiveMonth : currentMonth,
     openingBalances,
     transfers: Array.isArray(raw.transfers) ? raw.transfers : [],
@@ -516,17 +660,29 @@ function normalizeLoadedData(raw: Partial<HisabData>): HisabData {
       ? raw.incomes.map((i) => ({
           ...i,
           account: isValidCashAccount(i.account) ? i.account : 'cash',
+          source: normalizeIncomeSource(i.source),
         }))
       : [],
     expenses: Array.isArray(raw.expenses)
       ? raw.expenses.map((e) => ({
           ...e,
+          category: normalizeCategoryId(e.category),
           account: isValidExpenseAccount(e.account) ? e.account : 'cash',
         }))
       : [],
-    upcoming: Array.isArray(raw.upcoming) ? raw.upcoming : [],
-    recurringTemplates: Array.isArray(raw.recurringTemplates) ? raw.recurringTemplates : [],
-    nextMonthPlans: raw.nextMonthPlans && typeof raw.nextMonthPlans === 'object' ? raw.nextMonthPlans : {},
+    upcoming: Array.isArray(raw.upcoming)
+      ? raw.upcoming.map((u) => ({
+          ...u,
+          category: normalizeCategoryId(u.category),
+        }))
+      : [],
+    recurringTemplates: Array.isArray(raw.recurringTemplates)
+      ? raw.recurringTemplates.map((r) => ({
+          ...r,
+          category: normalizeCategoryId(r.category),
+        }))
+      : [],
+    nextMonthPlans,
     friends: Array.isArray(raw.friends) ? raw.friends : [],
     debtTransactions: Array.isArray(raw.debtTransactions)
       ? raw.debtTransactions.map((t) => {
@@ -543,6 +699,9 @@ function normalizeLoadedData(raw: Partial<HisabData>): HisabData {
           return {
             ...t,
             account: isValidCashAccount(t.account) ? t.account : 'cash',
+            expenseCategory: t.expenseCategory
+              ? normalizeCategoryId(t.expenseCategory)
+              : undefined,
             expensePortion: expPortion,
             extraCashAmount: extraCash,
             extraCashAccount:
@@ -574,9 +733,23 @@ function normalizeLoadedData(raw: Partial<HisabData>): HisabData {
           };
         })
       : [],
+    customCategories,
+    expenseTemplates,
+    savingsGoals,
+    savingsTransactions,
     settings: {
-      theme: raw.settings?.theme === 'dark' ? 'dark' : raw.settings?.theme === 'light' ? 'light' : empty.settings.theme,
-      language: raw.settings?.language === 'en' ? 'en' : raw.settings?.language === 'bn' ? 'bn' : empty.settings.language,
+      theme:
+        raw.settings?.theme === 'dark'
+          ? 'dark'
+          : raw.settings?.theme === 'light'
+            ? 'light'
+            : empty.settings.theme,
+      language:
+        raw.settings?.language === 'en'
+          ? 'en'
+          : raw.settings?.language === 'bn'
+            ? 'bn'
+            : empty.settings.language,
       lastUsedAccount: isValidCashAccount(raw.settings?.lastUsedAccount)
         ? raw.settings.lastUsedAccount
         : 'cash',
@@ -584,6 +757,17 @@ function normalizeLoadedData(raw: Partial<HisabData>): HisabData {
       pinEnabled: Boolean(raw.settings?.pinEnabled),
       pinHash: typeof raw.settings?.pinHash === 'string' ? raw.settings.pinHash : '',
       onboardingDismissed: Boolean(raw.settings?.onboardingDismissed),
+      dailyCardExpanded:
+        typeof raw.settings?.dailyCardExpanded === 'boolean'
+          ? raw.settings.dailyCardExpanded
+          : true,
+      lowBalanceTotal:
+        Number.isFinite(Number(raw.settings?.lowBalanceTotal)) &&
+        Number(raw.settings?.lowBalanceTotal) > 0
+          ? Number(raw.settings?.lowBalanceTotal)
+          : 0,
+      lowBalanceByAccount,
+      reminders,
     },
   };
 

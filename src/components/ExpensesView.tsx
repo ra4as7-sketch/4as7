@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   ChevronLeft,
@@ -6,26 +6,28 @@ import {
   Pencil,
   Plus,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   AccountId,
   CashAccountId,
+  CategoryGroupId,
   DebtTransaction,
-  ExpenseCategory,
   ExpenseEntry,
   HisabData,
 } from '../types';
 import {
   ALL_ACCOUNTS,
-  ALL_CATEGORIES,
-  CATEGORY_DOT_BG,
   computeAccountBalances,
   computeUnsettledLoanDebtsTotal,
   formatBengaliDate,
   formatBengaliMonthYear,
+  formatBengaliTime,
   formatDigits,
   formatTaka,
   getAccountLabel,
+  getCategoryDef,
+  getCategoryGroupLabel,
   getCategoryLabel,
   getCurrentMonthKey,
   getDebtTxExpensePortion,
@@ -35,7 +37,11 @@ import {
   getNextMonthKey,
   getPrevMonthKey,
   getTodayISO,
+  normalizeCategoryId,
 } from '../utils/bengali';
+import { CATEGORY_GROUPS, getAllCategories } from '../utils/categories';
+import { CategoryIcon } from './CategoryIcon';
+import { ExpensesNavigationFilters } from './HomeDailyExpensesCard';
 import {
   ConfirmSettledLoanActionModal,
   EditLoanExpenseModal,
@@ -63,6 +69,13 @@ interface ExpensesViewProps {
     editId?: string
   ) => void;
   onDeleteDebtTransaction: (txId: string) => void;
+  onCreateCustomCategory?: (input: {
+    nameBn: string;
+    nameEn: string;
+    groupId: CategoryGroupId;
+  }) => string;
+  navigationFilter?: ExpensesNavigationFilters | null;
+  onClearNavigationFilter?: () => void;
 }
 
 export const ExpensesView: React.FC<ExpensesViewProps> = ({
@@ -76,6 +89,9 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   onUndoDebtSettlement,
   onSaveDebtTransaction,
   onDeleteDebtTransaction,
+  onCreateCustomCategory,
+  navigationFilter,
+  onClearNavigationFilter,
 }) => {
   const lang = data.settings.language;
   const isEn = lang === 'en';
@@ -83,8 +99,24 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   const currentMonth = getCurrentMonthKey();
 
   const [sectionFilter, setSectionFilter] = useState<ExpenseSectionFilter>('all');
-  const [filterCat, setFilterCat] = useState<'all' | ExpenseCategory>('all');
+  const [filterCat, setFilterCat] = useState<string>('all');
   const [filterAcc, setFilterAcc] = useState<'all' | AccountId>('all');
+  const [specificDateFilter, setSpecificDateFilter] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!navigationFilter) return;
+    if (navigationFilter.section) {
+      setSectionFilter(navigationFilter.section);
+    }
+    if (navigationFilter.category !== undefined) {
+      setFilterCat(navigationFilter.category);
+    }
+    if (navigationFilter.account !== undefined) {
+      setFilterAcc(navigationFilter.account);
+    }
+    setSpecificDateFilter(navigationFilter.specificDate || null);
+    onClearNavigationFilter?.();
+  }, [navigationFilter, onClearNavigationFilter]);
 
   const [detailTxId, setDetailTxId] = useState<string | null>(null);
   const [settlingTxId, setSettlingTxId] = useState<string | null>(null);
@@ -97,15 +129,35 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
     [data.friends]
   );
 
+  const allCategories = useMemo(
+    () => getAllCategories(data.customCategories, true),
+    [data.customCategories]
+  );
+
+  const matchesCategoryFilter = (rawCat: string, filter: string): boolean => {
+    if (filter === 'all') return true;
+    if (filter.startsWith('group:')) {
+      const gid = filter.slice(6);
+      return getCategoryDef(rawCat, data.customCategories).groupId === gid;
+    }
+    return normalizeCategoryId(rawCat) === normalizeCategoryId(filter);
+  };
+
+  const selectedFilterDisplayLabel = useMemo(() => {
+    if (filterCat === 'all') return isEn ? 'All' : 'সব';
+    if (filterCat.startsWith('group:')) {
+      return getCategoryGroupLabel(filterCat.slice(6) as CategoryGroupId, lang);
+    }
+    return getCategoryLabel(filterCat, lang, data.customCategories);
+  }, [filterCat, lang, isEn, data.customCategories]);
+
   // Unsettled loan-funded expenses ("ঋণে করা খরচ")
   const unsettledLoanExpenses = useMemo(() => {
     return data.debtTransactions
       .filter((tx) => tx.isLoanExpense && getDebtTxRemaining(tx) > 0)
-      .filter((tx) =>
-        filterCat === 'all' ? true : (tx.expenseCategory || 'অন্যান্য') === filterCat
-      )
+      .filter((tx) => matchesCategoryFilter(tx.expenseCategory || 'others', filterCat))
       .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
-  }, [data.debtTransactions, filterCat]);
+  }, [data.debtTransactions, filterCat, data.customCategories]);
 
   const totalUnsettledLoansAll = useMemo(
     () => computeUnsettledLoanDebtsTotal(data),
@@ -124,10 +176,11 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   const monthExpenses = useMemo(() => {
     return data.expenses
       .filter((e) => getMonthKeyFromDate(e.date) === selectedMonth)
-      .filter((e) => (filterCat === 'all' ? true : e.category === filterCat))
+      .filter((e) => (specificDateFilter ? e.date === specificDateFilter : true))
+      .filter((e) => matchesCategoryFilter(e.category, filterCat))
       .filter((e) => (filterAcc === 'all' ? true : (e.account || 'cash') === filterAcc))
       .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
-  }, [data.expenses, selectedMonth, filterCat, filterAcc]);
+  }, [data.expenses, selectedMonth, specificDateFilter, filterCat, filterAcc, data.customCategories]);
 
   const todayExpenses = useMemo(
     () => monthExpenses.filter((e) => e.date === today),
@@ -148,7 +201,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
     const groups: { date: string; total: number; items: ExpenseEntry[] }[] = [];
     const map = new Map<string, ExpenseEntry[]>();
     for (const exp of monthExpenses) {
-      if (selectedMonth === currentMonth && exp.date === today) continue;
+      if (selectedMonth === currentMonth && !specificDateFilter && exp.date === today) continue;
       const arr = map.get(exp.date) || [];
       arr.push(exp);
       map.set(exp.date, arr);
@@ -159,7 +212,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
     }
     groups.sort((a, b) => b.date.localeCompare(a.date));
     return groups;
-  }, [monthExpenses, selectedMonth, currentMonth, today]);
+  }, [monthExpenses, selectedMonth, currentMonth, specificDateFilter, today]);
 
   const detailTx = useMemo(
     () => (detailTxId ? data.debtTransactions.find((t) => t.id === detailTxId) || null : null),
@@ -184,24 +237,30 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   };
 
   const renderExpenseRow = (exp: ExpenseEntry) => {
+    const normCat = normalizeCategoryId(exp.category);
     const isLoanRepayTag = Boolean(
       exp.linkedDebtSettlementId ||
         exp.linkedLoanRepaymentId ||
-        exp.category === 'ঋণ পরিশোধ'
+        normCat === 'loan_repayment'
     );
     const isDebtLinked = Boolean(
       (!exp.linkedDebtSettlementId && exp.linkedDebtTxId) ||
-        exp.category === 'দেনা পরিশোধ'
+        normCat === 'debt_repayment'
     );
     const isLoanLinked = Boolean(!isLoanRepayTag && exp.account === 'loan');
+    const timeStr = formatBengaliTime(exp.createdAt, lang);
     return (
       <div key={exp.id} className="py-3 flex items-center justify-between gap-3">
         <div className="flex items-start gap-2.5 min-w-0">
-          <span className={`w-2.5 h-2.5 rounded-full mt-1.5 shrink-0 ${CATEGORY_DOT_BG[exp.category]}`} />
+          <CategoryIcon
+            categoryId={exp.category}
+            customCategories={data.customCategories}
+            className="w-4 h-4 mt-0.5 shrink-0"
+          />
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 min-w-0">
               <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-                {exp.note || getCategoryLabel(exp.category, lang)}
+                {exp.note || getCategoryLabel(exp.category, lang, data.customCategories)}
               </p>
               {isDebtLinked && (
                 <span className="text-[11px] font-semibold text-pink-700 dark:text-pink-300 shrink-0">
@@ -220,7 +279,9 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
               )}
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              {getCategoryLabel(exp.category, lang)} · {getAccountLabel(exp.account || 'cash', lang)}
+              {getCategoryLabel(exp.category, lang, data.customCategories)} ·{' '}
+              {getAccountLabel(exp.account || 'cash', lang)}
+              {timeStr ? ` · ${timeStr}` : ''}
             </p>
           </div>
         </div>
@@ -336,54 +397,81 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
         })}
       </div>
 
-      {/* Category & Account Filters */}
+      {/* Category, Account & Specific Date Filters */}
       <div className="space-y-2">
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-          {(['all', ...ALL_CATEGORIES] as const).map((cat) => {
-            const active = filterCat === cat;
-            const label = cat === 'all' ? (isEn ? 'All' : 'সব') : getCategoryLabel(cat, lang);
-            return (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => setFilterCat(cat)}
-                className={`min-h-[40px] px-3.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors border ${
-                  active
-                    ? 'bg-teal-700 text-white border-teal-700 dark:bg-teal-600 dark:border-teal-600'
-                    : 'bg-white dark:bg-[#131A22] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                {label}
-              </button>
-            );
-          })}
-        </div>
-
-        {showDailySection && (
-          <div className="flex items-center gap-1.5 overflow-x-auto">
-            {(['all', ...ALL_ACCOUNTS] as const).map((acc) => {
-              const active = filterAcc === acc;
-              const label =
-                acc === 'all'
-                  ? isEn
-                    ? 'All Accounts'
-                    : 'সব অ্যাকাউন্ট'
-                  : getAccountLabel(acc, lang);
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <select
+            aria-label={isEn ? 'Filter by category' : 'ক্যাটাগরি ফিল্টার'}
+            value={filterCat}
+            onChange={(e) => setFilterCat(e.target.value)}
+            className="w-full min-h-[42px] px-3 rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200"
+          >
+            <option value="all">{isEn ? 'All Categories' : 'সব ক্যাটাগরি'}</option>
+            <optgroup label={isEn ? 'By Group' : 'গ্রুপ অনুযায়ী'}>
+              {CATEGORY_GROUPS.map((g) => (
+                <option key={`g-${g.id}`} value={`group:${g.id}`}>
+                  {isEn ? `${g.nameEn} (All)` : `${g.nameBn} (সব)`}
+                </option>
+              ))}
+            </optgroup>
+            {CATEGORY_GROUPS.map((g) => {
+              const cats = allCategories.filter((c) => c.groupId === g.id);
+              if (cats.length === 0) return null;
               return (
-                <button
-                  key={acc}
-                  type="button"
-                  onClick={() => setFilterAcc(acc)}
-                  className={`min-h-[36px] px-3 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors border ${
-                    active
-                      ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-900 dark:border-slate-100'
-                      : 'bg-white dark:bg-[#131A22] text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-800'
-                  }`}
-                >
-                  {label}
-                </button>
+                <optgroup key={g.id} label={isEn ? g.nameEn : g.nameBn}>
+                  {cats.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {isEn ? c.nameEn || c.nameBn : c.nameBn || c.nameEn}
+                    </option>
+                  ))}
+                </optgroup>
               );
             })}
+          </select>
+
+          {showDailySection && (
+            <div className="flex items-center gap-1.5 overflow-x-auto">
+              {(['all', ...ALL_ACCOUNTS] as const).map((acc) => {
+                const active = filterAcc === acc;
+                const label =
+                  acc === 'all'
+                    ? isEn
+                      ? 'All Accounts'
+                      : 'সব অ্যাকাউন্ট'
+                    : getAccountLabel(acc, lang);
+                return (
+                  <button
+                    key={acc}
+                    type="button"
+                    onClick={() => setFilterAcc(acc)}
+                    className={`min-h-[42px] px-3 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors border ${
+                      active
+                        ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-900 dark:border-slate-100'
+                        : 'bg-white dark:bg-[#131A22] text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-800'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {specificDateFilter && (
+          <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-teal-700/8 dark:bg-teal-500/12 border border-teal-700/20 text-xs">
+            <span className="font-semibold text-teal-800 dark:text-teal-300">
+              {isEn ? 'Date filter:' : 'নির্বাচিত তারিখ:'}{' '}
+              {formatBengaliDate(specificDateFilter, true, lang)}
+            </span>
+            <button
+              type="button"
+              onClick={() => setSpecificDateFilter(null)}
+              className="inline-flex items-center gap-1 font-semibold text-slate-600 dark:text-slate-300 hover:text-red-600"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>{isEn ? 'Clear' : 'সরান'}</span>
+            </button>
           </div>
         )}
       </div>
@@ -427,8 +515,8 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
           ) : (
             <div className="divide-y divide-amber-500/20">
               {unsettledLoanExpenses.map((tx) => {
-                const cat = tx.expenseCategory || 'অন্যান্য';
-                const catLabel = getCategoryLabel(cat, lang);
+                const cat = tx.expenseCategory || 'others';
+                const catLabel = getCategoryLabel(cat, lang, data.customCategories);
                 const friendName = friendMap.get(tx.friendId) || (isEn ? 'Friend' : 'বন্ধু');
                 const expPortion = getDebtTxExpensePortion(tx);
                 const settledSum = getDebtTxSettledAmount(tx);
@@ -457,7 +545,11 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                     className="py-3 flex items-center justify-between gap-2.5 cursor-pointer hover:bg-amber-500/8 -mx-2 px-2 rounded-xl transition-colors"
                   >
                     <div className="flex items-start gap-2.5 min-w-0">
-                      <span className={`w-2.5 h-2.5 rounded-full mt-1.5 shrink-0 ${CATEGORY_DOT_BG[cat]}`} />
+                      <CategoryIcon
+                        categoryId={cat}
+                        customCategories={data.customCategories}
+                        className="w-4 h-4 mt-0.5 shrink-0"
+                      />
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                           <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
@@ -534,8 +626,8 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                   ? 'Total Daily Expenses (This Month)'
                   : 'মোট দৈনিক খরচ (এই মাস)'
                 : isEn
-                  ? `${getCategoryLabel(filterCat, lang)} Spending`
-                  : `${filterCat} খাতে খরচ`}
+                  ? `${selectedFilterDisplayLabel} Spending`
+                  : `${selectedFilterDisplayLabel} খাতে খরচ`}
               {filterAcc !== 'all' && ` · ${getAccountLabel(filterAcc, lang)}`}
             </span>
             <span className="text-lg font-bold text-slate-900 dark:text-slate-100 tabular-nums">
@@ -544,7 +636,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
           </div>
 
           {/* Today's Expenses */}
-          {selectedMonth === currentMonth && (
+          {selectedMonth === currentMonth && !specificDateFilter && (
             <section className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-4 space-y-2">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
@@ -568,7 +660,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
           )}
 
           {/* Day-by-Day Grouped List */}
-          {groupedByDay.length === 0 && (selectedMonth !== currentMonth || todayExpenses.length === 0) ? (
+          {groupedByDay.length === 0 && (selectedMonth !== currentMonth || specificDateFilter !== null || todayExpenses.length === 0) ? (
             <div className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-8 text-center space-y-2">
               <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
                 {isEn ? 'No daily expenses found' : 'কোনো দৈনিক খরচের হিসাব পাওয়া যায়নি'}
@@ -609,6 +701,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
       <LoanExpenseDetailModal
         tx={detailTx}
         friends={data.friends}
+        customCategories={data.customCategories}
         lang={lang}
         onClose={() => setDetailTxId(null)}
         onOpenSettle={(tx) => setSettlingTxId(tx.id)}
@@ -631,6 +724,8 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
         tx={editingLoanTx}
         friends={data.friends}
         balances={balances}
+        customCategories={data.customCategories}
+        onCreateCustomCategory={onCreateCustomCategory}
         lang={lang}
         onClose={() => setEditingLoanTxId(null)}
         onSave={(payload, editId, hasSettlements) => {

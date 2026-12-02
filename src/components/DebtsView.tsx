@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import {
   CashAccountId,
+  CategoryGroupId,
   DebtTransaction,
   DebtTransactionType,
   ExpenseCategory,
@@ -22,7 +23,6 @@ import {
   HisabData,
 } from '../types';
 import {
-  CATEGORIES,
   computeAccountBalances,
   daysBetween,
   formatBengaliDate,
@@ -38,6 +38,7 @@ import {
   parseNumericInput,
 } from '../utils/bengali';
 import { AccountSelector } from './AccountSelector';
+import { CategoryPicker } from './CategoryPicker';
 import {
   ConfirmSettledLoanActionModal,
   EditLoanExpenseModal,
@@ -70,6 +71,11 @@ interface DebtsViewProps {
     alsoAddMyExpense: boolean;
     category: ExpenseCategory;
   }) => void;
+  onCreateCustomCategory?: (input: {
+    nameBn: string;
+    nameEn: string;
+    groupId: CategoryGroupId;
+  }) => string;
   onNotify: (msg: string) => void;
 }
 
@@ -82,6 +88,7 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
   onSettleLoanDebt,
   onUndoDebtSettlement,
   onSplitExpense,
+  onCreateCustomCategory,
   onNotify,
 }) => {
   const lang = data.settings.language;
@@ -121,7 +128,7 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
   const [splitDate, setSplitDate] = useState(today);
   const [splitNote, setSplitNote] = useState('');
   const [splitLogMyShare, setSplitLogMyShare] = useState(true);
-  const [splitCategory, setSplitCategory] = useState<ExpenseCategory>('খাবার');
+  const [splitCategory, setSplitCategory] = useState<ExpenseCategory>('food');
   const [splitError, setSplitError] = useState('');
 
   const [copiedFriendId, setCopiedFriendId] = useState<string | null>(null);
@@ -362,7 +369,7 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
     setSplitDate(today);
     setSplitNote('');
     setSplitLogMyShare(true);
-    setSplitCategory('খাবার');
+    setSplitCategory('food');
     setSplitError('');
     setShowSplitModal(true);
   };
@@ -431,7 +438,11 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
     const extraCash = getDebtTxExtraCash(tx);
     const isSettled = remaining === 0;
     const isPartial = settledSum > 0 && remaining > 0;
-    const catLabel = getCategoryLabel(tx.expenseCategory || 'অন্যান্য', lang);
+    const catLabel = getCategoryLabel(
+      tx.expenseCategory || 'others',
+      lang,
+      data.customCategories
+    );
     const settlements = [...(tx.settlements || [])].sort(
       (a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt
     );
@@ -975,6 +986,7 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
       <LoanExpenseDetailModal
         tx={detailLoanTx}
         friends={data.friends}
+        customCategories={data.customCategories}
         lang={lang}
         onClose={() => setDetailLoanTxId(null)}
         onOpenSettle={(tx) => setSettlingTxId(tx.id)}
@@ -986,6 +998,7 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
       <SettleLoanExpenseModal
         tx={settlingTx}
         friends={data.friends}
+        customCategories={data.customCategories}
         balances={balances}
         defaultAccount={data.settings.lastUsedAccount || 'cash'}
         lang={lang}
@@ -996,6 +1009,8 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
       <EditLoanExpenseModal
         tx={editingLoanTx}
         friends={data.friends}
+        customCategories={data.customCategories}
+        onCreateCustomCategory={onCreateCustomCategory}
         balances={balances}
         lang={lang}
         onClose={() => setEditingLoanTxId(null)}
@@ -1438,22 +1453,14 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
               </label>
 
               {splitLogMyShare && (
-                <div className="flex flex-wrap gap-1.5">
-                  {CATEGORIES.map((cat) => (
-                    <button
-                      key={cat}
-                      type="button"
-                      onClick={() => setSplitCategory(cat)}
-                      className={`min-h-[34px] px-2.5 rounded-lg text-xs font-medium border ${
-                        splitCategory === cat
-                          ? 'bg-teal-700 text-white border-teal-700'
-                          : 'bg-slate-50 dark:bg-[#0B0F14] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800'
-                      }`}
-                    >
-                      {getCategoryLabel(cat, lang)}
-                    </button>
-                  ))}
-                </div>
+                <CategoryPicker
+                  value={splitCategory}
+                  onChange={setSplitCategory}
+                  customCategories={data.customCategories}
+                  onCreateCustomCategory={onCreateCustomCategory}
+                  lang={lang}
+                  label={isEn ? 'My Share Category' : 'আমার অংশের ক্যাটাগরি'}
+                />
               )}
 
               {splitError && <p className="text-xs text-red-600 dark:text-red-400">{splitError}</p>}

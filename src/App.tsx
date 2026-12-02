@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Moon, Settings, Sun } from 'lucide-react';
+import { Moon, Search, Settings, Sun } from 'lucide-react';
 import {
   AccountId,
   CashAccountId,
+  CategoryGroupId,
+  CustomCategory,
   DebtTransaction,
   ExpenseCategory,
   ExpenseEntry,
+  ExpenseTemplate,
   Friend,
   HisabData,
   IncomeEntry,
@@ -13,6 +16,9 @@ import {
   LoanEntry,
   LoanRepayment,
   PlannedUpcomingItem,
+  ReminderSettings,
+  SavingsGoal,
+  SavingsTransaction,
   TabId,
   TransferEntry,
   UpcomingItem,
@@ -33,12 +39,16 @@ import {
   getDebtTxExpensePortion,
   getMonthKeyFromDate,
   getTodayISO,
+  normalizeCategoryId,
 } from './utils/bengali';
+import { syncAppNotifications } from './utils/notifications';
 import { BottomNav, NAV_ITEMS } from './components/BottomNav';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAComponents';
 import { PinLockScreen } from './components/PinLockScreen';
 import { QuickExpenseSheet } from './components/QuickExpenseSheet';
 import { SettingsModal } from './components/SettingsModal';
+import { GlobalSearchModal } from './components/GlobalSearchModal';
+import { ExpensesNavigationFilters } from './components/HomeDailyExpensesCard';
 import { HomeView } from './components/HomeView';
 import { ExpensesView } from './components/ExpensesView';
 import { UpcomingView } from './components/UpcomingView';
@@ -59,20 +69,23 @@ export default function App() {
   const [expenseQuickMode, setExpenseQuickMode] = useState(true);
   const [editingExpense, setEditingExpense] = useState<ExpenseEntry | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [expensesNavFilter, setExpensesNavFilter] =
+    useState<ExpensesNavigationFilters | null>(null);
 
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ msg: string; onUndo?: () => void } | null>(null);
 
   const lang = data.settings.language;
   const isEn = lang === 'en';
   const accountBalances = useMemo(() => computeAccountBalances(data), [data]);
 
-  const notify = useCallback((msg: string) => {
-    setToast(msg);
+  const notify = useCallback((msg: string, onUndo?: () => void) => {
+    setToast({ msg, onUndo });
   }, []);
 
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 2600);
+    const t = setTimeout(() => setToast(null), toast.onUndo ? 4500 : 2600);
     return () => clearTimeout(t);
   }, [toast]);
 
@@ -89,6 +102,7 @@ export default function App() {
         idbData.upcoming.length > 0 ||
         (idbData.transfers && idbData.transfers.length > 0) ||
         (idbData.loans && idbData.loans.length > 0) ||
+        (idbData.savingsGoals && idbData.savingsGoals.length > 0) ||
         Object.values(idbData.openingBalances || {}).some((v) => v > 0) ||
         Object.values(idbData.months).some((m) => m.budget > 0);
       if (hasRecords) {
@@ -103,7 +117,7 @@ export default function App() {
     };
   }, [isBrandNew]);
 
-  // Persist data & sync theme/language on <html>
+  // Persist data & sync theme/language/notifications
   useEffect(() => {
     persistData(data);
     const isDark = data.settings.theme === 'dark';
@@ -117,6 +131,7 @@ export default function App() {
     if (themeMeta) {
       themeMeta.setAttribute('content', isDark ? '#0B0F14' : '#0F766E');
     }
+    void syncAppNotifications(data);
   }, [data]);
 
   const updateData = useCallback((updater: (prev: HisabData) => HisabData) => {
@@ -162,6 +177,199 @@ export default function App() {
         countExpensesInBudget: !prev.settings.countExpensesInBudget,
       },
     }));
+  };
+
+  const handleToggleDailyCardExpanded = () => {
+    updateData((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        dailyCardExpanded: !prev.settings.dailyCardExpanded,
+      },
+    }));
+  };
+
+  const handleUpdateLowBalanceSettings = (
+    total: number,
+    byAccount: Partial<Record<CashAccountId, number>>
+  ) => {
+    updateData((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        lowBalanceTotal: total,
+        lowBalanceByAccount: byAccount,
+      },
+    }));
+  };
+
+  const handleUpdateReminderSettings = (reminders: ReminderSettings) => {
+    updateData((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        reminders,
+      },
+    }));
+  };
+
+  const handleCreateCustomCategory = (input: {
+    nameBn: string;
+    nameEn: string;
+    groupId: CategoryGroupId;
+  }): string => {
+    const id = `custom_${generateId()}`;
+    const newCat: CustomCategory = {
+      id,
+      groupId: input.groupId,
+      nameBn: input.nameBn.trim(),
+      nameEn: input.nameEn.trim() || input.nameBn.trim(),
+      color: '#0F766E',
+      createdAt: Date.now(),
+    };
+    updateData((prev) => ({
+      ...prev,
+      customCategories: [...(prev.customCategories || []), newCat],
+    }));
+    return id;
+  };
+
+  const handleDeleteCustomCategory = (id: string) => {
+    updateData((prev) => ({
+      ...prev,
+      customCategories: (prev.customCategories || []).filter((c) => c.id !== id),
+    }));
+    notify(isEn ? 'Custom category removed' : 'কাস্টম ক্যাটাগরি মুছে ফেলা হয়েছে');
+  };
+
+  const handleSaveTemplate = (
+    tpl: Omit<ExpenseTemplate, 'id' | 'createdAt'>,
+    editId?: string
+  ) => {
+    updateData((prev) => {
+      const existing = editId
+        ? (prev.expenseTemplates || []).find((t) => t.id === editId)
+        : undefined;
+      const saved: ExpenseTemplate = {
+        ...tpl,
+        id: editId || generateId(),
+        createdAt: existing ? existing.createdAt : Date.now(),
+      };
+      return {
+        ...prev,
+        expenseTemplates: editId
+          ? (prev.expenseTemplates || []).map((t) => (t.id === editId ? saved : t))
+          : [...(prev.expenseTemplates || []), saved],
+      };
+    });
+    notify(isEn ? 'Quick template saved' : 'দ্রুত বাটন সেভ হয়েছে');
+  };
+
+  const handleDeleteTemplate = (id: string) => {
+    updateData((prev) => ({
+      ...prev,
+      expenseTemplates: (prev.expenseTemplates || []).filter((t) => t.id !== id),
+    }));
+    notify(isEn ? 'Template deleted' : 'টেমপ্লেট মুছে ফেলা হয়েছে');
+  };
+
+  const handleQuickUseTemplate = (tpl: ExpenseTemplate) => {
+    const expId = generateId();
+    const newExp: ExpenseEntry = {
+      id: expId,
+      amount: tpl.amount,
+      category: normalizeCategoryId(tpl.category),
+      account: tpl.account,
+      date: getTodayISO(),
+      note: tpl.name,
+      createdAt: Date.now(),
+    };
+    updateData((prev) => ({
+      ...prev,
+      expenses: [...prev.expenses, newExp],
+      settings: {
+        ...prev.settings,
+        lastUsedAccount: tpl.account,
+        onboardingDismissed: true,
+      },
+    }));
+    notify(
+      isEn ? `Added ${tpl.name}` : `${tpl.name} যোগ হয়েছে`,
+      () => {
+        updateData((prev) => ({
+          ...prev,
+          expenses: prev.expenses.filter((e) => e.id !== expId),
+        }));
+        notify(isEn ? 'Undone' : 'পূর্বাবস্থায় ফেরানো হয়েছে');
+      }
+    );
+  };
+
+  const handleSaveSavingsGoal = (
+    goal: Omit<SavingsGoal, 'id' | 'createdAt'>,
+    editId?: string
+  ) => {
+    updateData((prev) => {
+      const existing = editId
+        ? (prev.savingsGoals || []).find((g) => g.id === editId)
+        : undefined;
+      const saved: SavingsGoal = {
+        ...goal,
+        id: editId || generateId(),
+        createdAt: existing ? existing.createdAt : Date.now(),
+      };
+      return {
+        ...prev,
+        savingsGoals: editId
+          ? (prev.savingsGoals || []).map((g) => (g.id === editId ? saved : g))
+          : [...(prev.savingsGoals || []), saved],
+        settings: { ...prev.settings, onboardingDismissed: true },
+      };
+    });
+    notify(isEn ? 'Savings goal saved' : 'সঞ্চয় লক্ষ্য সেভ হয়েছে');
+  };
+
+  const handleDeleteSavingsGoal = (goalId: string) => {
+    updateData((prev) => ({
+      ...prev,
+      savingsGoals: (prev.savingsGoals || []).filter((g) => g.id !== goalId),
+      savingsTransactions: (prev.savingsTransactions || []).filter((t) => t.goalId !== goalId),
+    }));
+    notify(isEn ? 'Savings goal deleted' : 'সঞ্চয় লক্ষ্য মুছে ফেলা হয়েছে');
+  };
+
+  const handleAddSavingsTransaction = (
+    tx: Omit<SavingsTransaction, 'id' | 'createdAt'>
+  ) => {
+    updateData((prev) => ({
+      ...prev,
+      savingsTransactions: [
+        ...(prev.savingsTransactions || []),
+        { ...tx, id: generateId(), createdAt: Date.now() },
+      ],
+      settings: {
+        ...prev.settings,
+        lastUsedAccount: tx.account,
+        onboardingDismissed: true,
+      },
+    }));
+    notify(
+      tx.type === 'deposit'
+        ? isEn
+          ? 'Saved to goal'
+          : 'সঞ্চয় লক্ষ্যে জমা হয়েছে'
+        : isEn
+          ? 'Withdrawn to account'
+          : 'অ্যাকাউন্টে ফেরত নেওয়া হয়েছে'
+    );
+  };
+
+  const handleDeleteSavingsTransaction = (txId: string) => {
+    updateData((prev) => ({
+      ...prev,
+      savingsTransactions: (prev.savingsTransactions || []).filter((t) => t.id !== txId),
+    }));
+    notify(isEn ? 'Savings transaction deleted' : 'সঞ্চয় লেনদেন মুছে ফেলা হয়েছে');
   };
 
   const handleSaveOpeningBalances = (balances: Record<CashAccountId, number>) => {
@@ -275,7 +483,7 @@ export default function App() {
         ? `${cleanNote}, borrowed from ${friendName}`
         : `${cleanNote}, ${friendName}-এর কাছ থেকে ধার`;
     }
-    const catText = getCategoryLabel(category, lang);
+    const catText = getCategoryLabel(category, lang, data.customCategories);
     return isEn
       ? `${catText}, borrowed from ${friendName}`
       : `${catText}, ${friendName}-এর কাছ থেকে ধার`;
@@ -294,7 +502,7 @@ export default function App() {
   ): { updatedTx: DebtTransaction; nextExpenses: ExpenseEntry[] } => {
     const friendName =
       friends.find((f) => f.id === rawTx.friendId)?.name || (isEn ? 'Friend' : 'বন্ধু');
-    const savedCategory = rawTx.expenseCategory || 'অন্যান্য';
+    const savedCategory = normalizeCategoryId(rawTx.expenseCategory || 'others');
     const totalLoan = Math.max(0, Math.round(rawTx.amount * 100) / 100);
     const expensePortion = getDebtTxExpensePortion({ ...rawTx, amount: totalLoan });
     const extraCashAmount = Math.max(0, Math.round((totalLoan - expensePortion) * 100) / 100);
@@ -423,6 +631,7 @@ export default function App() {
       loanFriendName?: string;
       loanAmount?: number;
       extraCashAccount?: CashAccountId;
+      saveAsTemplate?: boolean;
     }
   ) => {
     // Loan-funded expense: does NOT create a normal ExpenseEntry.
@@ -620,12 +829,31 @@ export default function App() {
         );
       }
 
+      let nextTemplates = prev.expenseTemplates || [];
+      if (!editId && options?.saveAsTemplate && entry.account !== 'loan') {
+        const tplName =
+          entry.note.trim() ||
+          getCategoryLabel(entry.category, lang, prev.customCategories);
+        nextTemplates = [
+          ...nextTemplates,
+          {
+            id: generateId(),
+            name: tplName,
+            amount: entry.amount,
+            category: normalizeCategoryId(entry.category),
+            account: entry.account as CashAccountId,
+            createdAt: now,
+          },
+        ];
+      }
+
       return {
         ...prev,
         loans: nextLoans,
         loanRepayments: nextRepayments,
         expenses: nextExpenses,
         debtTransactions: nextDebtTxs,
+        expenseTemplates: nextTemplates,
         settings: {
           ...prev.settings,
           lastUsedAccount: entry.account as CashAccountId,
@@ -645,6 +873,15 @@ export default function App() {
   };
 
   const handleDeleteExpense = (id: string) => {
+    const deletedExp = data.expenses.find((e) => e.id === id);
+    const canOfferUndo = Boolean(
+      deletedExp &&
+        !deletedExp.linkedDebtTxId &&
+        !deletedExp.linkedDebtSettlementId &&
+        !deletedExp.linkedLoanId &&
+        !deletedExp.linkedLoanRepaymentId
+    );
+
     updateData((prev) => {
       const targetExp = prev.expenses.find((e) => e.id === id);
       const linkedTxId = targetExp?.linkedDebtTxId;
@@ -693,7 +930,20 @@ export default function App() {
         ),
       };
     });
-    notify(isEn ? 'Expense deleted' : 'খরচ মুছে ফেলা হয়েছে');
+
+    if (canOfferUndo && deletedExp) {
+      notify(isEn ? 'Expense deleted' : 'খরচ মুছে ফেলা হয়েছে', () => {
+        updateData((prev) => ({
+          ...prev,
+          expenses: prev.expenses.some((e) => e.id === deletedExp.id)
+            ? prev.expenses
+            : [...prev.expenses, deletedExp],
+        }));
+        notify(isEn ? 'Expense restored' : 'খরচ ফিরিয়ে আনা হয়েছে');
+      });
+    } else {
+      notify(isEn ? 'Expense deleted' : 'খরচ মুছে ফেলা হয়েছে');
+    }
   };
 
   const handleAddUpcoming = (item: Omit<UpcomingItem, 'id' | 'createdAt' | 'completed'>) => {
@@ -947,7 +1197,7 @@ export default function App() {
             ? {
                 ...e,
                 amount: repaymentData.amount,
-                category: 'ঋণ পরিশোধ',
+                category: 'loan_repayment',
                 account: repaymentData.fromAccount,
                 date: repaymentData.date,
                 note: expenseNote,
@@ -961,7 +1211,7 @@ export default function App() {
         nextExpenses.push({
           id: linkedExpenseId,
           amount: repaymentData.amount,
-          category: 'ঋণ পরিশোধ',
+          category: 'loan_repayment',
           account: repaymentData.fromAccount,
           date: repaymentData.date,
           note: expenseNote,
@@ -1184,7 +1434,7 @@ export default function App() {
               ? {
                   ...e,
                   amount: tx.amount,
-                  category: 'দেনা পরিশোধ',
+                  category: 'debt_repayment',
                   account: tx.account,
                   date: tx.date,
                   note: linkedNote,
@@ -1197,7 +1447,7 @@ export default function App() {
           nextExpenses.push({
             id: linkedExpenseId,
             amount: tx.amount,
-            category: 'দেনা পরিশোধ',
+            category: 'debt_repayment',
             account: tx.account,
             date: tx.date,
             note: linkedNote,
@@ -1226,7 +1476,7 @@ export default function App() {
                   account: tx.account,
                   date: tx.date,
                   note: linkedNote,
-                  source: 'দেনা ফেরত',
+                  source: 'debt_return',
                   monthKey: getMonthKeyFromDate(tx.date),
                   linkedDebtTxId: txId,
                 }
@@ -1240,7 +1490,7 @@ export default function App() {
             account: tx.account,
             date: tx.date,
             note: linkedNote,
-            source: 'দেনা ফেরত',
+            source: 'debt_return',
             monthKey: getMonthKeyFromDate(tx.date),
             createdAt: now,
             linkedDebtTxId: txId,
@@ -1526,11 +1776,19 @@ export default function App() {
             <PWAInstallButton variant="compact" lang={lang} />
             <button
               type="button"
+              onClick={() => setSearchOpen(true)}
+              aria-label={isEn ? 'Global Search' : 'সার্চ করুন'}
+              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              <Search className="w-[18px] h-[18px]" />
+            </button>
+            <button
+              type="button"
               onClick={() => handleChangeLanguage(isEn ? 'bn' : 'en')}
               aria-label={isEn ? 'Switch to Bengali' : 'Switch to English'}
               className="min-h-[38px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
             >
-              {isEn ? 'বাংলা' : 'EN'}
+              {isEn ? 'বাং' : 'EN'}
             </button>
             <button
               type="button"
@@ -1578,7 +1836,25 @@ export default function App() {
               setExpenseQuickMode(true);
               setExpenseSheetOpen(true);
             }}
+            onEditExpense={(entry) => {
+              setEditingExpense(entry);
+              setExpenseQuickMode(false);
+              setExpenseSheetOpen(true);
+            }}
+            onDeleteExpenseWithUndo={(entry) => handleDeleteExpense(entry.id)}
+            onToggleDailyCardExpanded={handleToggleDailyCardExpanded}
+            onUseTemplate={handleQuickUseTemplate}
+            onSaveTemplate={handleSaveTemplate}
+            onDeleteTemplate={handleDeleteTemplate}
+            onCreateCustomCategory={handleCreateCustomCategory}
             onNavigateTab={setActiveTab}
+            onNavigateExpensesWithFilter={(filters) => {
+              if (filters.specificDate) {
+                setSelectedMonth(getMonthKeyFromDate(filters.specificDate));
+              }
+              setExpensesNavFilter(filters);
+              setActiveTab('expenses');
+            }}
             onUpdateMonthBudget={handleUpdateMonthBudget}
             onAddIncome={handleAddIncome}
             onDeleteIncome={handleDeleteIncome}
@@ -1589,6 +1865,10 @@ export default function App() {
             onDeleteLoan={handleDeleteLoan}
             onSaveLoanRepayment={handleSaveLoanRepayment}
             onDeleteLoanRepayment={handleDeleteLoanRepayment}
+            onSaveSavingsGoal={handleSaveSavingsGoal}
+            onDeleteSavingsGoal={handleDeleteSavingsGoal}
+            onAddSavingsTransaction={handleAddSavingsTransaction}
+            onDeleteSavingsTransaction={handleDeleteSavingsTransaction}
             onChooseSampleData={() => {
               setData((prev) => createSampleData(prev.settings));
               setSelectedMonth(getCurrentMonthKey());
@@ -1600,6 +1880,7 @@ export default function App() {
                 settings: { ...prev.settings, onboardingDismissed: true },
               }));
             }}
+            onNotify={notify}
           />
         )}
 
@@ -1623,6 +1904,9 @@ export default function App() {
             onUndoDebtSettlement={handleUndoDebtSettlement}
             onSaveDebtTransaction={handleSaveDebtTransaction}
             onDeleteDebtTransaction={handleDeleteDebtTransaction}
+            onCreateCustomCategory={handleCreateCustomCategory}
+            navigationFilter={expensesNavFilter}
+            onClearNavigationFilter={() => setExpensesNavFilter(null)}
           />
         )}
 
@@ -1633,6 +1917,7 @@ export default function App() {
             onToggleComplete={handleToggleUpcomingComplete}
             onDeleteUpcoming={handleDeleteUpcoming}
             onDeleteRecurringTemplate={handleDeleteRecurringTemplate}
+            onCreateCustomCategory={handleCreateCustomCategory}
           />
         )}
 
@@ -1642,6 +1927,11 @@ export default function App() {
             onSaveNextMonthBudget={handleSaveNextMonthBudget}
             onAddNextMonthItem={handleAddNextMonthItem}
             onDeleteNextMonthItem={handleDeleteNextMonthItem}
+            onSaveGoal={handleSaveSavingsGoal}
+            onDeleteGoal={handleDeleteSavingsGoal}
+            onAddSavingsTransaction={handleAddSavingsTransaction}
+            onDeleteSavingsTransaction={handleDeleteSavingsTransaction}
+            onCreateCustomCategory={handleCreateCustomCategory}
           />
         )}
 
@@ -1655,6 +1945,7 @@ export default function App() {
             onSettleLoanDebt={handleSettleLoanDebt}
             onUndoDebtSettlement={handleUndoDebtSettlement}
             onSplitExpense={handleSplitExpense}
+            onCreateCustomCategory={handleCreateCustomCategory}
             onNotify={notify}
           />
         )}
@@ -1666,6 +1957,7 @@ export default function App() {
             lang={lang}
             selectedMonth={selectedMonth}
             onChangeMonth={setSelectedMonth}
+            onNotify={notify}
           />
         )}
       </main>
@@ -1678,6 +1970,8 @@ export default function App() {
         defaultAccount={data.settings.lastUsedAccount || 'cash'}
         balances={accountBalances}
         friends={data.friends}
+        customCategories={data.customCategories}
+        onCreateCustomCategory={handleCreateCustomCategory}
         onClose={() => {
           setExpenseSheetOpen(false);
           setEditingExpense(null);
@@ -1685,6 +1979,12 @@ export default function App() {
         onSave={handleSaveExpense}
         initialEntry={editingExpense}
         quickMode={expenseQuickMode}
+      />
+
+      <GlobalSearchModal
+        isOpen={searchOpen}
+        data={data}
+        onClose={() => setSearchOpen(false)}
       />
 
       <SettingsModal
@@ -1695,6 +1995,10 @@ export default function App() {
         onToggleCountExpensesInBudget={handleToggleCountExpensesInBudget}
         onChangeLanguage={handleChangeLanguage}
         onUpdatePin={handleUpdatePin}
+        onUpdateLowBalanceSettings={handleUpdateLowBalanceSettings}
+        onUpdateReminderSettings={handleUpdateReminderSettings}
+        onCreateCustomCategory={handleCreateCustomCategory}
+        onDeleteCustomCategory={handleDeleteCustomCategory}
         onRestoreData={(restored) => {
           setData(restored);
           setSelectedMonth(getCurrentMonthKey());
@@ -1719,9 +2023,22 @@ export default function App() {
       {toast && (
         <div
           role="status"
-          className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold shadow-lg whitespace-nowrap"
+          className="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold shadow-lg whitespace-nowrap flex items-center gap-3"
         >
-          {toast}
+          <span>{toast.msg}</span>
+          {toast.onUndo && (
+            <button
+              type="button"
+              onClick={() => {
+                const undoFn = toast.onUndo;
+                setToast(null);
+                undoFn?.();
+              }}
+              className="text-teal-300 dark:text-teal-700 font-bold underline"
+            >
+              {isEn ? 'Undo' : 'ফিরিয়ে আনুন'}
+            </button>
+          )}
         </div>
       )}
     </div>

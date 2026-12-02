@@ -8,11 +8,13 @@ import {
   ChevronLeft,
   ChevronRight,
   CreditCard,
+  Flame,
   History,
   Landmark,
   Plus,
   SlidersHorizontal,
   Smartphone,
+  Sparkles,
   Trash2,
   Wallet,
   X,
@@ -20,21 +22,25 @@ import {
 import {
   AccountId,
   CashAccountId,
+  CategoryGroupId,
   ExpenseCategory,
+  ExpenseEntry,
+  ExpenseTemplate,
   HisabData,
   IncomeEntry,
   LoanEntry,
   LoanRepayment,
+  SavingsGoal,
+  SavingsTransaction,
   TabId,
   TransferEntry,
 } from '../types';
 import {
   ACCOUNT_DOT_BG,
   CASH_ACCOUNTS,
-  CATEGORIES,
-  CATEGORY_DOT_BG,
   computeAccountBalances,
   computeLoanTotals,
+  computeNoSpendStats,
   computeUnsettledLoanDebtsTotal,
   daysBetween,
   formatBengaliDate,
@@ -45,24 +51,53 @@ import {
   getAccountLabel,
   getCategoryLabel,
   getCurrentMonthKey,
+  getDaysInMonth,
   getDebtTxRemaining,
   getMonthKeyFromDate,
   getNextMonthKey,
   getPrevMonthKey,
   getRemainingDaysInMonth,
   getTodayISO,
+  normalizeCategoryId,
   parseNumericInput,
 } from '../utils/bengali';
+import {
+  getIncomeSourceLabel,
+  INCOME_SOURCES,
+  PRIMARY_BUDGET_CATEGORY_IDS,
+} from '../utils/categories';
 import { AccountSelector } from './AccountSelector';
 import { AccountHistoryModal } from './AccountHistoryModal';
+import { CategoryIcon } from './CategoryIcon';
+import {
+  ExpensesNavigationFilters,
+  HomeDailyExpensesCard,
+} from './HomeDailyExpensesCard';
 import { LoansModal } from './LoansModal';
+import { MonthEndSummaryModal } from './MonthEndSummaryModal';
+import { SavingsGoalsSection } from './SavingsGoalsSection';
 
 interface HomeViewProps {
   data: HisabData;
   selectedMonth: string;
   onChangeMonth: (monthKey: string) => void;
   onOpenQuickAdd: () => void;
+  onEditExpense: (entry: ExpenseEntry) => void;
+  onDeleteExpenseWithUndo: (entry: ExpenseEntry) => void;
+  onToggleDailyCardExpanded: () => void;
+  onUseTemplate: (tpl: ExpenseTemplate) => void;
+  onSaveTemplate: (
+    tpl: Omit<ExpenseTemplate, 'id' | 'createdAt'>,
+    editId?: string
+  ) => void;
+  onDeleteTemplate: (id: string) => void;
+  onCreateCustomCategory: (input: {
+    nameBn: string;
+    nameEn: string;
+    groupId: CategoryGroupId;
+  }) => string;
   onNavigateTab: (tab: TabId) => void;
+  onNavigateExpensesWithFilter: (filters: ExpensesNavigationFilters) => void;
   onUpdateMonthBudget: (
     monthKey: string,
     budget: number,
@@ -80,8 +115,13 @@ interface HomeViewProps {
     editId?: string
   ) => void;
   onDeleteLoanRepayment: (repaymentId: string) => void;
+  onSaveSavingsGoal: (goal: Omit<SavingsGoal, 'id' | 'createdAt'>, editId?: string) => void;
+  onDeleteSavingsGoal: (goalId: string) => void;
+  onAddSavingsTransaction: (tx: Omit<SavingsTransaction, 'id' | 'createdAt'>) => void;
+  onDeleteSavingsTransaction: (txId: string) => void;
   onChooseSampleData: () => void;
   onDismissOnboarding: () => void;
+  onNotify: (msg: string) => void;
 }
 
 export const HomeView: React.FC<HomeViewProps> = ({
@@ -89,7 +129,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
   selectedMonth,
   onChangeMonth,
   onOpenQuickAdd,
+  onEditExpense,
+  onDeleteExpenseWithUndo,
+  onToggleDailyCardExpanded,
+  onUseTemplate,
+  onSaveTemplate,
+  onDeleteTemplate,
+  onCreateCustomCategory,
   onNavigateTab,
+  onNavigateExpensesWithFilter,
   onUpdateMonthBudget,
   onAddIncome,
   onDeleteIncome,
@@ -100,8 +148,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onDeleteLoan,
   onSaveLoanRepayment,
   onDeleteLoanRepayment,
+  onSaveSavingsGoal,
+  onDeleteSavingsGoal,
+  onAddSavingsTransaction,
+  onDeleteSavingsTransaction,
   onChooseSampleData,
   onDismissOnboarding,
+  onNotify,
 }) => {
   const lang = data.settings.language;
   const isEn = lang === 'en';
@@ -116,6 +169,37 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const unsettledLoanDebts = useMemo(() => computeUnsettledLoanDebtsTotal(data), [data]);
   const totalCombinedLoanOutstanding =
     Math.round((loanStats.totalOutstanding + unsettledLoanDebts) * 100) / 100;
+  const noSpendStats = useMemo(() => computeNoSpendStats(data, today), [data, today]);
+
+  const lowBalanceWarnings = useMemo(() => {
+    const warnings: string[] = [];
+    const minTotal = data.settings.lowBalanceTotal || 0;
+    if (minTotal > 0 && totalAccountBalance < minTotal) {
+      warnings.push(
+        isEn
+          ? `Total available balance (${formatTaka(totalAccountBalance, { lang })}) is below ${formatTaka(minTotal, { lang })}`
+          : `মোট ব্যালেন্স (${formatTaka(totalAccountBalance, { lang })}) নির্ধারিত সীমা ${formatTaka(minTotal, { lang })}-এর নিচে`
+      );
+    }
+    for (const acc of CASH_ACCOUNTS) {
+      const minAcc = data.settings.lowBalanceByAccount?.[acc] || 0;
+      if (minAcc > 0 && balances[acc] < minAcc) {
+        warnings.push(
+          isEn
+            ? `${getAccountLabel(acc, lang)} (${formatTaka(balances[acc], { lang })}) is below ${formatTaka(minAcc, { lang })}`
+            : `${getAccountLabel(acc, lang)} ব্যালেন্স (${formatTaka(balances[acc], { lang })}) সীমা ${formatTaka(minAcc, { lang })}-এর নিচে`
+        );
+      }
+    }
+    return warnings;
+  }, [data.settings.lowBalanceTotal, data.settings.lowBalanceByAccount, totalAccountBalance, balances, isEn, lang]);
+
+  const isMonthEndWindow = useMemo(() => {
+    if (!isCurrentMonth) return true;
+    const totalDays = getDaysInMonth(currentMonth);
+    const curDay = Number(today.slice(8, 10));
+    return curDay >= totalDays - 1;
+  }, [isCurrentMonth, currentMonth, today]);
 
   const activeLoans = useMemo(
     () => loanStats.summaries.filter((s) => s.remaining > 0),
@@ -139,6 +223,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [showIncomeModal, setShowIncomeModal] = useState(false);
   const [showOpeningModal, setShowOpeningModal] = useState(false);
   const [showTransferModal, setShowTransferModal] = useState(false);
+  const [summaryModalOpen, setSummaryModalOpen] = useState(false);
   const [loansModalState, setLoansModalState] = useState<{
     open: boolean;
     mode: 'list' | 'add_loan' | 'repay';
@@ -148,29 +233,18 @@ export const HomeView: React.FC<HomeViewProps> = ({
     account: AccountId | 'all';
   }>({ open: false, account: 'all' });
 
+  const budgetCatIds = useMemo(
+    () => [...PRIMARY_BUDGET_CATEGORY_IDS, ...data.customCategories.map((c) => c.id)],
+    [data.customCategories]
+  );
+
   // Budget state
   const monthRecord = data.months[selectedMonth] || {
     budget: 0,
-    categoryBudgets: {
-      খাবার: 0,
-      যাতায়াত: 0,
-      বিল: 0,
-      কেনাকাটা: 0,
-      অন্যান্য: 0,
-      'দেনা পরিশোধ': 0,
-      'ঋণ পরিশোধ': 0,
-    },
+    categoryBudgets: {},
   };
   const [budgetInput, setBudgetInput] = useState('');
-  const [catInputs, setCatInputs] = useState<Record<ExpenseCategory, string>>({
-    খাবার: '',
-    যাতায়াত: '',
-    বিল: '',
-    কেনাকাটা: '',
-    অন্যান্য: '',
-    'দেনা পরিশোধ': '',
-    'ঋণ পরিশোধ': '',
-  });
+  const [catInputs, setCatInputs] = useState<Record<string, string>>({});
   const [budgetError, setBudgetError] = useState('');
 
   // Income state
@@ -178,6 +252,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [incomeAccount, setIncomeAccount] = useState<CashAccountId>(
     data.settings.lastUsedAccount || 'cash'
   );
+  const [incomeSource, setIncomeSource] = useState('pocket_money');
+  const [customIncomeSource, setCustomIncomeSource] = useState('');
   const [incomeDate, setIncomeDate] = useState(today);
   const [incomeNote, setIncomeNote] = useState('');
   const [incomeError, setIncomeError] = useState('');
@@ -245,29 +321,25 @@ export const HomeView: React.FC<HomeViewProps> = ({
   );
 
   const spentByCategory = useMemo(() => {
-    const map: Record<ExpenseCategory, number> = {
-      খাবার: 0,
-      যাতায়াত: 0,
-      বিল: 0,
-      কেনাকাটা: 0,
-      অন্যান্য: 0,
-      'দেনা পরিশোধ': 0,
-      'ঋণ পরিশোধ': 0,
-    };
+    const map: Record<string, number> = {};
     for (const exp of monthExpenses) {
-      map[exp.category] = (map[exp.category] || 0) + exp.amount;
+      const cid = normalizeCategoryId(exp.category);
+      map[cid] = (map[cid] || 0) + exp.amount;
     }
     return map;
   }, [monthExpenses]);
 
   const categoryAlerts = useMemo(() => {
-    return CATEGORIES.map((cat) => {
-      const limit = monthRecord.categoryBudgets[cat] || 0;
-      const spent = spentByCategory[cat] || 0;
-      const pct = limit > 0 ? (spent / limit) * 100 : 0;
-      return { cat, limit, spent, pct };
-    }).filter((item) => item.limit > 0);
-  }, [monthRecord.categoryBudgets, spentByCategory]);
+    const keys = new Set<string>([...budgetCatIds, ...Object.keys(monthRecord.categoryBudgets)]);
+    return Array.from(keys)
+      .map((cat) => {
+        const limit = monthRecord.categoryBudgets[cat] || 0;
+        const spent = spentByCategory[cat] || 0;
+        const pct = limit > 0 ? (spent / limit) * 100 : 0;
+        return { cat, limit, spent, pct };
+      })
+      .filter((item) => item.limit > 0);
+  }, [budgetCatIds, monthRecord.categoryBudgets, spentByCategory]);
 
   const debtTotals = useMemo(() => {
     const netByFriend: Record<string, number> = {};
@@ -304,16 +376,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   const openBudgetEditor = () => {
     setBudgetInput(monthRecord.budget > 0 ? String(monthRecord.budget) : '');
-    const nextCats: Record<ExpenseCategory, string> = {
-      খাবার: '',
-      যাতায়াত: '',
-      বিল: '',
-      কেনাকাটা: '',
-      অন্যান্য: '',
-      'দেনা পরিশোধ': '',
-      'ঋণ পরিশোধ': '',
-    };
-    for (const cat of CATEGORIES) {
+    const nextCats: Record<string, string> = {};
+    for (const cat of budgetCatIds) {
       const v = monthRecord.categoryBudgets[cat] || 0;
       nextCats[cat] = v > 0 ? String(v) : '';
     }
@@ -333,17 +397,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
       );
       return;
     }
-    const nextCats: Record<ExpenseCategory, number> = {
-      খাবার: 0,
-      যাতায়াত: 0,
-      বিল: 0,
-      কেনাকাটা: 0,
-      অন্যান্য: 0,
-      'দেনা পরিশোধ': 0,
-      'ঋণ পরিশোধ': 0,
-    };
-    for (const cat of CATEGORIES) {
-      const raw = catInputs[cat].trim();
+    const nextCats: Record<string, number> = { ...monthRecord.categoryBudgets };
+    for (const cat of budgetCatIds) {
+      const raw = (catInputs[cat] || '').trim();
       if (raw === '') {
         nextCats[cat] = 0;
       } else {
@@ -351,8 +407,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
         if (!Number.isFinite(val) || val < 0) {
           setBudgetError(
             isEn
-              ? `Invalid budget for ${getCategoryLabel(cat, lang)}`
-              : `${cat} ক্যাটাগরির বাজেট সঠিক নয়`
+              ? `Invalid budget for ${getCategoryLabel(cat, lang, data.customCategories)}`
+              : `${getCategoryLabel(cat, lang, data.customCategories)} ক্যাটাগরির বাজেট সঠিক নয়`
           );
           return;
         }
@@ -366,6 +422,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const openIncomeEditor = () => {
     setIncomeAmount('');
     setIncomeAccount(data.settings.lastUsedAccount || 'cash');
+    setIncomeSource('pocket_money');
+    setCustomIncomeSource('');
     setIncomeDate(isCurrentMonth ? today : `${selectedMonth}-01`);
     setIncomeNote('');
     setIncomeError('');
@@ -383,11 +441,18 @@ export const HomeView: React.FC<HomeViewProps> = ({
       setIncomeError(isEn ? 'Please select a date' : 'তারিখ দিন');
       return;
     }
+    const resolvedSource =
+      incomeSource === '__custom__'
+        ? customIncomeSource.trim() || 'others'
+        : incomeSource;
     onAddIncome({
       amount: Math.round(num * 100) / 100,
       account: incomeAccount,
       date: incomeDate,
-      note: incomeNote.trim() || (isEn ? 'Pocket money / Extra income' : 'হাতখরচ / অতিরিক্ত আয়'),
+      source: resolvedSource,
+      note:
+        incomeNote.trim() ||
+        getIncomeSourceLabel(resolvedSource, lang),
       monthKey: getMonthKeyFromDate(incomeDate),
     });
     setShowIncomeModal(false);
@@ -471,11 +536,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
     setShowTransferModal(false);
   };
 
-  const todayExpenses = useMemo(
-    () => monthExpenses.filter((e) => e.date === today),
-    [monthExpenses, today]
-  );
-
   const accountIcon = (acc: CashAccountId) => {
     switch (acc) {
       case 'bkash':
@@ -524,6 +584,22 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </button>
         )}
       </div>
+
+      {/* Low Balance Warning Banner */}
+      {lowBalanceWarnings.length > 0 && (
+        <div
+          role="alert"
+          className="rounded-2xl bg-amber-500/12 dark:bg-amber-950/30 border border-amber-500/35 px-4 py-3 flex items-start gap-2.5 text-xs text-amber-900 dark:text-amber-200"
+        >
+          <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+          <div className="space-y-0.5">
+            <p className="font-bold">{isEn ? 'Low Balance Alert' : 'কম ব্যালেন্স সতর্কতা'}</p>
+            {lowBalanceWarnings.map((w, idx) => (
+              <p key={idx}>{w}</p>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Optional First-Launch Prompt */}
       {isBrandEmpty && (
@@ -959,6 +1035,77 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
       </div>
 
+      {/* Daily Expenses Card (Collapsible, Placed Below Cash Balance Cards) */}
+      <HomeDailyExpensesCard
+        data={data}
+        expanded={Boolean(data.settings.dailyCardExpanded)}
+        onToggleExpand={onToggleDailyCardExpanded}
+        onEditExpense={onEditExpense}
+        onDeleteExpenseWithUndo={onDeleteExpenseWithUndo}
+        onOpenQuickAdd={onOpenQuickAdd}
+        onUseTemplate={onUseTemplate}
+        onSaveTemplate={onSaveTemplate}
+        onDeleteTemplate={onDeleteTemplate}
+        onCreateCustomCategory={onCreateCustomCategory}
+        onViewAllWithFilters={onNavigateExpensesWithFilter}
+        onOpenLoanExpensesSection={() =>
+          onNavigateExpensesWithFilter({ section: 'loan' })
+        }
+      />
+
+      {/* No-Spend Streak & Month-End Summary Prompt Row */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <section className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 px-4 py-3.5 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-emerald-500/12 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shrink-0">
+              <Flame className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                {isEn ? 'No-Spend Streak' : 'খরচ ছাড়া দিন'}
+              </p>
+              <p className="text-sm font-bold text-slate-900 dark:text-slate-100 tabular-nums truncate">
+                {isEn
+                  ? `${formatDigits(noSpendStats.currentStreak, lang)} day(s) · Best ${formatDigits(noSpendStats.bestStreak, lang)}d`
+                  : `টানা ${formatDigits(noSpendStats.currentStreak, lang)} দিন · সর্বোচ্চ ${formatDigits(noSpendStats.bestStreak, lang)} দিন`}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigateTab('reports')}
+            className="min-h-[36px] px-2.5 text-xs font-semibold text-teal-700 dark:text-teal-400 hover:underline whitespace-nowrap shrink-0"
+          >
+            {isEn ? 'Calendar' : 'ক্যালেন্ডার'}
+          </button>
+        </section>
+
+        {isMonthEndWindow && (
+          <section className="rounded-2xl bg-teal-700/8 dark:bg-teal-950/35 border border-teal-700/20 px-4 py-3.5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-teal-700 text-white flex items-center justify-center shrink-0">
+                <Sparkles className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-teal-900 dark:text-teal-200 truncate">
+                  {isEn ? 'Month-End Summary Ready' : 'মাস শেষের সারসংক্ষেপ তৈরি'}
+                </p>
+                <p className="text-[11px] text-teal-800/80 dark:text-teal-300/80 truncate">
+                  {formatBengaliMonthYear(selectedMonth, lang)}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSummaryModalOpen(true)}
+              className="min-h-[38px] px-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-xs font-semibold text-white whitespace-nowrap shrink-0"
+            >
+              {isEn ? 'View' : 'দেখুন'}
+            </button>
+          </section>
+        )}
+      </div>
+
       {/* Category Budgets (if limits configured) */}
       {categoryAlerts.length > 0 && (
         <section className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-4 space-y-3">
@@ -982,9 +1129,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <div key={cat} className="space-y-1.5 p-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800">
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <div className="flex items-center gap-1.5 min-w-0">
-                      <span className={`w-2 h-2 rounded-full shrink-0 ${CATEGORY_DOT_BG[cat]}`} />
+                      <CategoryIcon
+                        categoryId={cat}
+                        customCategories={data.customCategories}
+                        className="w-3.5 h-3.5 shrink-0"
+                      />
                       <span className="font-semibold text-slate-800 dark:text-slate-200 truncate">
-                        {getCategoryLabel(cat, lang)}
+                        {getCategoryLabel(cat, lang, data.customCategories)}
                       </span>
                       {isOver && (
                         <span className="inline-flex items-center gap-1 text-red-600 dark:text-red-400 font-semibold whitespace-nowrap">
@@ -1022,88 +1173,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </section>
       )}
 
-      {/* Bottom 2-column Feed */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <section className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-              {isCurrentMonth
-                ? isEn
-                  ? "Today's & Recent Expenses"
-                  : 'আজকের ও সাম্প্রতিক খরচ'
-                : isEn
-                  ? 'Monthly Expenses'
-                  : 'এই মাসের খরচ'}
-            </h2>
-            <button
-              type="button"
-              onClick={() => onNavigateTab('expenses')}
-              className="min-h-[36px] px-2 text-xs font-semibold text-teal-700 dark:text-teal-400 hover:underline"
-            >
-              {isEn ? 'See All' : 'সব দেখুন'}
-            </button>
-          </div>
-
-          {monthExpenses.length === 0 ? (
-            <p className="text-sm text-slate-500 dark:text-slate-400 py-4 text-center">
-              {isEn
-                ? 'No expenses recorded this month yet. Tap + below to add one.'
-                : 'এই মাসে এখনো কোনো খরচ লেখা হয়নি। নিচের + বোতামে ট্যাপ করে খরচ লিখুন।'}
-            </p>
-          ) : (
-            <div className="divide-y divide-slate-100 dark:divide-slate-800">
-              {(isCurrentMonth && todayExpenses.length > 0 ? todayExpenses : monthExpenses)
-                .slice(0, 5)
-                .map((exp) => {
-                  const isLoanRepayTag = Boolean(
-                    exp.linkedDebtSettlementId ||
-                      exp.linkedLoanRepaymentId ||
-                      exp.category === 'ঋণ পরিশোধ'
-                  );
-                  const isDebtLinked = Boolean(
-                    (!exp.linkedDebtSettlementId && exp.linkedDebtTxId) ||
-                      exp.category === 'দেনা পরিশোধ'
-                  );
-                  const isLoanLinked = Boolean(
-                    !isLoanRepayTag && (exp.account === 'loan' || exp.linkedLoanId)
-                  );
-                  return (
-                    <div key={exp.id} className="py-2.5 flex items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-                            {exp.note || getCategoryLabel(exp.category, lang)}
-                          </p>
-                          {isDebtLinked && (
-                            <span className="inline-block px-1.5 py-0.5 rounded bg-rose-500/12 text-rose-700 dark:text-rose-300 text-[10px] font-semibold shrink-0">
-                              {isEn ? 'Debt' : 'দেনা'}
-                            </span>
-                          )}
-                          {isLoanRepayTag && (
-                            <span className="inline-block px-1.5 py-0.5 rounded bg-red-500/12 text-red-700 dark:text-red-300 text-[10px] font-semibold shrink-0">
-                              {isEn ? 'Loan Repaid' : 'ঋণ পরিশোধ'}
-                            </span>
-                          )}
-                          {isLoanLinked && (
-                            <span className="inline-block px-1.5 py-0.5 rounded bg-red-500/12 text-red-700 dark:text-red-300 text-[10px] font-semibold shrink-0">
-                              {isEn ? 'Loan' : 'ঋণ'}
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-xs text-slate-500 dark:text-slate-400">
-                          {getCategoryLabel(exp.category, lang)} · {getAccountLabel(exp.account || 'cash', lang)} ·{' '}
-                          {formatBengaliDate(exp.date, true, lang)}
-                        </p>
-                      </div>
-                      <span className="text-sm font-bold text-slate-900 dark:text-slate-100 tabular-nums shrink-0">
-                        {formatTaka(exp.amount, { lang })}
-                      </span>
-                    </div>
-                  );
-                })}
-            </div>
-          )}
-        </section>
+      {/* Bottom 2-column Feed: Compact Savings Goals + Pocket Money & Income */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+        <SavingsGoalsSection
+          data={data}
+          variant="compact"
+          onSaveGoal={onSaveSavingsGoal}
+          onDeleteGoal={onDeleteSavingsGoal}
+          onAddSavingsTransaction={onAddSavingsTransaction}
+          onDeleteSavingsTransaction={onDeleteSavingsTransaction}
+          onOpenPlanning={() => onNavigateTab('planning')}
+        />
 
         <section className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-4 space-y-3">
           <div className="flex items-center justify-between">
@@ -1128,12 +1208,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
           ) : (
             <div className="divide-y divide-slate-100 dark:divide-slate-800">
               {monthIncomes.map((inc) => {
-                const isDebtLinked = Boolean(inc.linkedDebtTxId || inc.source === 'দেনা ফেরত');
-                const sourceLabel = inc.source
-                  ? isEn && inc.source === 'দেনা ফেরত'
-                    ? 'Debt Return'
-                    : inc.source
-                  : null;
+                const isDebtLinked = Boolean(
+                  inc.linkedDebtTxId ||
+                    inc.source === 'debt_return' ||
+                    inc.source === 'দেনা ফেরত'
+                );
+                const sourceLabel = inc.source ? getIncomeSourceLabel(inc.source, lang) : null;
                 return (
                   <div key={inc.id} className="py-2.5 flex items-center justify-between gap-3">
                     <div className="min-w-0">
@@ -1142,8 +1222,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
                           {inc.note}
                         </p>
                         {isDebtLinked && (
-                          <span className="inline-block px-1.5 py-0.5 rounded bg-rose-500/12 text-rose-700 dark:text-rose-300 text-[10px] font-semibold shrink-0">
-                            {isEn ? 'Debt' : 'দেনা'}
+                          <span className="text-[11px] font-semibold text-rose-700 dark:text-rose-300 shrink-0">
+                            · {isEn ? 'Debt' : 'দেনা'}
                           </span>
                         )}
                       </div>
@@ -1232,16 +1312,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   {isEn ? 'Category Limits (optional)' : 'ক্যাটাগরি অনুযায়ী সীমা (ঐচ্ছিক)'}
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {CATEGORIES.map((cat) => (
+                  {budgetCatIds.map((cat) => (
                     <div key={cat}>
                       <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
-                        {getCategoryLabel(cat, lang)} (৳)
+                        {getCategoryLabel(cat, lang, data.customCategories)} (৳)
                       </label>
                       <input
                         type="text"
                         inputMode="decimal"
                         placeholder={isEn ? 'No limit' : 'সীমা নেই'}
-                        value={catInputs[cat]}
+                        value={catInputs[cat] || ''}
                         onChange={(e) => {
                           setCatInputs((prev) => ({ ...prev, [cat]: e.target.value }));
                           setBudgetError('');
@@ -1330,6 +1410,51 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 includeLoan={false}
                 label={isEn ? 'Add To Account' : 'কোন অ্যাকাউন্টে যোগ হবে'}
               />
+
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+                  {isEn ? 'Income Source' : 'আয়ের উৎস'}
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {INCOME_SOURCES.filter((s) => s.id !== 'debt_return').map((src) => {
+                    const selected = incomeSource === src.id;
+                    return (
+                      <button
+                        key={src.id}
+                        type="button"
+                        onClick={() => setIncomeSource(src.id)}
+                        className={`min-h-[36px] px-3 rounded-xl text-xs font-semibold border transition-colors ${
+                          selected
+                            ? 'bg-teal-700 text-white border-teal-700'
+                            : 'bg-slate-50 dark:bg-[#0B0F14] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800'
+                        }`}
+                      >
+                        {isEn ? src.nameEn : src.nameBn}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => setIncomeSource('__custom__')}
+                    className={`min-h-[36px] px-3 rounded-xl text-xs font-semibold border transition-colors ${
+                      incomeSource === '__custom__'
+                        ? 'bg-teal-700 text-white border-teal-700'
+                        : 'bg-slate-50 dark:bg-[#0B0F14] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800'
+                    }`}
+                  >
+                    {isEn ? 'Custom' : 'নিজস্ব'}
+                  </button>
+                </div>
+                {incomeSource === '__custom__' && (
+                  <input
+                    type="text"
+                    placeholder={isEn ? 'Enter custom source name' : 'উৎসের নাম লিখুন'}
+                    value={customIncomeSource}
+                    onChange={(e) => setCustomIncomeSource(e.target.value)}
+                    className="mt-2 w-full min-h-[40px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+                  />
+                )}
+              </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
@@ -1605,6 +1730,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
         balances={balances}
         onClose={() => setHistoryModalState((prev) => ({ ...prev, open: false }))}
         onDeleteTransfer={onDeleteTransfer}
+      />
+
+      {/* Month-End Summary Modal */}
+      <MonthEndSummaryModal
+        isOpen={summaryModalOpen}
+        monthKey={selectedMonth}
+        data={data}
+        onClose={() => setSummaryModalOpen(false)}
+        onNotify={onNotify}
       />
     </div>
   );

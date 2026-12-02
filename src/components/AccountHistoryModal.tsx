@@ -9,7 +9,9 @@ import {
   getAccountLabel,
   getCategoryLabel,
   getDebtTxExtraCash,
+  normalizeCategoryId,
 } from '../utils/bengali';
+import { getIncomeSourceLabel, normalizeIncomeSource } from '../utils/categories';
 
 interface AccountHistoryModalProps {
   isOpen: boolean;
@@ -29,7 +31,7 @@ interface UnifiedAccountTx {
   amount: number;
   direction: 'in' | 'out';
   account: AccountId;
-  kind: 'income' | 'expense' | 'transfer' | 'debt' | 'loan';
+  kind: 'income' | 'expense' | 'transfer' | 'debt' | 'loan' | 'savings';
   rawTransferId?: string;
   isDebtLinked?: boolean;
   isLoanLinked?: boolean;
@@ -57,19 +59,15 @@ export const AccountHistoryModal: React.FC<AccountHistoryModalProps> = ({
     const loanMap = new Map((data.loans || []).map((l) => [l.id, l]));
     const expenseIds = new Set(data.expenses.map((e) => e.id));
     const incomeIds = new Set(data.incomes.map((i) => i.id));
+    const goalMap = new Map((data.savingsGoals || []).map((g) => [g.id, g.name]));
     const items: UnifiedAccountTx[] = [];
 
     // 1. Incomes (cash accounts only)
     for (const inc of data.incomes) {
       const acc = inc.account || 'cash';
       if (filterAccount !== 'all' && acc !== filterAccount) continue;
-      const sourceLabel = inc.source
-        ? isEn && inc.source === 'দেনা ফেরত'
-          ? 'Debt Return'
-          : inc.source
-        : isEn
-          ? 'Income'
-          : 'আয়';
+      const sourceLabel = getIncomeSourceLabel(inc.source, lang);
+      const normSrc = normalizeIncomeSource(inc.source);
       items.push({
         id: `inc-${inc.id}`,
         date: inc.date,
@@ -80,7 +78,7 @@ export const AccountHistoryModal: React.FC<AccountHistoryModalProps> = ({
         direction: 'in',
         account: acc,
         kind: 'income',
-        isDebtLinked: Boolean(inc.linkedDebtTxId || inc.source === 'দেনা ফেরত'),
+        isDebtLinked: Boolean(inc.linkedDebtTxId || normSrc === 'debt_return'),
       });
     }
 
@@ -88,23 +86,25 @@ export const AccountHistoryModal: React.FC<AccountHistoryModalProps> = ({
     for (const exp of data.expenses) {
       const acc = exp.account || 'cash';
       if (filterAccount !== 'all' && acc !== filterAccount) continue;
+      const normCat = normalizeCategoryId(exp.category);
 
       const isLoanRepayExp = Boolean(
         exp.linkedDebtSettlementId ||
           exp.linkedLoanRepaymentId ||
-          exp.category === 'ঋণ পরিশোধ'
+          normCat === 'loan_repayment'
       );
       const isLoanFundedExp = acc === 'loan';
       const isDebtLinked = Boolean(
-        (!exp.linkedDebtSettlementId && exp.linkedDebtTxId) || exp.category === 'দেনা পরিশোধ'
+        (!exp.linkedDebtSettlementId && exp.linkedDebtTxId) || normCat === 'debt_repayment'
       );
+      const catLabel = getCategoryLabel(exp.category, lang, data.customCategories);
 
       items.push({
         id: `exp-${exp.id}`,
         date: exp.date,
         createdAt: exp.createdAt,
-        title: exp.note || getCategoryLabel(exp.category, lang),
-        subtitle: `${getCategoryLabel(exp.category, lang)} · ${getAccountLabel(acc, lang)}`,
+        title: exp.note || catLabel,
+        subtitle: `${catLabel} · ${getAccountLabel(acc, lang)}`,
         amount: exp.amount,
         // On the 'loan' tab, a loan-funded expense increases loan liability (+)
         direction: filterAccount === 'loan' && isLoanFundedExp ? 'in' : 'out',
@@ -113,6 +113,26 @@ export const AccountHistoryModal: React.FC<AccountHistoryModalProps> = ({
         isDebtLinked,
         isLoanRepaidTag: isLoanRepayExp,
         isLoanLinked: !isLoanRepayExp && (isLoanFundedExp || Boolean(exp.linkedLoanId)),
+      });
+    }
+
+    // 2b. Savings goal transfers (deposits & withdrawals)
+    for (const stx of data.savingsTransactions || []) {
+      if (filterAccount === 'loan') continue;
+      const acc = stx.account || 'cash';
+      if (filterAccount !== 'all' && acc !== filterAccount) continue;
+      const goalName = goalMap.get(stx.goalId) || (isEn ? 'Savings Goal' : 'সঞ্চয় লক্ষ্য');
+      const isDeposit = stx.type === 'deposit';
+      items.push({
+        id: `sav-${stx.id}`,
+        date: stx.date,
+        createdAt: stx.createdAt,
+        title: stx.note ? `${goalName} (${stx.note})` : goalName,
+        subtitle: `${isEn ? 'Savings' : 'সঞ্চয়'} · ${getAccountLabel(acc, lang)}`,
+        amount: stx.amount,
+        direction: isDeposit ? 'out' : 'in',
+        account: acc,
+        kind: 'savings',
       });
     }
 
@@ -250,7 +270,11 @@ export const AccountHistoryModal: React.FC<AccountHistoryModalProps> = ({
     for (const tx of data.debtTransactions) {
       const fname = friendMap.get(tx.friendId) || (isEn ? 'Friend' : 'বন্ধু');
       if (tx.isLoanExpense) {
-        const catLabel = getCategoryLabel(tx.expenseCategory || 'অন্যান্য', lang);
+        const catLabel = getCategoryLabel(
+          tx.expenseCategory || 'others',
+          lang,
+          data.customCategories
+        );
         const extraCash = getDebtTxExtraCash(tx);
         if (filterAccount === 'loan') {
           items.push({

@@ -1,11 +1,36 @@
-export type ExpenseCategory =
-  | 'খাবার'
-  | 'যাতায়াত'
-  | 'বিল'
-  | 'কেনাকাটা'
-  | 'অন্যান্য'
-  | 'দেনা পরিশোধ'
-  | 'ঋণ পরিশোধ';
+export type ExpenseCategory = string;
+
+export type CategoryGroupId =
+  | 'food'
+  | 'stay'
+  | 'transport'
+  | 'education'
+  | 'health'
+  | 'bills'
+  | 'personal'
+  | 'social'
+  | 'tech'
+  | 'others'
+  | 'savings'
+  | 'system';
+
+export interface CategoryDef {
+  id: string;
+  groupId: CategoryGroupId;
+  nameBn: string;
+  nameEn: string;
+  color: string;
+  isSystem?: boolean;
+}
+
+export interface CustomCategory {
+  id: string;
+  groupId: CategoryGroupId;
+  nameBn: string;
+  nameEn: string;
+  color: string;
+  createdAt: number;
+}
 
 export type CashAccountId = 'bkash' | 'bank' | 'cash';
 export type AccountId = CashAccountId | 'loan';
@@ -24,6 +49,34 @@ export interface ExpenseEntry {
   linkedDebtSettlementId?: string;
   linkedLoanId?: string;
   linkedLoanRepaymentId?: string;
+}
+
+export interface ExpenseTemplate {
+  id: string;
+  name: string;
+  amount: number;
+  category: ExpenseCategory;
+  account: CashAccountId;
+  createdAt: number;
+}
+
+export interface SavingsGoal {
+  id: string;
+  name: string;
+  targetAmount: number;
+  targetDate?: string; // YYYY-MM-DD
+  createdAt: number;
+}
+
+export interface SavingsTransaction {
+  id: string;
+  goalId: string;
+  type: 'deposit' | 'withdraw';
+  amount: number;
+  account: CashAccountId;
+  date: string; // YYYY-MM-DD
+  note: string;
+  createdAt: number;
 }
 
 export interface IncomeEntry {
@@ -95,7 +148,7 @@ export interface RecurringTemplate {
 
 export interface MonthlyRecord {
   budget: number;
-  categoryBudgets: Record<ExpenseCategory, number>;
+  categoryBudgets: Record<string, number>;
 }
 
 export interface PlannedUpcomingItem {
@@ -152,6 +205,14 @@ export interface DebtTransaction {
 
 export type Language = 'bn' | 'en';
 
+export interface ReminderSettings {
+  upcomingEnabled: boolean;
+  debtDueEnabled: boolean;
+  dailyEnabled: boolean;
+  dailyTime: string; // HH:MM (24h)
+  lowBalanceEnabled: boolean;
+}
+
 export interface AppSettings {
   theme: 'light' | 'dark';
   language: Language;
@@ -160,6 +221,10 @@ export interface AppSettings {
   pinEnabled: boolean;
   pinHash: string;
   onboardingDismissed: boolean;
+  dailyCardExpanded: boolean;
+  lowBalanceTotal: number;
+  lowBalanceByAccount: Partial<Record<CashAccountId, number>>;
+  reminders: ReminderSettings;
 }
 
 export interface HisabData {
@@ -177,5 +242,9 @@ export interface HisabData {
   nextMonthPlans: Record<string, NextMonthPlan>;
   friends: Friend[];
   debtTransactions: DebtTransaction[];
+  customCategories: CustomCategory[];
+  expenseTemplates: ExpenseTemplate[];
+  savingsGoals: SavingsGoal[];
+  savingsTransactions: SavingsTransaction[];
   settings: AppSettings;
 }

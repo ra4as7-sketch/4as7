@@ -1,12 +1,19 @@
 import React, { useMemo, useState } from 'react';
-import { CalendarClock, ChevronLeft, ChevronRight } from 'lucide-react';
-import { AccountId, ExpenseCategory, ExpenseEntry, HisabData, Language } from '../types';
+import {
+  CalendarClock,
+  ChevronLeft,
+  ChevronRight,
+  FileSpreadsheet,
+  FileText,
+  Flame,
+  Sparkles,
+} from 'lucide-react';
+import { AccountId, ExpenseEntry, HisabData, Language } from '../types';
 import {
   ACCOUNT_COLORS,
   ALL_ACCOUNTS,
-  ALL_CATEGORIES,
-  CATEGORY_COLORS,
   computeLoanTotals,
+  computeNoSpendStats,
   daysBetween,
   formatBengaliDate,
   formatBengaliMonthYear,
@@ -14,6 +21,7 @@ import {
   formatPercent,
   formatTaka,
   getAccountLabel,
+  getCategoryColor,
   getCategoryLabel,
   getCurrentMonthKey,
   getDaysInMonth,
@@ -21,7 +29,15 @@ import {
   getNextMonthKey,
   getPrevMonthKey,
   getTodayISO,
+  normalizeCategoryId,
 } from '../utils/bengali';
+import {
+  getIncomeSourceColor,
+  getIncomeSourceLabel,
+  normalizeIncomeSource,
+} from '../utils/categories';
+import { exportMonthlyCsv, exportMonthlyPdf } from '../utils/exports';
+import { MonthEndSummaryModal } from './MonthEndSummaryModal';
 
 interface ReportsViewProps {
   data: HisabData;
@@ -29,6 +45,7 @@ interface ReportsViewProps {
   lang: Language;
   selectedMonth: string;
   onChangeMonth: (monthKey: string) => void;
+  onNotify: (msg: string) => void;
 }
 
 export const ReportsView: React.FC<ReportsViewProps> = ({
@@ -37,16 +54,27 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   lang,
   selectedMonth,
   onChangeMonth,
+  onNotify,
 }) => {
   const isEn = lang === 'en';
   const today = getTodayISO();
   const currentMonth = getCurrentMonthKey();
-  const [activeCategory, setActiveCategory] = useState<ExpenseCategory | null>(null);
+  const [activeCategory, setActiveCategory] = useState<string | null>(null);
   const [activeDay, setActiveDay] = useState<number | null>(null);
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  const [exporting, setExporting] = useState<'csv' | 'pdf' | null>(null);
 
   const monthExpenses = useMemo(
     () => expenses.filter((e) => getMonthKeyFromDate(e.date) === selectedMonth),
     [expenses, selectedMonth]
+  );
+
+  const monthIncomes = useMemo(
+    () =>
+      data.incomes.filter(
+        (i) => i.monthKey === selectedMonth || getMonthKeyFromDate(i.date) === selectedMonth
+      ),
+    [data.incomes, selectedMonth]
   );
 
   const totalSpent = useMemo(
@@ -54,28 +82,45 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     [monthExpenses]
   );
 
+  const totalIncome = useMemo(
+    () => monthIncomes.reduce((sum, i) => sum + i.amount, 0),
+    [monthIncomes]
+  );
+
   const categoryData = useMemo(() => {
-    const map: Record<ExpenseCategory, number> = {
-      খাবার: 0,
-      যাতায়াত: 0,
-      বিল: 0,
-      কেনাকাটা: 0,
-      অন্যান্য: 0,
-      'দেনা পরিশোধ': 0,
-      'ঋণ পরিশোধ': 0,
-    };
+    const map = new Map<string, number>();
     for (const e of monthExpenses) {
-      map[e.category] = (map[e.category] || 0) + e.amount;
+      const cid = normalizeCategoryId(e.category);
+      map.set(cid, (map.get(cid) || 0) + e.amount);
     }
-    return ALL_CATEGORIES.map((cat) => ({
-      category: cat,
-      amount: map[cat],
-      percent: totalSpent > 0 ? (map[cat] / totalSpent) * 100 : 0,
-      color: CATEGORY_COLORS[cat],
-    }))
+    return Array.from(map.entries())
+      .map(([category, amount]) => ({
+        category,
+        amount,
+        percent: totalSpent > 0 ? (amount / totalSpent) * 100 : 0,
+        color: getCategoryColor(category, data.customCategories),
+      }))
       .filter((d) => d.amount > 0)
       .sort((a, b) => b.amount - a.amount);
-  }, [monthExpenses, totalSpent]);
+  }, [monthExpenses, totalSpent, data.customCategories]);
+
+  const incomeSourceBreakdown = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const inc of monthIncomes) {
+      const src = normalizeIncomeSource(inc.source);
+      map.set(src, (map.get(src) || 0) + inc.amount);
+    }
+    return Array.from(map.entries())
+      .map(([source, amount]) => ({
+        source,
+        label: getIncomeSourceLabel(source, lang),
+        color: getIncomeSourceColor(source),
+        amount,
+        percent: totalIncome > 0 ? (amount / totalIncome) * 100 : 0,
+      }))
+      .filter((d) => d.amount > 0)
+      .sort((a, b) => b.amount - a.amount);
+  }, [monthIncomes, totalIncome, lang]);
 
   const accountBreakdown = useMemo(() => {
     const map: Record<AccountId, number> = { bkash: 0, bank: 0, cash: 0, loan: 0 };
@@ -92,6 +137,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   }, [monthExpenses, totalSpent]);
 
   const loanStats = useMemo(() => computeLoanTotals(data), [data]);
+  const noSpendStats = useMemo(() => computeNoSpendStats(data, today), [data, today]);
 
   const pieSlices = useMemo(() => {
     const radius = 72;
@@ -126,6 +172,24 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     }));
   }, [monthExpenses, daysInMonth]);
 
+  const calendarCells = useMemo(() => {
+    const [y, m] = selectedMonth.split('-').map(Number);
+    const firstDow = new Date(y, m - 1, 1).getDay(); // 0=Sun..6=Sat
+    // Shift so Saturday is column 0 (Bangladesh week)
+    const offset = (firstDow + 1) % 7;
+    const cells: ({ day: number; iso: string; spent: number; tracked: boolean } | null)[] = [];
+    for (let i = 0; i < offset; i++) cells.push(null);
+    let noSpendCount = 0;
+    for (let d = 1; d <= daysInMonth; d++) {
+      const iso = `${selectedMonth}-${String(d).padStart(2, '0')}`;
+      const spent = dailyData[d - 1]?.amount || 0;
+      const tracked = iso <= today;
+      if (tracked && spent === 0) noSpendCount++;
+      cells.push({ day: d, iso, spent, tracked });
+    }
+    return { cells, noSpendCount };
+  }, [selectedMonth, daysInMonth, dailyData, today]);
+
   const peakDay = useMemo(() => {
     let best = { day: 1, amount: 0 };
     for (const d of dailyData) {
@@ -146,9 +210,29 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
   const hasLoans = loanStats.totalBorrowed > 0 || loanStats.summaries.length > 0;
 
+  const handleExportPdf = async () => {
+    setExporting('pdf');
+    const res = await exportMonthlyPdf(data, selectedMonth);
+    setExporting(null);
+    if (res === 'shared') onNotify(isEn ? 'PDF report shared/saved' : 'PDF রিপোর্ট শেয়ার/সংরক্ষিত হয়েছে');
+    else if (res === 'downloaded') onNotify(isEn ? 'PDF report downloaded' : 'PDF রিপোর্ট ডাউনলোড হয়েছে');
+    else if (res === 'copied') onNotify(isEn ? 'Report copied to clipboard' : 'রিপোর্ট কপি হয়েছে');
+    else onNotify(isEn ? 'Failed to export PDF' : 'PDF এক্সপোর্ট করা যায়নি');
+  };
+
+  const handleExportCsv = async () => {
+    setExporting('csv');
+    const res = await exportMonthlyCsv(data, selectedMonth);
+    setExporting(null);
+    if (res === 'shared') onNotify(isEn ? 'CSV exported/shared' : 'CSV ফাইল শেয়ার/সংরক্ষিত হয়েছে');
+    else if (res === 'downloaded') onNotify(isEn ? 'CSV report downloaded' : 'CSV রিপোর্ট ডাউনলোড হয়েছে');
+    else if (res === 'copied') onNotify(isEn ? 'CSV copied to clipboard' : 'CSV ডাটা কপি হয়েছে');
+    else onNotify(isEn ? 'Failed to export CSV' : 'CSV এক্সপোর্ট করা যায়নি');
+  };
+
   return (
     <div className="space-y-4 pb-20 md:pb-10">
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex items-center gap-1 bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 rounded-xl p-1">
           <button
             type="button"
@@ -184,6 +268,36 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           {isEn ? 'Total ' : 'মোট '}
           {formatTaka(totalSpent, { lang })}
         </span>
+      </div>
+
+      {/* Export & Month-End Summary Actions */}
+      <div className="grid grid-cols-3 gap-2">
+        <button
+          type="button"
+          onClick={() => void handleExportPdf()}
+          disabled={exporting !== null}
+          className="min-h-[44px] px-2.5 rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-center gap-1.5"
+        >
+          <FileText className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0" />
+          <span className="truncate">{isEn ? 'PDF Report' : 'PDF রিপোর্ট'}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => void handleExportCsv()}
+          disabled={exporting !== null}
+          className="min-h-[44px] px-2.5 rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-center gap-1.5"
+        >
+          <FileSpreadsheet className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+          <span className="truncate">{isEn ? 'CSV / Excel' : 'CSV / এক্সেল'}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setSummaryOpen(true)}
+          className="min-h-[44px] px-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-xs font-semibold text-white flex items-center justify-center gap-1.5"
+        >
+          <Sparkles className="w-4 h-4 shrink-0" />
+          <span className="truncate">{isEn ? 'Month Summary' : 'মাসের সারসংক্ষেপ'}</span>
+        </button>
       </div>
 
       {monthExpenses.length === 0 ? (
@@ -254,7 +368,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                   {inspectedCategory && (
                     <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none px-4">
                       <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                        {getCategoryLabel(inspectedCategory.category, lang)}
+                        {getCategoryLabel(inspectedCategory.category, lang, data.customCategories)}
                       </span>
                       <span className="text-sm font-bold text-slate-900 dark:text-slate-100 tabular-nums">
                         {formatTaka(inspectedCategory.amount, { lang })}
@@ -266,7 +380,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                   )}
                 </div>
 
-                <div className="w-full space-y-2">
+                <div className="w-full space-y-2 max-h-56 overflow-y-auto pr-1">
                   {categoryData.map((d) => {
                     const selected = inspectedCategory?.category === d.category;
                     return (
@@ -286,7 +400,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                             style={{ backgroundColor: d.color }}
                           />
                           <span className="font-semibold text-slate-800 dark:text-slate-200 truncate">
-                            {getCategoryLabel(d.category, lang)}
+                            {getCategoryLabel(d.category, lang, data.customCategories)}
                           </span>
                         </div>
                         <span className="text-slate-700 dark:text-slate-300 font-semibold tabular-nums whitespace-nowrap">
@@ -430,7 +544,114 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               ))}
             </div>
           </section>
+          {/* No-Spend Calendar & Streak */}
+          <section className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Flame className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <div>
+                  <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                    {isEn ? 'No-Spend Days Calendar' : 'খরচ ছাড়া দিনের ক্যালেন্ডার'}
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {isEn
+                      ? `${formatDigits(calendarCells.noSpendCount, lang)} no-spend day(s) this month · Current streak: ${formatDigits(noSpendStats.currentStreak, lang)}d (Best: ${formatDigits(noSpendStats.bestStreak, lang)}d)`
+                      : `এই মাসে খরচ ছাড়া দিন: ${formatDigits(calendarCells.noSpendCount, lang)} দিন · বর্তমান ধারা: ${formatDigits(noSpendStats.currentStreak, lang)} দিন (সর্বোচ্চ: ${formatDigits(noSpendStats.bestStreak, lang)})`}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-7 gap-1.5 text-center text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+              {(isEn
+                ? ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri']
+                : ['শনি', 'রবি', 'সোম', 'মঙ্গল', 'বুধ', 'বৃহ', 'শুক্র']
+              ).map((wd) => (
+                <div key={wd} className="py-1">
+                  {wd}
+                </div>
+              ))}
+              {calendarCells.cells.map((cell, i) => {
+                if (!cell) return <div key={`empty-${i}`} />;
+                const isNoSpend = cell.tracked && cell.spent === 0;
+                const hasSpend = cell.spent > 0;
+                const isToday = cell.iso === today;
+                return (
+                  <div
+                    key={cell.iso}
+                    title={
+                      cell.spent > 0
+                        ? formatTaka(cell.spent, { lang })
+                        : isEn
+                          ? 'No spend'
+                          : 'খরচ ছাড়া'
+                    }
+                    className={`min-h-[36px] rounded-lg flex flex-col items-center justify-center text-xs font-bold tabular-nums border ${
+                      isToday ? 'ring-2 ring-teal-600 ' : ''
+                    }${
+                      isNoSpend
+                        ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-800 dark:text-emerald-300'
+                        : hasSpend
+                          ? 'bg-slate-100 dark:bg-[#0B0F14] border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+                          : 'bg-slate-50/50 dark:bg-[#0B0F14]/40 border-transparent text-slate-400 dark:text-slate-600'
+                    }`}
+                  >
+                    <span>{formatDigits(cell.day, lang)}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
         </div>
+      )}
+
+      {/* Income by Source */}
+      {incomeSourceBreakdown.length > 0 && (
+        <section className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                {isEn ? 'Income by Source' : 'আয়ের উৎস অনুযায়ী আয়'}
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {isEn ? 'Monthly total income:' : 'এই মাসে মোট আয়:'}{' '}
+                <strong className="text-teal-700 dark:text-teal-400 tabular-nums">
+                  {formatTaka(totalIncome, { lang })}
+                </strong>
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-2.5">
+            {incomeSourceBreakdown.map((item) => (
+              <div key={item.source} className="space-y-1">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{ backgroundColor: item.color }}
+                    />
+                    <span className="font-semibold text-slate-800 dark:text-slate-200 truncate">
+                      {item.label}
+                    </span>
+                  </div>
+                  <span className="font-semibold text-slate-700 dark:text-slate-300 tabular-nums whitespace-nowrap">
+                    {formatTaka(item.amount, { lang })} ({formatPercent(item.percent, lang)})
+                  </span>
+                </div>
+                <div className="h-2 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                  <div
+                    className="h-full rounded-full"
+                    style={{
+                      width: `${Math.min(100, item.percent)}%`,
+                      backgroundColor: item.color,
+                    }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
       )}
 
       {/* Loan Outstanding Summary */}
@@ -535,6 +756,14 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           )}
         </section>
       )}
+
+      <MonthEndSummaryModal
+        isOpen={summaryOpen}
+        monthKey={selectedMonth}
+        data={data}
+        onClose={() => setSummaryOpen(false)}
+        onNotify={onNotify}
+      />
     </div>
   );
 };

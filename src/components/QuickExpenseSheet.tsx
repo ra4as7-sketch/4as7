@@ -3,23 +3,24 @@ import { AlertTriangle, ChevronDown, ChevronUp, X } from 'lucide-react';
 import {
   AccountId,
   CashAccountId,
+  CategoryGroupId,
+  CustomCategory,
   ExpenseCategory,
   ExpenseEntry,
   Friend,
   Language,
 } from '../types';
 import {
-  ALL_CATEGORIES,
-  CATEGORIES,
-  CATEGORY_DOT_BG,
   formatDigits,
   formatTaka,
   getAccountLabel,
   getCategoryLabel,
   getTodayISO,
+  normalizeCategoryId,
   parseNumericInput,
 } from '../utils/bengali';
 import { AccountSelector } from './AccountSelector';
+import { CategoryPicker } from './CategoryPicker';
 
 interface QuickExpenseSheetProps {
   isOpen: boolean;
@@ -27,6 +28,12 @@ interface QuickExpenseSheetProps {
   defaultAccount: CashAccountId;
   balances: Record<AccountId, number>;
   friends?: Friend[];
+  customCategories?: CustomCategory[];
+  onCreateCustomCategory?: (input: {
+    nameBn: string;
+    nameEn: string;
+    groupId: CategoryGroupId;
+  }) => string;
   onClose: () => void;
   onSave: (
     entry: Omit<ExpenseEntry, 'id' | 'createdAt'>,
@@ -36,6 +43,7 @@ interface QuickExpenseSheetProps {
       loanFriendName?: string;
       loanAmount?: number;
       extraCashAccount?: CashAccountId;
+      saveAsTemplate?: boolean;
     }
   ) => void;
   initialEntry?: ExpenseEntry | null;
@@ -48,6 +56,8 @@ export const QuickExpenseSheet: React.FC<QuickExpenseSheetProps> = ({
   defaultAccount,
   balances,
   friends = [],
+  customCategories = [],
+  onCreateCustomCategory,
   onClose,
   onSave,
   initialEntry,
@@ -58,12 +68,13 @@ export const QuickExpenseSheet: React.FC<QuickExpenseSheetProps> = ({
   const [loanAmountStr, setLoanAmountStr] = useState('');
   const [loanAmountEdited, setLoanAmountEdited] = useState(false);
   const [extraCashAccount, setExtraCashAccount] = useState<CashAccountId>(defaultAccount || 'cash');
-  const [category, setCategory] = useState<ExpenseCategory>('খাবার');
+  const [category, setCategory] = useState<ExpenseCategory>('food');
   const [account, setAccount] = useState<AccountId>(defaultAccount);
   const [loanFriendId, setLoanFriendId] = useState<string>('');
   const [loanFriendName, setLoanFriendName] = useState<string>('');
   const [date, setDate] = useState(getTodayISO());
   const [note, setNote] = useState('');
+  const [saveAsTemplate, setSaveAsTemplate] = useState(false);
   const [showDetails, setShowDetails] = useState(!quickMode);
   const [error, setError] = useState('');
 
@@ -76,24 +87,26 @@ export const QuickExpenseSheet: React.FC<QuickExpenseSheetProps> = ({
       setExtraCashAccount(
         initialEntry.account !== 'loan' ? initialEntry.account : defaultAccount || 'cash'
       );
-      setCategory(initialEntry.category);
+      setCategory(normalizeCategoryId(initialEntry.category));
       setAccount(initialEntry.account || defaultAccount);
       setLoanFriendId(friends[0]?.id || '__new__');
       setLoanFriendName('');
       setDate(initialEntry.date);
       setNote(initialEntry.note);
+      setSaveAsTemplate(false);
       setShowDetails(true);
     } else {
       setAmountStr('');
       setLoanAmountStr('');
       setLoanAmountEdited(false);
       setExtraCashAccount(defaultAccount || 'cash');
-      setCategory('খাবার');
+      setCategory('food');
       setAccount(defaultAccount);
       setLoanFriendId(friends.length > 0 ? friends[0].id : '__new__');
       setLoanFriendName('');
       setDate(getTodayISO());
       setNote('');
+      setSaveAsTemplate(false);
       setShowDetails(!quickMode);
     }
     setError('');
@@ -180,7 +193,7 @@ export const QuickExpenseSheet: React.FC<QuickExpenseSheetProps> = ({
     onSave(
       {
         amount: roundedExpense,
-        category,
+        category: normalizeCategoryId(category),
         account,
         date,
         note: note.trim(),
@@ -194,7 +207,9 @@ export const QuickExpenseSheet: React.FC<QuickExpenseSheetProps> = ({
             loanAmount: roundedLoan,
             extraCashAccount: roundedLoan > roundedExpense ? extraCashAccount : undefined,
           }
-        : undefined
+        : !initialEntry && saveAsTemplate
+          ? { saveAsTemplate: true }
+          : undefined
     );
     onClose();
   };
@@ -211,10 +226,11 @@ export const QuickExpenseSheet: React.FC<QuickExpenseSheetProps> = ({
         ? 'Add Expense'
         : 'নতুন খরচ লিখুন';
 
+  const normInitCat = initialEntry ? normalizeCategoryId(initialEntry.category) : '';
   const isLockedSpecialCategory = Boolean(
     initialEntry &&
-      (initialEntry.category === 'দেনা পরিশোধ' ||
-        initialEntry.category === 'ঋণ পরিশোধ' ||
+      (normInitCat === 'debt_repayment' ||
+        normInitCat === 'loan_repayment' ||
         initialEntry.linkedDebtTxId ||
         initialEntry.linkedLoanRepaymentId)
   );
@@ -425,35 +441,15 @@ export const QuickExpenseSheet: React.FC<QuickExpenseSheetProps> = ({
             </div>
           )}
 
-          <div>
-            <span className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-2">
-              {isEn ? 'Select Category' : 'ক্যাটাগরি নির্বাচন করুন'}
-            </span>
-            <div className="grid grid-cols-3 gap-2">
-              {(isLockedSpecialCategory ? ALL_CATEGORIES : CATEGORIES).map((cat) => {
-                const selected = category === cat;
-                return (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => setCategory(cat)}
-                    className={`min-h-[44px] px-2.5 py-2 rounded-xl text-sm font-medium border flex items-center justify-center gap-2 transition-colors whitespace-nowrap ${
-                      selected
-                        ? 'bg-teal-700 text-white border-teal-700 dark:bg-teal-600 dark:border-teal-600'
-                        : 'bg-slate-50 dark:bg-[#0B0F14] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800'
-                    }`}
-                  >
-                    <span
-                      className={`w-2 h-2 rounded-full shrink-0 ${
-                        selected ? 'bg-white' : CATEGORY_DOT_BG[cat]
-                      }`}
-                    />
-                    <span className="truncate">{getCategoryLabel(cat, lang)}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+          <CategoryPicker
+            value={category}
+            onChange={setCategory}
+            customCategories={customCategories}
+            onCreateCustomCategory={onCreateCustomCategory}
+            lang={lang}
+            disabled={isLockedSpecialCategory}
+            label={isEn ? 'Select Category' : 'ক্যাটাগরি নির্বাচন করুন'}
+          />
 
           {quickMode && !initialEntry && account !== 'loan' && (
             <button
@@ -509,6 +505,22 @@ export const QuickExpenseSheet: React.FC<QuickExpenseSheetProps> = ({
                 />
               </div>
             </div>
+          )}
+
+          {!initialEntry && account !== 'loan' && (
+            <label className="flex items-center gap-2.5 p-2.5 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 cursor-pointer min-h-[44px]">
+              <input
+                type="checkbox"
+                checked={saveAsTemplate}
+                onChange={(e) => setSaveAsTemplate(e.target.checked)}
+                className="w-4 h-4 accent-teal-700 rounded"
+              />
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                {isEn
+                  ? 'Save as quick one-tap button on Home'
+                  : 'হোমে দ্রুত বাটন (টেমপ্লেট) হিসেবে সেভ করুন'}
+              </span>
+            </label>
           )}
 
           {error && (

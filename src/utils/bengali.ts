@@ -2,13 +2,37 @@ import {
   AccountId,
   CashAccountId,
   DebtTransaction,
-  ExpenseCategory,
   ExpenseEntry,
   HisabData,
   Language,
   LoanEntry,
   LoanRepayment,
 } from '../types';
+import {
+  ALL_CATEGORIES,
+  BUILTIN_CATEGORIES,
+  CATEGORIES,
+  CATEGORY_COLORS,
+  getCategoryColor,
+  getCategoryDef,
+  getCategoryGroupLabel,
+  getCategoryLabel,
+  normalizeCategoryId,
+  PRIMARY_BUDGET_CATEGORY_IDS,
+} from './categories';
+
+export {
+  ALL_CATEGORIES,
+  BUILTIN_CATEGORIES,
+  CATEGORIES,
+  CATEGORY_COLORS,
+  getCategoryColor,
+  getCategoryDef,
+  getCategoryGroupLabel,
+  getCategoryLabel,
+  normalizeCategoryId,
+  PRIMARY_BUDGET_CATEGORY_IDS,
+};
 
 const BENGALI_DIGITS = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
 const BENGALI_MONTHS = [
@@ -270,6 +294,16 @@ export function computeAccountBalances(data: HisabData): Record<AccountId, numbe
     }
   }
 
+  // Savings goal transfers: deposits deduct from cash account (not counted as expense); withdrawals return to cash account
+  for (const stx of data.savingsTransactions || []) {
+    const acc = stx.account || 'cash';
+    if (stx.type === 'deposit') {
+      balances[acc] -= stx.amount;
+    } else if (stx.type === 'withdraw') {
+      balances[acc] += stx.amount;
+    }
+  }
+
   balances.loan =
     Math.round(
       (computeLoanTotals(data).totalOutstanding + computeUnsettledLoanDebtsTotal(data)) * 100
@@ -278,51 +312,30 @@ export function computeAccountBalances(data: HisabData): Record<AccountId, numbe
   return balances;
 }
 
-export const CATEGORIES: ExpenseCategory[] = ['খাবার', 'যাতায়াত', 'বিল', 'কেনাকাটা', 'অন্যান্য'];
-
-export const ALL_CATEGORIES: ExpenseCategory[] = [
-  'খাবার',
-  'যাতায়াত',
-  'বিল',
-  'কেনাকাটা',
-  'অন্যান্য',
-  'দেনা পরিশোধ',
-  'ঋণ পরিশোধ',
-];
-
-export const CATEGORY_LABELS_EN: Record<ExpenseCategory, string> = {
-  খাবার: 'Food',
-  যাতায়াত: 'Transport',
-  বিল: 'Bills',
-  কেনাকাটা: 'Shopping',
-  অন্যান্য: 'Others',
-  'দেনা পরিশোধ': 'Debt Repayment',
-  'ঋণ পরিশোধ': 'Loan Repayment',
-};
-
-export function getCategoryLabel(category: ExpenseCategory, lang: Language = 'bn'): string {
-  return lang === 'en' ? CATEGORY_LABELS_EN[category] : category;
+export function computeSavingsSummary(data: HisabData): {
+  savedByGoal: Record<string, number>;
+  totalSaved: number;
+} {
+  const savedByGoal: Record<string, number> = {};
+  for (const g of data.savingsGoals || []) {
+    savedByGoal[g.id] = 0;
+  }
+  for (const stx of data.savingsTransactions || []) {
+    if (!(stx.goalId in savedByGoal)) savedByGoal[stx.goalId] = 0;
+    if (stx.type === 'deposit') savedByGoal[stx.goalId] += stx.amount;
+    else savedByGoal[stx.goalId] -= stx.amount;
+  }
+  let totalSaved = 0;
+  for (const [k, v] of Object.entries(savedByGoal)) {
+    const clamped = Math.max(0, Math.round(v * 100) / 100);
+    savedByGoal[k] = clamped;
+    totalSaved += clamped;
+  }
+  return {
+    savedByGoal,
+    totalSaved: Math.round(totalSaved * 100) / 100,
+  };
 }
-
-export const CATEGORY_COLORS: Record<ExpenseCategory, string> = {
-  খাবার: '#0F766E',
-  যাতায়াত: '#0284C7',
-  বিল: '#D97706',
-  কেনাকাটা: '#7C3AED',
-  অন্যান্য: '#64748B',
-  'দেনা পরিশোধ': '#DB2777',
-  'ঋণ পরিশোধ': '#DC2626',
-};
-
-export const CATEGORY_DOT_BG: Record<ExpenseCategory, string> = {
-  খাবার: 'bg-teal-600',
-  যাতায়াত: 'bg-sky-600',
-  বিল: 'bg-amber-600',
-  কেনাকাটা: 'bg-violet-600',
-  অন্যান্য: 'bg-slate-500',
-  'দেনা পরিশোধ': 'bg-pink-600',
-  'ঋণ পরিশোধ': 'bg-red-600',
-};
 
 export function toBengaliDigits(input: number | string): string {
   return String(input).replace(/\d/g, (d) => BENGALI_DIGITS[Number(d)]);
@@ -498,3 +511,287 @@ export function hashPin(pin: string): string {
   }
   return `h_${(h >>> 0).toString(16)}`;
 }
+
+export function addDaysISO(isoDate: string, deltaDays: number): string {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  const yy = dt.getUTCFullYear();
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getUTCDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
+}
+
+export function getYesterdayISO(todayIso = getTodayISO()): string {
+  return addDaysISO(todayIso, -1);
+}
+
+export function getWeekStartISO(todayIso = getTodayISO()): string {
+  const [y, m, d] = todayIso.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  const day = dt.getUTCDay(); // 0=Sun..6=Sat (Saturday-first or Sunday-first 7d week; use last 7 days / Sat-Fri or Mon-Sun)
+  // In Bangladesh, week starts Saturday (6) or Sunday (0); using Saturday start (day === 6 ? 0 : day + 1)
+  const diffToSaturday = day === 6 ? 0 : day + 1;
+  return addDaysISO(todayIso, -diffToSaturday);
+}
+
+export function formatBengaliTime(timestamp: number, lang: Language = 'bn'): string {
+  if (!timestamp || !Number.isFinite(timestamp)) return '';
+  const dt = new Date(timestamp);
+  const h = dt.getHours();
+  const m = dt.getMinutes();
+  const h12 = h % 12 || 12;
+  const minStr = String(m).padStart(2, '0');
+  if (lang === 'en') {
+    const ampm = h < 12 ? 'AM' : 'PM';
+    return `${h12}:${minStr} ${ampm}`;
+  }
+  let period = 'সকাল';
+  if (h >= 12 && h < 16) period = 'দুপুর';
+  else if (h >= 16 && h < 18) period = 'বিকাল';
+  else if (h >= 18 && h < 20) period = 'সন্ধ্যা';
+  else if (h >= 20 || h < 5) period = 'রাত';
+  return `${period} ${toBengaliDigits(h12)}:${toBengaliDigits(minStr)}`;
+}
+
+export interface NoSpendStats {
+  currentStreak: number;
+  bestStreak: number;
+  earliestTrackedDate: string | null;
+  expenseDates: Set<string>;
+}
+
+/**
+ * Only entries in data.expenses break the no-spend streak.
+ * Unsettled loan-funded expenses and savings goal deposits do NOT break the streak.
+ */
+export function computeNoSpendStats(data: HisabData, todayIso = getTodayISO()): NoSpendStats {
+  const expenseDates = new Set<string>();
+  const allDates: string[] = [];
+
+  for (const e of data.expenses) {
+    if (e.date && e.date <= todayIso) {
+      expenseDates.add(e.date);
+      allDates.push(e.date);
+    }
+  }
+  for (const inc of data.incomes) {
+    if (inc.date && inc.date <= todayIso) allDates.push(inc.date);
+  }
+  for (const tr of data.transfers || []) {
+    if (tr.date && tr.date <= todayIso) allDates.push(tr.date);
+  }
+  for (const stx of data.savingsTransactions || []) {
+    if (stx.date && stx.date <= todayIso) allDates.push(stx.date);
+  }
+  for (const tx of data.debtTransactions || []) {
+    if (tx.date && tx.date <= todayIso) allDates.push(tx.date);
+  }
+
+  if (allDates.length === 0) {
+    return {
+      currentStreak: 0,
+      bestStreak: 0,
+      earliestTrackedDate: null,
+      expenseDates,
+    };
+  }
+
+  allDates.sort();
+  const earliest = allDates[0];
+
+  // Current consecutive no-spend days counting backwards from todayIso
+  let currentStreak = 0;
+  let cursor = todayIso;
+  let guard = 0;
+  while (cursor >= earliest && guard < 1500) {
+    if (expenseDates.has(cursor)) break;
+    currentStreak++;
+    cursor = addDaysISO(cursor, -1);
+    guard++;
+  }
+
+  // Best streak from earliest to todayIso
+  let bestStreak = 0;
+  let run = 0;
+  let walk = earliest;
+  guard = 0;
+  while (walk <= todayIso && guard < 1500) {
+    if (expenseDates.has(walk)) {
+      run = 0;
+    } else {
+      run++;
+      if (run > bestStreak) bestStreak = run;
+    }
+    walk = addDaysISO(walk, 1);
+    guard++;
+  }
+
+  return {
+    currentStreak,
+    bestStreak: Math.max(bestStreak, currentStreak),
+    earliestTrackedDate: earliest,
+    expenseDates,
+  };
+}
+
+export interface CategoryComparisonItem {
+  categoryId: string;
+  currentAmount: number;
+  prevAmount: number;
+  diffAmount: number;
+  diffPercent: number | null; // null if prev was 0
+}
+
+export interface MonthEndSummaryData {
+  monthKey: string;
+  prevMonthKey: string;
+  totalIncome: number;
+  totalExpense: number;
+  totalSavingsDeposited: number;
+  totalSavingsWithdrawn: number;
+  netSavings: number;
+  netBalanceChange: number;
+  prevTotalExpense: number;
+  prevTotalIncome: number;
+  expenseChangePercent: number | null;
+  topCategories: { categoryId: string; amount: number; percent: number }[];
+  highestSpendingDay: { date: string; amount: number } | null;
+  noSpendDaysCount: number;
+  trackedDaysInMonth: number;
+  categoryComparisons: CategoryComparisonItem[];
+  unsettledLoanDebtsCarriedOver: number;
+}
+
+export function computeMonthSummary(
+  data: HisabData,
+  monthKey: string,
+  todayIso = getTodayISO()
+): MonthEndSummaryData {
+  const prevMonthKey = getPrevMonthKey(monthKey);
+  const monthExpenses = data.expenses.filter((e) => getMonthKeyFromDate(e.date) === monthKey);
+  const prevMonthExpenses = data.expenses.filter(
+    (e) => getMonthKeyFromDate(e.date) === prevMonthKey
+  );
+  const monthIncomes = data.incomes.filter(
+    (i) => i.monthKey === monthKey || getMonthKeyFromDate(i.date) === monthKey
+  );
+  const prevMonthIncomes = data.incomes.filter(
+    (i) => i.monthKey === prevMonthKey || getMonthKeyFromDate(i.date) === prevMonthKey
+  );
+  const monthSavings = (data.savingsTransactions || []).filter(
+    (s) => getMonthKeyFromDate(s.date) === monthKey
+  );
+
+  const totalExpense = Math.round(monthExpenses.reduce((s, e) => s + e.amount, 0) * 100) / 100;
+  const prevTotalExpense =
+    Math.round(prevMonthExpenses.reduce((s, e) => s + e.amount, 0) * 100) / 100;
+  const totalIncome = Math.round(monthIncomes.reduce((s, i) => s + i.amount, 0) * 100) / 100;
+  const prevTotalIncome =
+    Math.round(prevMonthIncomes.reduce((s, i) => s + i.amount, 0) * 100) / 100;
+
+  const totalSavingsDeposited =
+    Math.round(
+      monthSavings
+        .filter((s) => s.type === 'deposit')
+        .reduce((sum, s) => sum + s.amount, 0) * 100
+    ) / 100;
+  const totalSavingsWithdrawn =
+    Math.round(
+      monthSavings
+        .filter((s) => s.type === 'withdraw')
+        .reduce((sum, s) => sum + s.amount, 0) * 100
+    ) / 100;
+  const netSavings = Math.round((totalSavingsDeposited - totalSavingsWithdrawn) * 100) / 100;
+
+  // Net cash flow change across accounts for the month (Income - Expense)
+  const netBalanceChange = Math.round((totalIncome - totalExpense) * 100) / 100;
+
+  const expenseChangePercent =
+    prevTotalExpense > 0
+      ? Math.round(((totalExpense - prevTotalExpense) / prevTotalExpense) * 100)
+      : null;
+
+  const curCatMap = new Map<string, number>();
+  for (const e of monthExpenses) {
+    const cid = normalizeCategoryId(e.category);
+    curCatMap.set(cid, (curCatMap.get(cid) || 0) + e.amount);
+  }
+  const prevCatMap = new Map<string, number>();
+  for (const e of prevMonthExpenses) {
+    const cid = normalizeCategoryId(e.category);
+    prevCatMap.set(cid, (prevCatMap.get(cid) || 0) + e.amount);
+  }
+
+  const topCategories = Array.from(curCatMap.entries())
+    .map(([categoryId, amount]) => ({
+      categoryId,
+      amount: Math.round(amount * 100) / 100,
+      percent: totalExpense > 0 ? (amount / totalExpense) * 100 : 0,
+    }))
+    .sort((a, b) => b.amount - a.amount)
+    .slice(0, 3);
+
+  const dayMap = new Map<string, number>();
+  for (const e of monthExpenses) {
+    dayMap.set(e.date, (dayMap.get(e.date) || 0) + e.amount);
+  }
+  let highestSpendingDay: { date: string; amount: number } | null = null;
+  for (const [date, amount] of dayMap.entries()) {
+    if (!highestSpendingDay || amount > highestSpendingDay.amount) {
+      highestSpendingDay = { date, amount: Math.round(amount * 100) / 100 };
+    }
+  }
+
+  const totalDays = getDaysInMonth(monthKey);
+  const currentMonth = todayIso.slice(0, 7);
+  const maxDayToCount =
+    monthKey < currentMonth
+      ? totalDays
+      : monthKey > currentMonth
+        ? 0
+        : Number(todayIso.slice(8, 10));
+
+  let noSpendDaysCount = 0;
+  for (let d = 1; d <= maxDayToCount; d++) {
+    const iso = `${monthKey}-${String(d).padStart(2, '0')}`;
+    if (!dayMap.has(iso)) noSpendDaysCount++;
+  }
+
+  const allCatIds = new Set([...curCatMap.keys(), ...prevCatMap.keys()]);
+  const categoryComparisons: CategoryComparisonItem[] = Array.from(allCatIds)
+    .map((categoryId) => {
+      const currentAmount = Math.round((curCatMap.get(categoryId) || 0) * 100) / 100;
+      const prevAmount = Math.round((prevCatMap.get(categoryId) || 0) * 100) / 100;
+      const diffAmount = Math.round((currentAmount - prevAmount) * 100) / 100;
+      const diffPercent =
+        prevAmount > 0 ? Math.round(((currentAmount - prevAmount) / prevAmount) * 100) : null;
+      return { categoryId, currentAmount, prevAmount, diffAmount, diffPercent };
+    })
+    .sort((a, b) => b.currentAmount - a.currentAmount || b.prevAmount - a.prevAmount);
+
+  const unsettledLoanDebtsCarriedOver =
+    Math.round(
+      (computeUnsettledLoanDebtsTotal(data) + computeLoanTotals(data).totalOutstanding) * 100
+    ) / 100;
+
+  return {
+    monthKey,
+    prevMonthKey,
+    totalIncome,
+    totalExpense,
+    totalSavingsDeposited,
+    totalSavingsWithdrawn,
+    netSavings,
+    netBalanceChange,
+    prevTotalExpense,
+    prevTotalIncome,
+    expenseChangePercent,
+    topCategories,
+    highestSpendingDay,
+    noSpendDaysCount,
+    trackedDaysInMonth: maxDayToCount,
+    categoryComparisons,
+    unsettledLoanDebtsCarriedOver,
+  };
+}
+

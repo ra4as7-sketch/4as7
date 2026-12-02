@@ -1,7 +1,10 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  Bell,
   Database,
   Download,
+  FolderPlus,
   Languages,
   Lock,
   Moon,
@@ -12,9 +15,29 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { HisabData, Language } from '../types';
+import {
+  CashAccountId,
+  CategoryGroupId,
+  HisabData,
+  Language,
+  ReminderSettings,
+} from '../types';
 import { validateBackupJson } from '../storage/db';
-import { formatDigits, hashPin, toEnglishDigits } from '../utils/bengali';
+import {
+  CASH_ACCOUNTS,
+  formatDigits,
+  getAccountLabel,
+  hashPin,
+  parseNumericInput,
+  toEnglishDigits,
+} from '../utils/bengali';
+import { CATEGORY_GROUPS } from '../utils/categories';
+import { deliverFileOrFallback } from '../utils/exports';
+import {
+  requestNotificationPermission,
+  sendTestNotification,
+} from '../utils/notifications';
+import { CategoryIcon } from './CategoryIcon';
 import { PWAInstallButton } from './PWAComponents';
 
 interface SettingsModalProps {
@@ -25,6 +48,17 @@ interface SettingsModalProps {
   onToggleCountExpensesInBudget: () => void;
   onChangeLanguage: (lang: Language) => void;
   onUpdatePin: (enabled: boolean, pinHash: string) => void;
+  onUpdateLowBalanceSettings: (
+    total: number,
+    byAccount: Partial<Record<CashAccountId, number>>
+  ) => void;
+  onUpdateReminderSettings: (reminders: ReminderSettings) => void;
+  onCreateCustomCategory: (input: {
+    nameBn: string;
+    nameEn: string;
+    groupId: CategoryGroupId;
+  }) => string;
+  onDeleteCustomCategory: (id: string) => void;
   onRestoreData: (newData: HisabData) => void;
   onLoadSampleData: () => void;
   onResetAllData: () => void;
@@ -39,6 +73,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onToggleCountExpensesInBudget,
   onChangeLanguage,
   onUpdatePin,
+  onUpdateLowBalanceSettings,
+  onUpdateReminderSettings,
+  onCreateCustomCategory,
+  onDeleteCustomCategory,
   onRestoreData,
   onLoadSampleData,
   onResetAllData,
@@ -51,22 +89,58 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [confirmReset, setConfirmReset] = useState(false);
   const [confirmSample, setConfirmSample] = useState(false);
 
+  // Low balance alert inputs
+  const [lowTotalStr, setLowTotalStr] = useState('');
+  const [lowAccStrs, setLowAccStrs] = useState<Record<CashAccountId, string>>({
+    bkash: '',
+    bank: '',
+    cash: '',
+  });
+
+  // Custom category inline form
+  const [catNameBn, setCatNameBn] = useState('');
+  const [catNameEn, setCatNameEn] = useState('');
+  const [catGroupId, setCatGroupId] = useState<CategoryGroupId>('others');
+  const [catError, setCatError] = useState('');
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setLowTotalStr(data.settings.lowBalanceTotal > 0 ? String(data.settings.lowBalanceTotal) : '');
+    setLowAccStrs({
+      bkash: (data.settings.lowBalanceByAccount?.bkash || 0) > 0 ? String(data.settings.lowBalanceByAccount.bkash) : '',
+      bank: (data.settings.lowBalanceByAccount?.bank || 0) > 0 ? String(data.settings.lowBalanceByAccount.bank) : '',
+      cash: (data.settings.lowBalanceByAccount?.cash || 0) > 0 ? String(data.settings.lowBalanceByAccount.cash) : '',
+    });
+    setCatError('');
+  }, [isOpen, data.settings.lowBalanceTotal, data.settings.lowBalanceByAccount]);
+
   if (!isOpen) return null;
 
   const isDark = data.settings.theme === 'dark';
   const lang = data.settings.language;
   const isEn = lang === 'en';
+  const reminders = data.settings.reminders || {
+    upcomingEnabled: true,
+    debtDueEnabled: true,
+    dailyEnabled: false,
+    dailyTime: '21:00',
+    lowBalanceEnabled: true,
+  };
 
-  const handleExport = () => {
+  const handleExport = async () => {
     const json = JSON.stringify(data, null, 2);
     const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `hisab-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    onNotify(isEn ? 'Backup file downloaded' : 'ব্যাকআপ ফাইল ডাউনলোড হয়েছে');
+    const filename = `hisab-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    const res = await deliverFileOrFallback(blob, filename, json);
+    if (res === 'shared') {
+      onNotify(isEn ? 'Backup file shared/saved' : 'ব্যাকআপ ফাইল শেয়ার/সংরক্ষিত হয়েছে');
+    } else if (res === 'copied') {
+      onNotify(isEn ? 'Backup JSON copied to clipboard' : 'ব্যাকআপ ডাটা ক্লিপবোর্ডে কপি হয়েছে');
+    } else if (res === 'downloaded') {
+      onNotify(isEn ? 'Backup file downloaded' : 'ব্যাকআপ ফাইল ডাউনলোড হয়েছে');
+    } else {
+      onNotify(isEn ? 'Backup export failed' : 'ব্যাকআপ এক্সপোর্ট ব্যর্থ হয়েছে');
+    }
   };
 
   const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -99,6 +173,53 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setPinError('');
     setPinMode('idle');
     onNotify(isEn ? 'PIN lock enabled' : 'পিন লক চালু হয়েছে');
+  };
+
+  const handleSaveLowBalance = (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsedTotal = lowTotalStr.trim() ? parseNumericInput(lowTotalStr) : 0;
+    const byAcc: Partial<Record<CashAccountId, number>> = {};
+    for (const acc of CASH_ACCOUNTS) {
+      const raw = lowAccStrs[acc].trim();
+      const val = raw ? parseNumericInput(raw) : 0;
+      if (Number.isFinite(val) && val > 0) {
+        byAcc[acc] = Math.round(val);
+      }
+    }
+    onUpdateLowBalanceSettings(
+      Number.isFinite(parsedTotal) && parsedTotal > 0 ? Math.round(parsedTotal) : 0,
+      byAcc
+    );
+    onNotify(isEn ? 'Low balance alert thresholds saved' : 'কম ব্যালেন্স সতর্কতার সীমা সংরক্ষিত হয়েছে');
+  };
+
+  const toggleReminder = async (key: keyof ReminderSettings) => {
+    if (key === 'dailyTime') return;
+    const nextVal = !reminders[key];
+    if (nextVal) {
+      await requestNotificationPermission();
+    }
+    onUpdateReminderSettings({
+      ...reminders,
+      [key]: nextVal,
+    });
+  };
+
+  const handleAddCustomCat = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!catNameBn.trim() && !catNameEn.trim()) {
+      setCatError(isEn ? 'Enter a category name' : 'ক্যাটাগরির নাম লিখুন');
+      return;
+    }
+    onCreateCustomCategory({
+      nameBn: catNameBn.trim() || catNameEn.trim(),
+      nameEn: catNameEn.trim() || catNameBn.trim(),
+      groupId: catGroupId,
+    });
+    setCatNameBn('');
+    setCatNameEn('');
+    setCatError('');
+    onNotify(isEn ? 'Custom category added' : 'কাস্টম ক্যাটাগরি যোগ হয়েছে');
   };
 
   return (
@@ -143,24 +264,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <button
                 type="button"
                 onClick={() => onChangeLanguage('bn')}
-                className={`min-h-[34px] px-2.5 rounded-lg text-xs font-semibold transition-colors ${
+                className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold transition-colors ${
                   lang === 'bn'
                     ? 'bg-teal-700 text-white'
                     : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
                 }`}
               >
-                বাংলা
+                বাং
               </button>
               <button
                 type="button"
                 onClick={() => onChangeLanguage('en')}
-                className={`min-h-[34px] px-2.5 rounded-lg text-xs font-semibold transition-colors ${
+                className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold transition-colors ${
                   lang === 'en'
                     ? 'bg-teal-700 text-white'
                     : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
                 }`}
               >
-                English
+                EN
               </button>
             </div>
           </div>
@@ -241,6 +362,236 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   ? 'Off'
                   : 'বন্ধ'}
             </button>
+          </div>
+
+          {/* Low Balance Alert Thresholds */}
+          <form
+            onSubmit={handleSaveLowBalance}
+            className="p-3.5 rounded-2xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 space-y-2.5"
+          >
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+              <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                {isEn ? 'Low Balance Alert Thresholds' : 'কম ব্যালেন্স সতর্কতার সীমা'}
+              </p>
+            </div>
+            <div>
+              <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                {isEn ? 'Total Available Balance Alert (৳)' : 'মোট ব্যালেন্স এর নিচে নামলে সতর্কতা (৳)'}
+              </label>
+              <input
+                type="text"
+                inputMode="decimal"
+                placeholder={isEn ? 'e.g. 500 (0 = off)' : 'যেমন: ৫০০ (০ = বন্ধ)'}
+                value={lowTotalStr}
+                onChange={(e) => setLowTotalStr(e.target.value)}
+                className="w-full min-h-[40px] px-3 rounded-xl bg-white dark:bg-[#131A22] border border-slate-300 dark:border-slate-700 text-sm font-bold text-slate-900 dark:text-slate-100 tabular-nums"
+              />
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {CASH_ACCOUNTS.map((acc) => (
+                <div key={acc}>
+                  <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1 truncate">
+                    {getAccountLabel(acc, lang)}
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="০"
+                    value={lowAccStrs[acc]}
+                    onChange={(e) =>
+                      setLowAccStrs((prev) => ({ ...prev, [acc]: e.target.value }))
+                    }
+                    className="w-full min-h-[38px] px-2.5 rounded-lg bg-white dark:bg-[#131A22] border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-slate-100 tabular-nums"
+                  />
+                </div>
+              ))}
+            </div>
+            <button
+              type="submit"
+              className="w-full min-h-[40px] rounded-xl bg-teal-700 hover:bg-teal-800 text-xs font-semibold text-white"
+            >
+              {isEn ? 'Save Thresholds' : 'সতর্কতার সীমা সেভ করুন'}
+            </button>
+          </form>
+
+          {/* Notification Reminders */}
+          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Bell className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0" />
+                <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  {isEn ? 'Notification Reminders' : 'নোটিফিকেশন রিমাইন্ডার'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  const ok = await sendTestNotification(lang);
+                  onNotify(
+                    ok
+                      ? isEn
+                        ? 'Test notification sent'
+                        : 'টেস্ট নোটিফিকেশন পাঠানো হয়েছে'
+                      : isEn
+                        ? 'Notification permission not granted'
+                        : 'নোটিফিকেশন অনুমতি দেওয়া হয়নি'
+                  );
+                }}
+                className="min-h-[32px] px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131A22] text-[11px] font-semibold text-slate-700 dark:text-slate-200"
+              >
+                {isEn ? 'Test Alert' : 'টেস্ট করুন'}
+              </button>
+            </div>
+
+            {(
+              [
+                {
+                  key: 'upcomingEnabled',
+                  labelBn: 'আপকামিং খরচের তারিখ (আজ ও আগামীকাল)',
+                  labelEn: 'Upcoming expense due dates',
+                },
+                {
+                  key: 'debtDueEnabled',
+                  labelBn: 'ঋণ ও দেনা পরিশোধের তারিখ',
+                  labelEn: 'Loan & debt due date alerts',
+                },
+                {
+                  key: 'lowBalanceEnabled',
+                  labelBn: 'ব্যালেন্স সীমার নিচে নামলে নোটিফিকেশন',
+                  labelEn: 'Low balance notification alert',
+                },
+                {
+                  key: 'dailyEnabled',
+                  labelBn: 'প্রতিদিন "আজকের খরচ লিখেছেন?" রিমাইন্ডার',
+                  labelEn: 'Daily expense check-in reminder',
+                },
+              ] as const
+            ).map((item) => {
+              const checked = reminders[item.key];
+              return (
+                <div key={item.key} className="flex items-center justify-between gap-2 py-1">
+                  <span className="text-xs text-slate-700 dark:text-slate-300">
+                    {isEn ? item.labelEn : item.labelBn}
+                  </span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={checked}
+                    onClick={() => void toggleReminder(item.key)}
+                    className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold shrink-0 ${
+                      checked
+                        ? 'bg-teal-600 text-white'
+                        : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    {checked ? (isEn ? 'On' : 'চালু') : isEn ? 'Off' : 'বন্ধ'}
+                  </button>
+                </div>
+              );
+            })}
+
+            {reminders.dailyEnabled && (
+              <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200 dark:border-slate-800">
+                <label className="text-xs text-slate-600 dark:text-slate-400">
+                  {isEn ? 'Daily reminder time' : 'দৈনিক রিমাইন্ডারের সময়'}
+                </label>
+                <input
+                  type="time"
+                  value={reminders.dailyTime || '21:00'}
+                  onChange={(e) =>
+                    onUpdateReminderSettings({
+                      ...reminders,
+                      dailyTime: e.target.value || '21:00',
+                    })
+                  }
+                  className="min-h-[38px] px-2.5 rounded-lg bg-white dark:bg-[#131A22] border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-900 dark:text-slate-100"
+                />
+              </div>
+            )}
+          </div>
+
+          {/* Custom Categories Manager */}
+          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 space-y-2.5">
+            <div className="flex items-center gap-2">
+              <FolderPlus className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0" />
+              <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                {isEn ? 'Custom Categories' : 'কাস্টম ক্যাটাগরি'}
+              </p>
+            </div>
+
+            {data.customCategories.length > 0 && (
+              <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 px-3">
+                {data.customCategories.map((c) => (
+                  <div key={c.id} className="py-2 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <CategoryIcon
+                        categoryId={c.id}
+                        customCategories={data.customCategories}
+                        className="w-4 h-4 shrink-0"
+                      />
+                      <span className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">
+                        {c.nameBn}
+                        {c.nameEn && c.nameEn !== c.nameBn ? ` · ${c.nameEn}` : ''}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteCustomCategory(c.id)}
+                      aria-label={isEn ? 'Delete custom category' : 'কাস্টম ক্যাটাগরি মুছুন'}
+                      className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-slate-400 hover:text-red-600"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <form onSubmit={handleAddCustomCat} className="space-y-2">
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  placeholder={isEn ? 'Bengali name *' : 'বাংলা নাম *'}
+                  value={catNameBn}
+                  onChange={(e) => {
+                    setCatNameBn(e.target.value);
+                    setCatError('');
+                  }}
+                  className="min-h-[38px] px-2.5 rounded-lg bg-white dark:bg-[#131A22] border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100"
+                />
+                <input
+                  type="text"
+                  placeholder={isEn ? 'English (optional)' : 'ইংরেজি (ঐচ্ছিক)'}
+                  value={catNameEn}
+                  onChange={(e) => {
+                    setCatNameEn(e.target.value);
+                    setCatError('');
+                  }}
+                  className="min-h-[38px] px-2.5 rounded-lg bg-white dark:bg-[#131A22] border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <div className="flex gap-2">
+                <select
+                  value={catGroupId}
+                  onChange={(e) => setCatGroupId(e.target.value as CategoryGroupId)}
+                  className="flex-1 min-h-[38px] px-2.5 rounded-lg bg-white dark:bg-[#131A22] border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100"
+                >
+                  {CATEGORY_GROUPS.filter((g) => g.id !== 'system').map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {isEn ? g.nameEn : g.nameBn}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="submit"
+                  className="min-h-[38px] px-3 rounded-lg bg-teal-700 hover:bg-teal-800 text-xs font-semibold text-white whitespace-nowrap"
+                >
+                  {isEn ? '+ Add' : '+ যোগ করুন'}
+                </button>
+              </div>
+              {catError && <p className="text-[11px] text-red-600 dark:text-red-400">{catError}</p>}
+            </form>
           </div>
 
           {/* PIN Lock */}
