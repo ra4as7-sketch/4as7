@@ -485,15 +485,6 @@ export function getDaysInMonth(monthKey: string): number {
   return new Date(y, m, 0).getDate();
 }
 
-export function getRemainingDaysInMonth(monthKey: string, todayIso: string): number {
-  const totalDays = getDaysInMonth(monthKey);
-  const todayMonth = todayIso.slice(0, 7);
-  if (monthKey > todayMonth) return totalDays;
-  if (monthKey < todayMonth) return 0;
-  const currentDay = Number(todayIso.slice(8, 10));
-  return Math.max(1, totalDays - currentDay + 1);
-}
-
 export function getElapsedDaysInMonth(monthKey: string, todayIso: string): number {
   const totalDays = getDaysInMonth(monthKey);
   const todayMonth = todayIso.slice(0, 7);
@@ -852,4 +843,149 @@ export function computeMonthSummary(
     unsettledLoanDebtsCarriedOver,
   };
 }
+
+export interface CategoryBudgetProgress {
+  categoryId: string;
+  limit: number;
+  estimated: number;
+  actual: number;
+  percent: number;
+  estimatedPercent: number;
+}
+
+export interface MonthBudgetProgress {
+  monthKey: string;
+  budget: number;
+  estimatedTotal: number;
+  actualSpent: number;
+  remainingBudget: number;
+  actualPercent: number;
+  estimatedPercent: number;
+  estimatedOverBudget: number;
+  actualOverBudget: number;
+  estimatedItemsCount: number;
+  tickedItemsCount: number;
+  countAllExpenses: boolean;
+  byCategory: Record<string, { estimated: number; actual: number }>;
+  categoryProgressList: CategoryBudgetProgress[];
+}
+
+/**
+ * Connected Monthly Budget computation:
+ * - estimatedTotal = sum of estimatedAmount for month's estimatedExpenses
+ * - When countExpensesInBudget is OFF (default): actualSpent = sum of actualAmount of ticked estimated items
+ * - When countExpensesInBudget is ON: actualSpent = all daily expenses in month (+ any ticked estimated item not already in month's expenses)
+ */
+export function computeMonthBudgetProgress(
+  data: HisabData,
+  monthKey: string
+): MonthBudgetProgress {
+  const countAllExpenses = Boolean(data.settings.countExpensesInBudget);
+  const monthRecord = data.months?.[monthKey] || { budget: 0, categoryBudgets: {} };
+  const budget = Math.max(0, monthRecord.budget || 0);
+
+  const monthEstItems = (data.estimatedExpenses || []).filter(
+    (item) => item.monthKey === monthKey
+  );
+  const monthExpenses = (data.expenses || []).filter(
+    (e) => getMonthKeyFromDate(e.date) === monthKey
+  );
+  const monthExpenseIds = new Set(monthExpenses.map((e) => e.id));
+
+  let estimatedTotal = 0;
+  let actualSpent = 0;
+  let tickedItemsCount = 0;
+  const byCategory: Record<string, { estimated: number; actual: number }> = {};
+
+  const ensureCat = (cid: string) => {
+    if (!byCategory[cid]) byCategory[cid] = { estimated: 0, actual: 0 };
+    return byCategory[cid];
+  };
+
+  for (const item of monthEstItems) {
+    const cid = normalizeCategoryId(item.category);
+    const estAmt = Math.max(0, item.estimatedAmount || 0);
+    estimatedTotal += estAmt;
+    ensureCat(cid).estimated += estAmt;
+    if (item.completed) {
+      tickedItemsCount++;
+      const actAmt = Math.max(0, item.actualAmount ?? estAmt);
+      if (!countAllExpenses) {
+        actualSpent += actAmt;
+        ensureCat(cid).actual += actAmt;
+      } else if (!item.linkedExpenseId || !monthExpenseIds.has(item.linkedExpenseId)) {
+        // Fallback if ticked item's linked expense wasn't dated inside monthKey
+        actualSpent += actAmt;
+        ensureCat(cid).actual += actAmt;
+      }
+    }
+  }
+
+  if (countAllExpenses) {
+    for (const exp of monthExpenses) {
+      const cid = normalizeCategoryId(exp.category);
+      actualSpent += exp.amount;
+      ensureCat(cid).actual += exp.amount;
+    }
+  }
+
+  estimatedTotal = Math.round(estimatedTotal * 100) / 100;
+  actualSpent = Math.round(actualSpent * 100) / 100;
+  for (const val of Object.values(byCategory)) {
+    val.estimated = Math.round(val.estimated * 100) / 100;
+    val.actual = Math.round(val.actual * 100) / 100;
+  }
+
+  const remainingBudget = Math.round((budget - actualSpent) * 100) / 100;
+  const actualPercent = budget > 0 ? (actualSpent / budget) * 100 : actualSpent > 0 ? 100 : 0;
+  const estimatedPercent =
+    budget > 0 ? (estimatedTotal / budget) * 100 : estimatedTotal > 0 ? 100 : 0;
+  const estimatedOverBudget =
+    budget > 0 && estimatedTotal > budget
+      ? Math.round((estimatedTotal - budget) * 100) / 100
+      : 0;
+  const actualOverBudget =
+    budget > 0 && actualSpent > budget
+      ? Math.round((actualSpent - budget) * 100) / 100
+      : 0;
+
+  const catKeys = new Set<string>([
+    ...Object.keys(monthRecord.categoryBudgets || {}),
+    ...Object.keys(byCategory),
+  ]);
+  const categoryProgressList: CategoryBudgetProgress[] = [];
+  for (const rawCat of catKeys) {
+    const cid = normalizeCategoryId(rawCat);
+    const limit = monthRecord.categoryBudgets?.[cid] || monthRecord.categoryBudgets?.[rawCat] || 0;
+    if (limit <= 0) continue;
+    const stats = byCategory[cid] || { estimated: 0, actual: 0 };
+    categoryProgressList.push({
+      categoryId: cid,
+      limit,
+      estimated: stats.estimated,
+      actual: stats.actual,
+      percent: (stats.actual / limit) * 100,
+      estimatedPercent: (stats.estimated / limit) * 100,
+    });
+  }
+  categoryProgressList.sort((a, b) => b.percent - a.percent || b.limit - a.limit);
+
+  return {
+    monthKey,
+    budget,
+    estimatedTotal,
+    actualSpent,
+    remainingBudget,
+    actualPercent,
+    estimatedPercent,
+    estimatedOverBudget,
+    actualOverBudget,
+    estimatedItemsCount: monthEstItems.length,
+    tickedItemsCount,
+    countAllExpenses,
+    byCategory,
+    categoryProgressList,
+  };
+}
+
 

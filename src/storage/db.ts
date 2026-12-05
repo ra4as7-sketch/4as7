@@ -3,6 +3,7 @@ import {
   AppSettings,
   CashAccountId,
   CustomCategory,
+  EstimatedExpenseItem,
   ExpenseTemplate,
   HisabData,
   MonthlyRecord,
@@ -99,6 +100,7 @@ export function createEmptyData(): HisabData {
     incomes: [],
     expenses: [],
     upcoming: [],
+    estimatedExpenses: [],
     recurringTemplates: [],
     friends: [],
     debtTransactions: [],
@@ -327,6 +329,72 @@ export function createSampleData(existingSettings?: AppSettings): HisabData {
       category: 'exam_fee',
       note: '',
       isMonthlyRecurring: false,
+      monthKey: nextMonth,
+      completed: false,
+      createdAt: Date.now() - 86400000,
+    },
+  ];
+
+  const estGroceriesExpId = base.expenses[2]?.id;
+  const estBooksExpId = base.expenses[3]?.id;
+  if (base.expenses[2]) base.expenses[2].linkedEstimatedId = 'est-sample-1';
+  if (base.expenses[3]) base.expenses[3].linkedEstimatedId = 'est-sample-2';
+
+  base.estimatedExpenses = [
+    {
+      id: 'est-sample-1',
+      name: isEn ? 'Weekly groceries' : 'সাপ্তাহিক বাজার',
+      category: 'groceries',
+      estimatedAmount: 500,
+      note: isEn ? 'Monthly ration' : 'মাসের নিত্যপণ্য',
+      monthKey: currentMonth,
+      completed: true,
+      actualAmount: 420,
+      paidAccount: 'bkash',
+      paidDate: dateAtDay(Math.max(1, dayNum - 1)),
+      linkedExpenseId: estGroceriesExpId,
+      createdAt: Date.now() - 86400000 * 3,
+    },
+    {
+      id: 'est-sample-2',
+      name: isEn ? 'Course books & stationery' : 'কোর্সের বই ও খাতা',
+      category: 'books',
+      estimatedAmount: 1000,
+      note: '',
+      monthKey: currentMonth,
+      completed: true,
+      actualAmount: 1200,
+      paidAccount: 'bank',
+      paidDate: dateAtDay(Math.max(1, dayNum - 2)),
+      linkedExpenseId: estBooksExpId,
+      createdAt: Date.now() - 86400000 * 3,
+    },
+    {
+      id: generateId(),
+      name: isEn ? 'Electricity & Gas' : 'বিদ্যুৎ ও গ্যাস বিল',
+      category: 'bills',
+      estimatedAmount: 1800,
+      note: '',
+      monthKey: currentMonth,
+      completed: false,
+      createdAt: Date.now() - 86400000 * 2,
+    },
+    {
+      id: generateId(),
+      name: isEn ? 'Monthly commute' : 'যাতায়াত খরচ',
+      category: 'transport',
+      estimatedAmount: 1500,
+      note: '',
+      monthKey: currentMonth,
+      completed: false,
+      createdAt: Date.now() - 86400000 * 2,
+    },
+    {
+      id: generateId(),
+      name: isEn ? 'Next month groceries' : 'আগামী মাসের বাজার',
+      category: 'groceries',
+      estimatedAmount: 5000,
+      note: '',
       monthKey: nextMonth,
       completed: false,
       createdAt: Date.now() - 86400000,
@@ -705,6 +773,25 @@ function normalizeLoadedData(raw: Partial<HisabData>): HisabData {
           ...u,
           note: typeof u.note === 'string' ? u.note : '',
           category: normalizeCategoryId(u.category),
+        }))
+      : [],
+    estimatedExpenses: Array.isArray(raw.estimatedExpenses)
+      ? (raw.estimatedExpenses as EstimatedExpenseItem[]).map((item) => ({
+          ...item,
+          name: typeof item.name === 'string' ? item.name : '',
+          note: typeof item.note === 'string' ? item.note : '',
+          category: normalizeCategoryId(item.category),
+          estimatedAmount: Number.isFinite(Number(item.estimatedAmount))
+            ? Math.max(0, Number(item.estimatedAmount))
+            : 0,
+          monthKey: typeof item.monthKey === 'string' && item.monthKey ? item.monthKey : currentMonth,
+          completed: Boolean(item.completed),
+          actualAmount:
+            item.completed && Number.isFinite(Number(item.actualAmount))
+              ? Math.max(0, Number(item.actualAmount))
+              : undefined,
+          paidAccount:
+            item.completed && isValidCashAccount(item.paidAccount) ? item.paidAccount : undefined,
         }))
       : [],
     recurringTemplates: Array.isArray(raw.recurringTemplates)

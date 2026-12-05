@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Edit3,
+  FileText,
   FolderOpen,
   GripVertical,
   History,
@@ -131,6 +132,7 @@ interface BazarViewProps {
   }) => { id: string; l1Id?: string; l2Id?: string };
   onRenameNode: (nodeId: string, nameBn: string, nameEn: string) => void;
   onToggleHideNode: (nodeId: string) => void;
+  onOpenPdfReport?: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -153,6 +155,7 @@ export const BazarView: React.FC<BazarViewProps> = ({
   onSaveCustomNode,
   onRenameNode,
   onToggleHideNode,
+  onOpenPdfReport,
   onNotify,
 }) => {
   const lang = data.settings.language;
@@ -695,11 +698,21 @@ export const BazarView: React.FC<BazarViewProps> = ({
     <div className="space-y-4">
       {/* Header & Sub-navigation */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <ShoppingBasket className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+        <div className="flex items-center gap-2 min-w-0">
+          <ShoppingBasket className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
           <h1 className="text-lg font-bold text-slate-900 dark:text-slate-100">
             {isEn ? 'Bazar' : 'বাজার'}
           </h1>
+          {onOpenPdfReport && (
+            <button
+              type="button"
+              onClick={onOpenPdfReport}
+              className="min-h-[34px] px-2.5 rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1 shrink-0"
+            >
+              <FileText className="w-3.5 h-3.5 text-red-600 dark:text-red-400 shrink-0" />
+              <span>{isEn ? 'PDF Report' : 'PDF রিপোর্ট'}</span>
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-1 max-w-full overflow-x-auto rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-1">

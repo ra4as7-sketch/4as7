@@ -3,6 +3,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  FileText,
   Pencil,
   Plus,
   Trash2,
@@ -76,6 +77,7 @@ interface ExpensesViewProps {
   }) => string;
   navigationFilter?: ExpensesNavigationFilters | null;
   onClearNavigationFilter?: () => void;
+  onOpenPdfReport?: () => void;
 }
 
 export const ExpensesView: React.FC<ExpensesViewProps> = ({
@@ -92,6 +94,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   onCreateCustomCategory,
   navigationFilter,
   onClearNavigationFilter,
+  onOpenPdfReport,
 }) => {
   const lang = data.settings.language;
   const isEn = lang === 'en';
@@ -250,6 +253,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
     );
     const isLoanLinked = Boolean(!isLoanRepayTag && exp.account === 'loan');
     const isFromUpcoming = Boolean(exp.linkedUpcomingId);
+    const isFromEstimated = Boolean(exp.linkedEstimatedId);
     const isFromBazar = Boolean(exp.linkedBazarTripId);
     const isBazarWriteoff = Boolean(exp.isBazarWriteoff);
     const timeStr = formatBengaliTime(exp.createdAt, lang);
@@ -269,6 +273,11 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
               {isFromUpcoming && (
                 <span className="text-[11px] font-semibold text-teal-700 dark:text-teal-400 shrink-0">
                   · {isEn ? 'From Upcoming' : 'আপকামিং থেকে'}
+                </span>
+              )}
+              {isFromEstimated && (
+                <span className="text-[11px] font-semibold text-teal-700 dark:text-teal-400 shrink-0">
+                  · {isEn ? 'From Estimated' : 'সম্ভাব্য খরচ থেকে'}
                 </span>
               )}
               {isFromBazar && (
@@ -360,14 +369,26 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={onAddNew}
-          className="min-h-[44px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-sm font-semibold text-white flex items-center gap-1.5 whitespace-nowrap"
-        >
-          <Plus className="w-4 h-4" />
-          <span>{isEn ? 'New Expense' : 'নতুন খরচ'}</span>
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {onOpenPdfReport && (
+            <button
+              type="button"
+              onClick={onOpenPdfReport}
+              className="min-h-[44px] px-3 rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <FileText className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0" />
+              <span>{isEn ? 'PDF Report' : 'PDF রিপোর্ট'}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onAddNew}
+            className="min-h-[44px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-sm font-semibold text-white flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4" />
+            <span>{isEn ? 'New Expense' : 'নতুন খরচ'}</span>
+          </button>
+        </div>
       </div>
 
       {/* Section Filter: দৈনিক খরচ | ঋণে করা খরচ | সব */}

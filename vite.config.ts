@@ -7,14 +7,29 @@ import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
   return {
+    base: './',
     plugins: [
       react(),
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
+        includeAssets: [
+          'icon.svg',
+          'apple-touch-icon.png',
+          'pwa-192x192.png',
+          'pwa-512x512.png',
+          'pwa-maskable-512x512.png',
+          'fonts/noto-sans-bengali-bengali-400.woff2',
+          'fonts/noto-sans-bengali-bengali-500.woff2',
+          'fonts/noto-sans-bengali-bengali-600.woff2',
+          'fonts/noto-sans-bengali-bengali-700.woff2',
+          'fonts/noto-sans-bengali-latin-400.woff2',
+          'fonts/noto-sans-bengali-latin-500.woff2',
+          'fonts/noto-sans-bengali-latin-600.woff2',
+          'fonts/noto-sans-bengali-latin-700.woff2',
+        ],
         manifest: {
-          id: '/',
+          id: './',
           name: 'হিসাব — ব্যক্তিগত বাজেট ও খরচ',
           short_name: 'হিসাব',
           description: 'সহজ ও পরিচ্ছন্ন ব্যক্তিগত আয়-ব্যয়, মাসিক বাজেট, আপকামিং খরচ ও দেনা-পাওনা হিসাব রাখার বাংলা অ্যাপ।',
@@ -22,24 +37,24 @@ export default defineConfig(() => {
           background_color: '#F6F7F5',
           display: 'standalone',
           orientation: 'portrait',
-          start_url: '/',
-          scope: '/',
+          start_url: './',
+          scope: './',
           lang: 'bn',
           icons: [
             {
-              src: '/pwa-192x192.png',
+              src: './pwa-192x192.png',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-512x512.png',
+              src: './pwa-512x512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-maskable-512x512.png',
+              src: './pwa-maskable-512x512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',
@@ -47,37 +62,8 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          runtimeCaching: [
-            {
-              urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'google-fonts-cache',
-                expiration: {
-                  maxEntries: 10,
-                  maxAgeSeconds: 60 * 60 * 24 * 365,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
-            {
-              urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'gstatic-fonts-cache',
-                expiration: {
-                  maxEntries: 10,
-                  maxAgeSeconds: 60 * 60 * 24 * 365,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
-          ],
         },
         devOptions: {
           enabled: true,

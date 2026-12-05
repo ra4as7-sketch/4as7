@@ -36,7 +36,7 @@ import {
   getIncomeSourceLabel,
   normalizeIncomeSource,
 } from '../utils/categories';
-import { exportMonthlyCsv, exportMonthlyPdf } from '../utils/exports';
+import { exportMonthlyCsv } from '../utils/exports';
 import { MonthEndSummaryModal } from './MonthEndSummaryModal';
 
 interface ReportsViewProps {
@@ -45,6 +45,7 @@ interface ReportsViewProps {
   lang: Language;
   selectedMonth: string;
   onChangeMonth: (monthKey: string) => void;
+  onOpenPdfReport?: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -54,6 +55,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   lang,
   selectedMonth,
   onChangeMonth,
+  onOpenPdfReport,
   onNotify,
 }) => {
   const isEn = lang === 'en';
@@ -62,7 +64,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const [activeCategory, setActiveCategory] = useState<string | null>(null);
   const [activeDay, setActiveDay] = useState<number | null>(null);
   const [summaryOpen, setSummaryOpen] = useState(false);
-  const [exporting, setExporting] = useState<'csv' | 'pdf' | null>(null);
+  const [exporting, setExporting] = useState<'csv' | null>(null);
 
   const monthExpenses = useMemo(
     () => expenses.filter((e) => getMonthKeyFromDate(e.date) === selectedMonth),
@@ -210,16 +212,6 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
   const hasLoans = loanStats.totalBorrowed > 0 || loanStats.summaries.length > 0;
 
-  const handleExportPdf = async () => {
-    setExporting('pdf');
-    const res = await exportMonthlyPdf(data, selectedMonth);
-    setExporting(null);
-    if (res === 'shared') onNotify(isEn ? 'PDF report shared/saved' : 'PDF রিপোর্ট শেয়ার/সংরক্ষিত হয়েছে');
-    else if (res === 'downloaded') onNotify(isEn ? 'PDF report downloaded' : 'PDF রিপোর্ট ডাউনলোড হয়েছে');
-    else if (res === 'copied') onNotify(isEn ? 'Report copied to clipboard' : 'রিপোর্ট কপি হয়েছে');
-    else onNotify(isEn ? 'Failed to export PDF' : 'PDF এক্সপোর্ট করা যায়নি');
-  };
-
   const handleExportCsv = async () => {
     setExporting('csv');
     const res = await exportMonthlyCsv(data, selectedMonth);
@@ -274,7 +266,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       <div className="grid grid-cols-3 gap-2">
         <button
           type="button"
-          onClick={() => void handleExportPdf()}
+          onClick={() => onOpenPdfReport?.()}
           disabled={exporting !== null}
           className="min-h-[44px] px-2 py-1.5 rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 text-[11px] sm:text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-center gap-1 min-w-0"
         >

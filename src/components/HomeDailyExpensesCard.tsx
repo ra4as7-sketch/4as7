@@ -295,6 +295,11 @@ export const HomeDailyExpensesCard: React.FC<HomeDailyExpensesCardProps> = ({
                     · {isEn ? 'From Upcoming' : 'আপকামিং থেকে'}
                   </span>
                 )}
+                {exp.linkedEstimatedId && (
+                  <span className="text-[11px] font-semibold text-teal-700 dark:text-teal-400 shrink-0">
+                    · {isEn ? 'From Estimated' : 'সম্ভাব্য খরচ থেকে'}
+                  </span>
+                )}
                 {exp.linkedBazarTripId && (
                   <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 shrink-0">
                     · {isEn ? 'Bazar' : 'বাজার'}

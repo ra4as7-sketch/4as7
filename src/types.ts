@@ -59,6 +59,7 @@ export interface ExpenseEntry {
   linkedLoanId?: string;
   linkedLoanRepaymentId?: string;
   linkedUpcomingId?: string;
+  linkedEstimatedId?: string;
   linkedBazarTripId?: string;
   isBazarWriteoff?: boolean;
 }
@@ -162,6 +163,21 @@ export interface RecurringTemplate {
   amount: number;
   dayOfMonth: number;
   category: ExpenseCategory;
+}
+
+export interface EstimatedExpenseItem {
+  id: string;
+  name: string;
+  category: ExpenseCategory;
+  estimatedAmount: number;
+  note?: string;
+  monthKey: string; // YYYY-MM
+  completed: boolean;
+  actualAmount?: number;
+  paidAccount?: CashAccountId;
+  paidDate?: string; // YYYY-MM-DD
+  linkedExpenseId?: string;
+  createdAt: number;
 }
 
 export interface MonthlyRecord {
@@ -428,6 +444,7 @@ export interface HisabData {
   incomes: IncomeEntry[];
   expenses: ExpenseEntry[];
   upcoming: UpcomingItem[];
+  estimatedExpenses: EstimatedExpenseItem[];
   recurringTemplates: RecurringTemplate[];
   friends: Friend[];
   debtTransactions: DebtTransaction[];

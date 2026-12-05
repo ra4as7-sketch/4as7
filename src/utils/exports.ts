@@ -1,18 +1,48 @@
-import { HisabData, Language } from '../types';
+import { CategoryDef, CustomCategory, HisabData, Language } from '../types';
+import { getBazarNodeName, getBazarUnitLabel, resolveBazarCatalog } from './bazarCatalog';
 import {
+  computeMonthBudgetProgress,
   computeMonthSummary,
-  formatBengaliDate,
   formatBengaliMonthYear,
   formatDigits,
   formatPercent,
   formatTaka,
   getAccountLabel,
+  getBazarExtraDebtSummary,
   getCategoryColor,
+  getCategoryDef,
   getCategoryLabel,
   getMonthKeyFromDate,
+  normalizeCategoryId,
 } from './bengali';
 import { getIncomeSourceLabel } from './categories';
-import { isNativeCapacitor } from './notifications';
+
+export interface DailyReportFilterOptions {
+  mode: 'single' | 'range';
+  fromDate: string;
+  toDate: string;
+  lang?: Language;
+  includeNotes?: boolean;
+  categoryFilter?: string; // 'all' | 'group:<groupId>' | '<categoryId>'
+}
+
+export interface MonthlyReportFilterOptions {
+  monthKey: string;
+  lang?: Language;
+  includeNotes?: boolean;
+  categoryFilter?: string; // 'all' | 'group:<groupId>' | '<categoryId>'
+}
+
+export interface BazarReportFilterOptions {
+  mode: 'trip' | 'range' | 'month';
+  tripId?: string;
+  fromDate?: string;
+  toDate?: string;
+  monthKey?: string;
+  lang?: Language;
+  includeNotes?: boolean;
+  categoryFilter?: string; // 'all' | '<l1Id>'
+}
 
 function escapeCsvCell(val: string | number): string {
   const s = String(val ?? '');
@@ -22,13 +52,42 @@ function escapeCsvCell(val: string | number): string {
   return s;
 }
 
-export async function deliverFileOrFallback(
+export function matchesExpenseCategoryFilter(
+  categoryId: string,
+  filter: string | undefined,
+  customCategories: CustomCategory[] = []
+): boolean {
+  if (!filter || filter === 'all') return true;
+  const norm = normalizeCategoryId(categoryId);
+  if (filter.startsWith('group:')) {
+    const targetGroup = filter.slice(6);
+    const def: CategoryDef = getCategoryDef(norm, customCategories);
+    return def.groupId === targetGroup;
+  }
+  return norm === normalizeCategoryId(filter);
+}
+
+export async function downloadFile(
   blob: Blob,
   filename: string,
   fallbackText?: string
 ): Promise<'downloaded' | 'shared' | 'copied' | 'failed'> {
-  // Try Web Share with file first inside native Capacitor WebView (handles Android Save/Share sheet cleanly)
-  if (isNativeCapacitor() && typeof navigator !== 'undefined' && 'share' in navigator) {
+  try {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    return 'downloaded';
+  } catch {
+    // ignore and try share / clipboard
+  }
+
+  if (typeof navigator !== 'undefined' && 'share' in navigator) {
     try {
       const file = new File([blob], filename, { type: blob.type || 'application/octet-stream' });
       const navWithCanShare = navigator as Navigator & {
@@ -42,29 +101,10 @@ export async function deliverFileOrFallback(
         return 'shared';
       }
     } catch {
-      // fall through to Blob download / clipboard
+      // ignore
     }
   }
 
-  // Standard browser / WebView Blob download
-  try {
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    a.rel = 'noopener';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 1500);
-    if (!isNativeCapacitor()) {
-      return 'downloaded';
-    }
-  } catch {
-    // ignore
-  }
-
-  // Clipboard text fallback (e.g. if WebView blocks Blob download)
   if (fallbackText && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
     try {
       await navigator.clipboard.writeText(fallbackText);
@@ -74,15 +114,113 @@ export async function deliverFileOrFallback(
     }
   }
 
-  return isNativeCapacitor() ? 'failed' : 'downloaded';
+  return 'failed';
 }
 
-export function buildMonthlyCsvContent(data: HisabData, monthKey: string): string {
-  const lang: Language = data.settings.language;
+export async function deliverFileOrFallback(
+  blob: Blob,
+  filename: string,
+  fallbackText?: string
+): Promise<'downloaded' | 'shared' | 'copied' | 'failed'> {
+  return downloadFile(blob, filename, fallbackText);
+}
+
+export function buildDailyCsvContent(
+  data: HisabData,
+  opts: DailyReportFilterOptions
+): string {
+  const lang: Language = opts.lang || data.settings.language;
+  const isEn = lang === 'en';
+  const includeNotes = opts.includeNotes !== false;
+  const from =
+    opts.mode === 'single' ? opts.fromDate : opts.fromDate <= opts.toDate ? opts.fromDate : opts.toDate;
+  const to =
+    opts.mode === 'single' ? opts.fromDate : opts.fromDate <= opts.toDate ? opts.toDate : opts.fromDate;
+
+  const filtered = data.expenses
+    .filter(
+      (e) =>
+        e.date >= from &&
+        e.date <= to &&
+        matchesExpenseCategoryFilter(e.category, opts.categoryFilter, data.customCategories)
+    )
+    .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt);
+
+  const total = filtered.reduce((s, e) => s + e.amount, 0);
+  const lines: string[] = [];
+  lines.push(
+    [
+      isEn ? 'Hisab Daily Expense Report' : 'হিসাব দৈনিক খরচের রিপোর্ট',
+      from === to ? from : `${from} ~ ${to}`,
+      isEn ? 'Total' : 'মোট',
+      total,
+    ]
+      .map(escapeCsvCell)
+      .join(',')
+  );
+  lines.push('');
+
+  const headers = [
+    isEn ? 'Date' : 'তারিখ',
+    isEn ? 'Time' : 'সময়',
+    isEn ? 'Category' : 'ক্যাটাগরি',
+    ...(includeNotes ? [isEn ? 'Note' : 'নোট'] : []),
+    isEn ? 'Account' : 'অ্যাকাউন্ট',
+    isEn ? 'Amount (BDT)' : 'পরিমাণ (৳)',
+  ];
+  lines.push(headers.map(escapeCsvCell).join(','));
+
+  for (const e of filtered) {
+    const dt = new Date(e.createdAt);
+    const timeStr = Number.isFinite(dt.getTime())
+      ? `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`
+      : '';
+    const row: (string | number)[] = [
+      e.date,
+      timeStr,
+      getCategoryLabel(e.category, lang, data.customCategories),
+      ...(includeNotes ? [e.note || ''] : []),
+      getAccountLabel(e.account || 'cash', lang),
+      e.amount,
+    ];
+    lines.push(row.map(escapeCsvCell).join(','));
+  }
+
+  return `\uFEFF${lines.join('\r\n')}`;
+}
+
+export async function exportDailyCsv(
+  data: HisabData,
+  opts: DailyReportFilterOptions
+): Promise<'downloaded' | 'shared' | 'copied' | 'failed'> {
+  const csv = buildDailyCsvContent(data, opts);
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const rangeTag =
+    opts.mode === 'single' || opts.fromDate === opts.toDate
+      ? opts.fromDate
+      : `${opts.fromDate}_to_${opts.toDate}`;
+  return downloadFile(blob, `hisab-daily-${rangeTag}.csv`, csv);
+}
+
+export function buildMonthlyCsvContent(
+  data: HisabData,
+  monthKeyOrOpts: string | MonthlyReportFilterOptions
+): string {
+  const opts: MonthlyReportFilterOptions =
+    typeof monthKeyOrOpts === 'string' ? { monthKey: monthKeyOrOpts } : monthKeyOrOpts;
+  const monthKey = opts.monthKey;
+  const lang: Language = opts.lang || data.settings.language;
+  const includeNotes = opts.includeNotes !== false;
   const isEn = lang === 'en';
   const summary = computeMonthSummary(data, monthKey);
+  const budgetProg = computeMonthBudgetProgress(data, monthKey);
+
   const monthExpenses = data.expenses
-    .filter((e) => getMonthKeyFromDate(e.date) === monthKey)
+    .filter(
+      (e) =>
+        getMonthKeyFromDate(e.date) === monthKey &&
+        matchesExpenseCategoryFilter(e.category, opts.categoryFilter, data.customCategories)
+    )
     .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt);
   const monthIncomes = data.incomes
     .filter((i) => i.monthKey === monthKey || getMonthKeyFromDate(i.date) === monthKey)
@@ -103,27 +241,62 @@ export function buildMonthlyCsvContent(data: HisabData, monthKey: string): strin
       summary.totalIncome,
       isEn ? 'Total Expense' : 'মোট খরচ',
       summary.totalExpense,
-      isEn ? 'Net Savings' : 'নিট সঞ্চয়',
-      summary.netSavings,
+      isEn ? 'Balance Change' : 'ব্যালেন্স পরিবর্তন',
+      summary.netBalanceChange,
+      isEn ? 'Budget' : 'মাসিক বাজেট',
+      budgetProg.budget,
+      isEn ? 'Estimated Upcoming' : 'সম্ভাব্য খরচ',
+      budgetProg.estimatedTotal,
+      isEn ? 'Budget Actual Spent' : 'বাজেটে আসল খরচ',
+      budgetProg.actualSpent,
     ]
       .map(escapeCsvCell)
       .join(',')
   );
   lines.push('');
 
-  // Expenses table
-  lines.push(
-    [
-      isEn ? 'Type' : 'ধরন',
-      isEn ? 'Date' : 'তারিখ',
-      isEn ? 'Category / Source' : 'ক্যাটাগরি / উৎস',
-      isEn ? 'Account' : 'অ্যাকাউন্ট',
-      isEn ? 'Note' : 'নোট',
-      isEn ? 'Amount (BDT)' : 'পরিমাণ (৳)',
-    ]
-      .map(escapeCsvCell)
-      .join(',')
+  const estItems = (data.estimatedExpenses || []).filter(
+    (item) =>
+      item.monthKey === monthKey &&
+      matchesExpenseCategoryFilter(item.category, opts.categoryFilter, data.customCategories)
   );
+  if (estItems.length > 0) {
+    lines.push(
+      [
+        isEn ? 'Estimated Item' : 'সম্ভাব্য খরচের খাত',
+        isEn ? 'Category' : 'ক্যাটাগরি',
+        isEn ? 'Estimated (BDT)' : 'সম্ভাব্য (৳)',
+        isEn ? 'Actual (BDT)' : 'আসল (৳)',
+        isEn ? 'Status' : 'অবস্থা',
+      ]
+        .map(escapeCsvCell)
+        .join(',')
+    );
+    for (const est of estItems) {
+      lines.push(
+        [
+          est.name,
+          getCategoryLabel(est.category, lang, data.customCategories),
+          est.estimatedAmount,
+          est.completed ? est.actualAmount ?? est.estimatedAmount : '',
+          est.completed ? (isEn ? 'Completed' : 'সম্পন্ন') : isEn ? 'Pending' : 'বাকি',
+        ]
+          .map(escapeCsvCell)
+          .join(',')
+      );
+    }
+    lines.push('');
+  }
+
+  const headers = [
+    isEn ? 'Type' : 'ধরন',
+    isEn ? 'Date' : 'তারিখ',
+    isEn ? 'Category / Source' : 'ক্যাটাগরি / উৎস',
+    isEn ? 'Account' : 'অ্যাকাউন্ট',
+    ...(includeNotes ? [isEn ? 'Note' : 'নোট'] : []),
+    isEn ? 'Amount (BDT)' : 'পরিমাণ (৳)',
+  ];
+  lines.push(headers.map(escapeCsvCell).join(','));
 
   for (const e of monthExpenses) {
     lines.push(
@@ -132,7 +305,7 @@ export function buildMonthlyCsvContent(data: HisabData, monthKey: string): strin
         e.date,
         getCategoryLabel(e.category, lang, data.customCategories),
         getAccountLabel(e.account || 'cash', lang),
-        e.note || '',
+        ...(includeNotes ? [e.note || ''] : []),
         e.amount,
       ]
         .map(escapeCsvCell)
@@ -147,7 +320,7 @@ export function buildMonthlyCsvContent(data: HisabData, monthKey: string): strin
         inc.date,
         getIncomeSourceLabel(inc.source, lang),
         getAccountLabel(inc.account || 'cash', lang),
-        inc.note || '',
+        ...(includeNotes ? [inc.note || ''] : []),
         inc.amount,
       ]
         .map(escapeCsvCell)
@@ -155,294 +328,167 @@ export function buildMonthlyCsvContent(data: HisabData, monthKey: string): strin
     );
   }
 
-  // UTF-8 BOM ensures Microsoft Excel displays Bengali Unicode cleanly
   return `\uFEFF${lines.join('\r\n')}`;
 }
 
 export async function exportMonthlyCsv(
   data: HisabData,
-  monthKey: string
+  monthKeyOrOpts: string | MonthlyReportFilterOptions
 ): Promise<'downloaded' | 'shared' | 'copied' | 'failed'> {
-  const csv = buildMonthlyCsvContent(data, monthKey);
+  const monthKey = typeof monthKeyOrOpts === 'string' ? monthKeyOrOpts : monthKeyOrOpts.monthKey;
+  const csv = buildMonthlyCsvContent(data, monthKeyOrOpts);
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-  return deliverFileOrFallback(blob, `hisab-report-${monthKey}.csv`, csv);
+  return downloadFile(blob, `hisab-monthly-${monthKey}.csv`, csv);
 }
 
-/**
- * Packages one or more JPEG canvas data URLs into a real multi-page %PDF-1.4 binary Blob.
- * Using canvas + Noto Sans Bengali preserves exact Bengali conjunct shaping offline in WebView.
- */
-function buildPdfBlobFromJpegPages(
-  pages: { bytes: Uint8Array; widthPx: number; heightPx: number }[]
-): Blob {
-  // A4 in PDF points: 595 x 842
-  const pageW = 595;
-  const pageH = 842;
-
-  const chunks: (Uint8Array | string)[] = [];
-  const offsets: number[] = [0];
-  let bytePos = 0;
-
-  const pushStr = (s: string) => {
-    const enc = new TextEncoder().encode(s);
-    chunks.push(enc);
-    bytePos += enc.length;
-  };
-  const pushBytes = (b: Uint8Array) => {
-    chunks.push(b);
-    bytePos += b.length;
-  };
-
-  pushStr('%PDF-1.4\n');
-
-  // Object numbering:
-  // 1: Catalog
-  // 2: Pages
-  // For each page i (0..N-1):
-  //   3 + i*3 + 0: Page object
-  //   3 + i*3 + 1: Content stream
-  //   3 + i*3 + 2: Image XObject
-  const pageCount = pages.length;
-  const pageObjIds: number[] = [];
-  for (let i = 0; i < pageCount; i++) pageObjIds.push(3 + i * 3);
-
-  // Obj 1: Catalog
-  offsets[1] = bytePos;
-  pushStr('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
-
-  // Obj 2: Pages
-  offsets[2] = bytePos;
-  pushStr(
-    `2 0 obj\n<< /Type /Pages /Kids [${pageObjIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pageCount} >>\nendobj\n`
-  );
-
-  for (let i = 0; i < pageCount; i++) {
-    const pageObjId = 3 + i * 3;
-    const contentObjId = pageObjId + 1;
-    const imgObjId = pageObjId + 2;
-    const { bytes, widthPx, heightPx } = pages[i];
-
-    const streamContent = `q\n${pageW} 0 0 ${pageH} 0 0 cm\n/Im0 Do\nQ\n`;
-    const streamBytes = new TextEncoder().encode(streamContent);
-
-    // Page
-    offsets[pageObjId] = bytePos;
-    pushStr(
-      `${pageObjId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageW} ${pageH}] /Resources << /XObject << /Im0 ${imgObjId} 0 R >> >> /Contents ${contentObjId} 0 R >>\nendobj\n`
-    );
-
-    // Content stream
-    offsets[contentObjId] = bytePos;
-    pushStr(`${contentObjId} 0 obj\n<< /Length ${streamBytes.length} >>\nstream\n`);
-    pushBytes(streamBytes);
-    pushStr('\nendstream\nendobj\n');
-
-    // Image XObject (DCTDecode JPEG)
-    offsets[imgObjId] = bytePos;
-    pushStr(
-      `${imgObjId} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${widthPx} /Height ${heightPx} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${bytes.length} >>\nstream\n`
-    );
-    pushBytes(bytes);
-    pushStr('\nendstream\nendobj\n');
-  }
-
-  const xrefOffset = bytePos;
-  const totalObjs = 2 + pageCount * 3;
-  pushStr(`xref\n0 ${totalObjs + 1}\n0000000000 65535 f \n`);
-  for (let id = 1; id <= totalObjs; id++) {
-    pushStr(`${String(offsets[id]).padStart(10, '0')} 00000 n \n`);
-  }
-  pushStr(
-    `trailer\n<< /Size ${totalObjs + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`
-  );
-
-  const blobParts: BlobPart[] = chunks.map((c) => {
-    if (typeof c === 'string') return c;
-    const copy = new Uint8Array(c.byteLength);
-    copy.set(c);
-    return copy;
-  });
-  return new Blob(blobParts, { type: 'application/pdf' });
-}
-
-function dataUrlToUint8Array(dataUrl: string): Uint8Array {
-  const base64 = dataUrl.split(',')[1] || '';
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes;
-}
-
-export async function exportMonthlyPdf(
+export function buildBazarCsvContent(
   data: HisabData,
-  monthKey: string
-): Promise<'downloaded' | 'shared' | 'copied' | 'failed'> {
-  const lang: Language = data.settings.language;
+  opts: BazarReportFilterOptions
+): string {
+  const lang: Language = opts.lang || data.settings.language;
   const isEn = lang === 'en';
-  const summary = computeMonthSummary(data, monthKey);
-  const monthExpenses = data.expenses
-    .filter((e) => getMonthKeyFromDate(e.date) === monthKey)
-    .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
+  const includeNotes = opts.includeNotes !== false;
+  const catalog = resolveBazarCatalog(data.bazarCustomNodes);
+  const history = [...(data.bazarHistory || [])].sort(
+    (a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt
+  );
 
-  const W = 1190;
-  const H = 1684;
-  const canvas = document.createElement('canvas');
-  canvas.width = W;
-  canvas.height = H;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return 'failed';
-
-  const pages: { bytes: Uint8Array; widthPx: number; heightPx: number }[] = [];
-  const fontFamily = '"Noto Sans Bengali", system-ui, sans-serif';
-
-  const drawPageChrome = (pageNum: number) => {
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(0, 0, W, H);
-    ctx.fillStyle = '#0F766E';
-    ctx.fillRect(0, 0, W, 110);
-
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = `700 34px ${fontFamily}`;
-    ctx.fillText(
-      isEn
-        ? `Hisab Monthly Report — ${formatBengaliMonthYear(monthKey, lang)}`
-        : `হিসাব মাসিক রিপোর্ট — ${formatBengaliMonthYear(monthKey, lang)}`,
-      56,
-      68
-    );
-
-    ctx.fillStyle = '#64748B';
-    ctx.font = `500 20px ${fontFamily}`;
-    ctx.fillText(
-      isEn
-        ? `Page ${pageNum}`
-        : `পৃষ্ঠা ${formatDigits(pageNum, lang)}`,
-      W - 160,
-      H - 36
-    );
-  };
-
-  drawPageChrome(1);
-  let y = 160;
-
-  // Summary Metrics Row
-  const cards = [
-    { label: isEn ? 'Total Income' : 'মোট আয়', val: formatTaka(summary.totalIncome, { lang }), color: '#0F766E' },
-    { label: isEn ? 'Total Expense' : 'মোট খরচ', val: formatTaka(summary.totalExpense, { lang }), color: '#0F172A' },
-    { label: isEn ? 'Net Savings' : 'নিট সঞ্চয়', val: formatTaka(summary.netSavings, { lang }), color: '#059669' },
-    {
-      label: isEn ? 'No-Spend Days' : 'খরচ ছাড়া দিন',
-      val: formatDigits(summary.noSpendDaysCount, lang),
-      color: '#0284C7',
-    },
-  ];
-  const cardW = (W - 112 - 48) / 4;
-  cards.forEach((c, i) => {
-    const x = 56 + i * (cardW + 16);
-    ctx.fillStyle = '#F8FAFC';
-    ctx.strokeStyle = '#E2E8F0';
-    ctx.lineWidth = 2;
-    ctx.fillRect(x, y, cardW, 108);
-    ctx.strokeRect(x, y, cardW, 108);
-
-    ctx.fillStyle = '#64748B';
-    ctx.font = `600 20px ${fontFamily}`;
-    ctx.fillText(c.label, x + 18, y + 38);
-
-    ctx.fillStyle = c.color;
-    ctx.font = `700 30px ${fontFamily}`;
-    ctx.fillText(c.val, x + 18, y + 84);
+  const selectedTrips = history.filter((t) => {
+    if (opts.mode === 'trip') return opts.tripId ? t.id === opts.tripId : false;
+    if (opts.mode === 'month') return opts.monthKey ? getMonthKeyFromDate(t.date) === opts.monthKey : true;
+    const from = opts.fromDate || '0000-00-00';
+    const to = opts.toDate || '9999-12-31';
+    const lo = from <= to ? from : to;
+    const hi = from <= to ? to : from;
+    return t.date >= lo && t.date <= hi;
   });
-  y += 145;
 
-  // Category Breakdown
-  ctx.fillStyle = '#0F172A';
-  ctx.font = `700 26px ${fontFamily}`;
-  ctx.fillText(isEn ? 'Spending by Category' : 'ক্যাটাগরি অনুযায়ী খরচ', 56, y);
-  y += 32;
+  const lines: string[] = [];
+  lines.push(
+    [
+      isEn ? 'Hisab Bazar Report' : 'হিসাব বাজার খরচ রিপোর্ট',
+      isEn ? 'Trips' : 'ট্রিপ সংখ্যা',
+      selectedTrips.length,
+    ]
+      .map(escapeCsvCell)
+      .join(',')
+  );
+  lines.push('');
 
-  for (const cat of summary.categoryComparisons.filter((c) => c.currentAmount > 0).slice(0, 12)) {
-    const pct = summary.totalExpense > 0 ? (cat.currentAmount / summary.totalExpense) * 100 : 0;
-    const catName = getCategoryLabel(cat.categoryId, lang, data.customCategories);
-    ctx.fillStyle = getCategoryColor(cat.categoryId, data.customCategories);
-    ctx.fillRect(56, y - 16, 14, 14);
-    ctx.fillStyle = '#1E293B';
-    ctx.font = `600 22px ${fontFamily}`;
-    ctx.fillText(catName, 84, y);
-    ctx.fillText(
-      `${formatTaka(cat.currentAmount, { lang })} (${formatPercent(pct, lang)})`,
-      740,
-      y
-    );
-    y += 34;
-  }
-  y += 28;
+  lines.push(
+    [
+      isEn ? 'Trip Date' : 'তারিখ',
+      isEn ? 'Source' : 'টাকার উৎস',
+      isEn ? 'Trip Budget (BDT)' : 'বাজেট (৳)',
+      isEn ? 'Trip Spent (BDT)' : 'মোট খরচ (৳)',
+      isEn ? 'Shop' : 'দোকান',
+      isEn ? 'Category' : 'ক্যাটাগরি',
+      isEn ? 'Item' : 'আইটেম',
+      isEn ? 'Qty' : 'পরিমাণ',
+      isEn ? 'Unit' : 'একক',
+      isEn ? 'Unit Price (BDT)' : 'দর (৳)',
+      isEn ? 'Line Total (BDT)' : 'মোট মূল্য (৳)',
+      ...(includeNotes ? [isEn ? 'Note' : 'নোট'] : []),
+      isEn ? 'Extra / Leftover Status' : 'অতিরিক্ত / বাকি হিসাব',
+    ]
+      .map(escapeCsvCell)
+      .join(',')
+  );
 
-  // Expense Table Header
-  const drawTableHeader = () => {
-    ctx.fillStyle = '#F1F5F9';
-    ctx.fillRect(56, y, W - 112, 42);
-    ctx.fillStyle = '#334155';
-    ctx.font = `700 20px ${fontFamily}`;
-    ctx.fillText(isEn ? 'Date' : 'তারিখ', 70, y + 28);
-    ctx.fillText(isEn ? 'Category' : 'ক্যাটাগরি', 260, y + 28);
-    ctx.fillText(isEn ? 'Note' : 'নোট', 520, y + 28);
-    ctx.fillText(isEn ? 'Account' : 'অ্যাকাউন্ট', 830, y + 28);
-    ctx.fillText(isEn ? 'Amount' : 'পরিমাণ', 1000, y + 28);
-    y += 56;
-  };
+  for (const trip of selectedTrips) {
+    const isHome =
+      (trip.sourceType || (trip.linkedExpenseIds.length === 0 ? 'home_budget' : 'own_money')) ===
+      'home_budget';
+    const sourceLabel = isHome
+      ? `${isEn ? 'Home' : 'বাড়ি'}${trip.fromWhom ? ` (${trip.fromWhom})` : ''}`
+      : isEn
+        ? 'Own Money'
+        : 'নিজের টাকা';
 
-  ctx.fillStyle = '#0F172A';
-  ctx.font = `700 26px ${fontFamily}`;
-  ctx.fillText(isEn ? 'Expense Details' : 'খরচের বিস্তারিত তালিকা', 56, y);
-  y += 24;
-  drawTableHeader();
+    const linkedDebt = trip.linkedDebtTxId
+      ? data.debtTransactions.find((d) => d.id === trip.linkedDebtTxId)
+      : undefined;
+    const debtSummary = linkedDebt ? getBazarExtraDebtSummary(linkedDebt) : null;
 
-  let pageNum = 1;
-  for (const exp of monthExpenses) {
-    if (y > H - 90) {
-      pages.push({
-        bytes: dataUrlToUint8Array(canvas.toDataURL('image/jpeg', 0.9)),
-        widthPx: W,
-        heightPx: H,
-      });
-      pageNum++;
-      drawPageChrome(pageNum);
-      y = 150;
-      drawTableHeader();
+    let extraStatus = '';
+    if (debtSummary) {
+      if (debtSummary.status === 'received') {
+        extraStatus = isEn
+          ? `Extra ${trip.extraAmount || debtSummary.totalExtra} (Received back)`
+          : `নিজের থেকে ${trip.extraAmount || debtSummary.totalExtra} (আদায় হয়েছে)`;
+      } else if (debtSummary.status === 'written_off') {
+        extraStatus = isEn
+          ? `Extra ${trip.extraAmount || debtSummary.totalExtra} (Written off as expense)`
+          : `নিজের থেকে ${trip.extraAmount || debtSummary.totalExtra} (খরচ ধরা হয়েছে)`;
+      } else if (debtSummary.status === 'settled_mixed') {
+        extraStatus = isEn
+          ? `Extra ${debtSummary.totalExtra} (Received ${debtSummary.received}, Written off ${debtSummary.writtenOff})`
+          : `নিজের থেকে ${debtSummary.totalExtra} (আদায় ${debtSummary.received}, খরচ ধরা ${debtSummary.writtenOff})`;
+      } else if (debtSummary.status === 'partial') {
+        extraStatus = isEn
+          ? `Extra ${debtSummary.totalExtra} (Remaining ${debtSummary.remaining})`
+          : `নিজের থেকে ${debtSummary.totalExtra} (বাকি পাওনা ${debtSummary.remaining})`;
+      } else {
+        extraStatus = isEn
+          ? `Extra ${debtSummary.totalExtra} (Pending receivable)`
+          : `নিজের থেকে ${debtSummary.totalExtra} (পাওনা বাকি)`;
+      }
+    } else if ((trip.leftoverReturnedAmount || 0) > 0 || (trip.leftoverKeptAmount || 0) > 0) {
+      extraStatus = isEn
+        ? `Returned ${trip.leftoverReturnedAmount || 0}, Kept ${trip.leftoverKeptAmount || 0}`
+        : `ফেরত ${trip.leftoverReturnedAmount || 0}, ব্যালেন্সে ${trip.leftoverKeptAmount || 0}`;
     }
-    ctx.fillStyle = '#1E293B';
-    ctx.font = `500 19px ${fontFamily}`;
-    ctx.fillText(formatBengaliDate(exp.date, false, lang), 70, y);
-    ctx.fillText(
-      getCategoryLabel(exp.category, lang, data.customCategories).slice(0, 18),
-      260,
-      y
-    );
-    ctx.fillText((exp.note || '—').slice(0, 24), 520, y);
-    ctx.fillText(getAccountLabel(exp.account || 'cash', lang), 830, y);
-    ctx.fillText(formatTaka(exp.amount, { lang }), 1000, y);
 
-    ctx.strokeStyle = '#E2E8F0';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(56, y + 12);
-    ctx.lineTo(W - 56, y + 12);
-    ctx.stroke();
-    y += 38;
+    const filteredItems = trip.items.filter(
+      (it) => !opts.categoryFilter || opts.categoryFilter === 'all' || it.l1Id === opts.categoryFilter
+    );
+    for (const item of filteredItems) {
+      const l1Node = catalog.l1Map.get(item.l1Id);
+      const l1Name = l1Node ? getBazarNodeName(l1Node, lang) : item.l1Id;
+      const qty = item.actualQty ?? item.plannedQty;
+      const unit = item.actualUnit || item.unit;
+      const total = item.actualTotalPrice ?? item.estimatedPrice ?? 0;
+      const unitPrice = item.pricePerUnit ?? (qty > 0 ? Math.round((total / qty) * 100) / 100 : total);
+      const itemTitle =
+        lang === 'en' ? item.nameEn || item.name : item.nameBn || item.name;
+      lines.push(
+        [
+          trip.date,
+          sourceLabel,
+          trip.budget,
+          trip.totalSpent,
+          item.shopName?.trim() || (isEn ? 'No shop entered' : 'দোকান লেখা নেই'),
+          l1Name,
+          item.varietyNote ? `${itemTitle} (${item.varietyNote})` : itemTitle,
+          qty,
+          getBazarUnitLabel(unit, lang),
+          unitPrice,
+          total,
+          ...(includeNotes ? [item.note || trip.note || ''] : []),
+          extraStatus,
+        ]
+          .map(escapeCsvCell)
+          .join(',')
+      );
+    }
   }
 
-  pages.push({
-    bytes: dataUrlToUint8Array(canvas.toDataURL('image/jpeg', 0.9)),
-    widthPx: W,
-    heightPx: H,
-  });
+  return `\uFEFF${lines.join('\r\n')}`;
+}
 
-  const pdfBlob = buildPdfBlobFromJpegPages(pages);
-  const plainFallback = buildMonthlyCsvContent(data, monthKey);
-  return deliverFileOrFallback(pdfBlob, `hisab-report-${monthKey}.pdf`, plainFallback);
+export async function exportBazarCsv(
+  data: HisabData,
+  opts: BazarReportFilterOptions
+): Promise<'downloaded' | 'shared' | 'copied' | 'failed'> {
+  const csv = buildBazarCsvContent(data, opts);
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const tag =
+    opts.mode === 'trip'
+      ? opts.tripId || 'trip'
+      : opts.mode === 'month'
+        ? opts.monthKey || 'month'
+        : `${opts.fromDate || ''}_${opts.toDate || ''}`;
+  return downloadFile(blob, `hisab-bazar-${tag}.csv`, csv);
 }
 
 export async function exportMonthSummaryImage(
@@ -563,5 +609,5 @@ export async function exportMonthSummaryImage(
     ? `Hisab (${formatBengaliMonthYear(monthKey, lang)})\nIncome: ${formatTaka(summary.totalIncome, { lang })}\nExpense: ${formatTaka(summary.totalExpense, { lang })}\nSavings: ${formatTaka(summary.netSavings, { lang })}\nNo-Spend Days: ${summary.noSpendDaysCount}`
     : `হিসাব (${formatBengaliMonthYear(monthKey, lang)})\nমোট আয়: ${formatTaka(summary.totalIncome, { lang })}\nমোট খরচ: ${formatTaka(summary.totalExpense, { lang })}\nসঞ্চয়: ${formatTaka(summary.netSavings, { lang })}\nখরচ ছাড়া দিন: ${formatDigits(summary.noSpendDaysCount, lang)}`;
 
-  return deliverFileOrFallback(blob, `hisab-summary-${monthKey}.png`, summaryText);
+  return downloadFile(blob, `hisab-summary-${monthKey}.png`, summaryText);
 }

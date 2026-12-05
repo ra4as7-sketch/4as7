@@ -11,6 +11,7 @@ import {
 import {
   CashAccountId,
   CategoryGroupId,
+  EstimatedExpenseItem,
   ExpenseCategory,
   HisabData,
   UpcomingItem,
@@ -32,7 +33,9 @@ import {
 import { AccountSelector } from './AccountSelector';
 import { CategoryIcon } from './CategoryIcon';
 import { CategoryPicker } from './CategoryPicker';
+import { EstimatedUpcomingSection } from './EstimatedUpcomingSection';
 
+type UpcomingPart = 'fixed' | 'estimated';
 type UpcomingTabView = 'pending' | 'paid';
 
 interface UpcomingViewProps {
@@ -56,6 +59,26 @@ interface UpcomingViewProps {
   ) => void;
   onDeleteUpcoming: (id: string) => void;
   onDeleteRecurringTemplate: (id: string) => void;
+  onSaveEstimated: (
+    item: Omit<EstimatedExpenseItem, 'id' | 'createdAt' | 'completed'>,
+    editId?: string,
+    paidUpdates?: {
+      actualAmount?: number;
+      paidDate?: string;
+      paidAccount?: CashAccountId;
+    }
+  ) => void;
+  onToggleEstimatedComplete: (
+    id: string,
+    params?: {
+      account?: CashAccountId;
+      actualAmount?: number;
+      date?: string;
+    }
+  ) => void;
+  onDeleteEstimated: (id: string) => void;
+  onMoveEstimatedToNextMonth: (ids: string[], targetMonthKey: string) => void;
+  onCopyEstimatedFromMonth: (sourceMonthKey: string, targetMonthKey: string) => void;
   onCreateCustomCategory?: (input: {
     nameBn: string;
     nameEn: string;
@@ -78,6 +101,11 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
   onToggleComplete,
   onDeleteUpcoming,
   onDeleteRecurringTemplate,
+  onSaveEstimated,
+  onToggleEstimatedComplete,
+  onDeleteEstimated,
+  onMoveEstimatedToNextMonth,
+  onCopyEstimatedFromMonth,
   onCreateCustomCategory,
 }) => {
   const lang = data.settings.language;
@@ -85,6 +113,7 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
   const currentMonth = getCurrentMonthKey();
   const today = getTodayISO();
 
+  const [upcomingPart, setUpcomingPart] = useState<UpcomingPart>('fixed');
   const [activeSubTab, setActiveSubTab] = useState<UpcomingTabView>('pending');
 
   const balances = useMemo(() => computeAccountBalances(data), [data]);
@@ -400,6 +429,52 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
 
   return (
     <div className="space-y-4">
+      {/* Top Two-Part Switcher: নির্ধারিত খরচ | সম্ভাব্য খরচ */}
+      <div
+        role="tablist"
+        aria-label={isEn ? 'Upcoming expense modes' : 'আপকামিং খরচের ধরন'}
+        className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-slate-200/80 dark:bg-[#131A22] border border-slate-200 dark:border-slate-800"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={upcomingPart === 'fixed'}
+          onClick={() => setUpcomingPart('fixed')}
+          className={`min-h-[44px] px-3 rounded-xl text-xs sm:text-sm font-bold transition-colors whitespace-nowrap ${
+            upcomingPart === 'fixed'
+              ? 'bg-teal-700 text-white shadow-xs'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+          }`}
+        >
+          {isEn ? 'Fixed Bills' : 'নির্ধারিত খরচ'}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={upcomingPart === 'estimated'}
+          onClick={() => setUpcomingPart('estimated')}
+          className={`min-h-[44px] px-3 rounded-xl text-xs sm:text-sm font-bold transition-colors whitespace-nowrap ${
+            upcomingPart === 'estimated'
+              ? 'bg-teal-700 text-white shadow-xs'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+          }`}
+        >
+          {isEn ? 'Estimated Plan' : 'সম্ভাব্য খরচ'}
+        </button>
+      </div>
+
+      {upcomingPart === 'estimated' ? (
+        <EstimatedUpcomingSection
+          data={data}
+          onSaveEstimated={onSaveEstimated}
+          onToggleEstimatedComplete={onToggleEstimatedComplete}
+          onDeleteEstimated={onDeleteEstimated}
+          onMoveEstimatedToNextMonth={onMoveEstimatedToNextMonth}
+          onCopyEstimatedFromMonth={onCopyEstimatedFromMonth}
+          onCreateCustomCategory={onCreateCustomCategory}
+        />
+      ) : (
+        <>
       {/* Top Month & Summary Card */}
       <section className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-3">
         <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
@@ -1261,6 +1336,8 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
             </form>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

@@ -42,6 +42,7 @@ import {
   CASH_ACCOUNTS,
   computeAccountBalances,
   computeLoanTotals,
+  computeMonthBudgetProgress,
   computeNoSpendStats,
   computeUnsettledLoanDebtsTotal,
   daysBetween,
@@ -59,9 +60,7 @@ import {
   getMonthKeyFromDate,
   getNextMonthKey,
   getPrevMonthKey,
-  getRemainingDaysInMonth,
   getTodayISO,
-  normalizeCategoryId,
   parseNumericInput,
 } from '../utils/bengali';
 import {
@@ -163,6 +162,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const isEn = lang === 'en';
   const today = getTodayISO();
   const currentMonth = getCurrentMonthKey();
+  const nextMonth = getNextMonthKey(currentMonth);
   const isCurrentMonth = selectedMonth === currentMonth;
   const countExpensesInBudget = Boolean(data.settings.countExpensesInBudget);
 
@@ -293,27 +293,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
     [data.expenses, selectedMonth]
   );
 
-  const totalExtraIncome = useMemo(
-    () => monthIncomes.reduce((sum, i) => sum + i.amount, 0),
-    [monthIncomes]
-  );
-
-  const totalBudget = countExpensesInBudget
-    ? monthRecord.budget + totalExtraIncome
-    : monthRecord.budget;
   const totalSpent = useMemo(
     () => monthExpenses.reduce((sum, e) => sum + e.amount, 0),
     [monthExpenses]
   );
-  const budgetRemaining = totalBudget - totalSpent;
-  const spentPercent = totalBudget > 0 ? (totalSpent / totalBudget) * 100 : totalSpent > 0 ? 100 : 0;
 
-  // Daily spending guidance is calculated from Total Available Balance (excluding Loan) ÷ remaining days of the month
-  const remainingDays = getRemainingDaysInMonth(selectedMonth, today);
-  const dailyMaxAllowed =
-    isCurrentMonth && totalAccountBalance > 0
-      ? Math.floor(totalAccountBalance / Math.max(1, remainingDays))
-      : 0;
+  const budgetProgress = useMemo(
+    () => computeMonthBudgetProgress(data, selectedMonth),
+    [data, selectedMonth]
+  );
 
   const pendingUpcomingTotal = useMemo(
     () =>
@@ -326,27 +314,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
         .reduce((sum, u) => sum + u.amount, 0),
     [data.upcoming, selectedMonth, isCurrentMonth]
   );
-
-  const spentByCategory = useMemo(() => {
-    const map: Record<string, number> = {};
-    for (const exp of monthExpenses) {
-      const cid = normalizeCategoryId(exp.category);
-      map[cid] = (map[cid] || 0) + exp.amount;
-    }
-    return map;
-  }, [monthExpenses]);
-
-  const categoryAlerts = useMemo(() => {
-    const keys = new Set<string>([...budgetCatIds, ...Object.keys(monthRecord.categoryBudgets)]);
-    return Array.from(keys)
-      .map((cat) => {
-        const limit = monthRecord.categoryBudgets[cat] || 0;
-        const spent = spentByCategory[cat] || 0;
-        const pct = limit > 0 ? (spent / limit) * 100 : 0;
-        return { cat, limit, spent, pct };
-      })
-      .filter((item) => item.limit > 0);
-  }, [budgetCatIds, monthRecord.categoryBudgets, spentByCategory]);
 
   const debtTotals = useMemo(() => {
     const netByFriend: Record<string, number> = {};
@@ -396,15 +363,20 @@ export const HomeView: React.FC<HomeViewProps> = ({
     (data.loans?.length || 0) === 0 &&
     totalAccountBalance === 0;
 
-  const openBudgetEditor = () => {
-    setBudgetInput(monthRecord.budget > 0 ? String(monthRecord.budget) : '');
+  const loadBudgetEditorForMonth = (targetMonth: string) => {
+    const rec = data.months[targetMonth] || { budget: 0, categoryBudgets: {} };
+    setBudgetInput(rec.budget > 0 ? String(rec.budget) : '');
     const nextCats: Record<string, string> = {};
     for (const cat of budgetCatIds) {
-      const v = monthRecord.categoryBudgets[cat] || 0;
+      const v = rec.categoryBudgets[cat] || 0;
       nextCats[cat] = v > 0 ? String(v) : '';
     }
     setCatInputs(nextCats);
     setBudgetError('');
+  };
+
+  const openBudgetEditor = () => {
+    loadBudgetEditorForMonth(selectedMonth);
     setShowBudgetModal(true);
   };
 
@@ -589,7 +561,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             type="button"
             onClick={() => onChangeMonth(getNextMonthKey(selectedMonth))}
             aria-label={isEn ? 'Next month' : 'পরের মাস'}
-            disabled={selectedMonth >= currentMonth}
+            disabled={selectedMonth >= nextMonth}
             className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 disabled:pointer-events-none"
           >
             <ChevronRight className="w-4 h-4" />
@@ -761,30 +733,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
             })}
           </div>
 
-          {/* Daily Limit based on Total Available Balance (Excl. Loan) */}
-          {isCurrentMonth && (
-            <div className="rounded-xl bg-teal-700/8 dark:bg-teal-500/12 border border-teal-700/15 dark:border-teal-500/20 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
-              {totalAccountBalance <= 0 ? (
-                <p className="text-sm font-semibold text-red-700 dark:text-red-300 tabular-nums">
-                  {isEn
-                    ? `You can spend up to ${formatTaka(0, { lang })} today (no available balance)`
-                    : `আজ সর্বোচ্চ ${formatTaka(0, { lang })} খরচ করতে পারবেন (ব্যালেন্স শেষ)`}
-                </p>
-              ) : (
-                <p className="text-sm font-semibold text-teal-900 dark:text-teal-200 tabular-nums">
-                  {isEn
-                    ? `You can spend up to ${formatTaka(dailyMaxAllowed, { lang })} today`
-                    : `আজ সর্বোচ্চ ${formatTaka(dailyMaxAllowed, { lang })} খরচ করতে পারবেন`}
-                </p>
-              )}
-              <span className="text-xs text-slate-600 dark:text-slate-400 whitespace-nowrap tabular-nums">
-                {isEn
-                  ? `${formatDigits(remainingDays, lang)} days left`
-                  : `বাকি ${formatDigits(remainingDays, lang)} দিন`}
-              </span>
-            </div>
-          )}
-
           {/* Monthly Spent, Upcoming & Unsettled Loan Debts Summary */}
           <div className="grid grid-cols-3 gap-2 sm:gap-2.5 pt-1 border-t border-slate-100 dark:border-slate-800">
             <div className="min-w-0">
@@ -953,21 +901,21 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </div>
           </section>
 
-          {/* Optional Budget vs Spent Card */}
+          {/* Monthly Budget Card Connected to Estimated Expenses */}
           <section className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <div>
+              <div className="min-w-0">
                 <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                  {isEn ? 'Budget vs Spent' : 'বাজেট বনাম খরচ'}
+                  {isEn ? 'Monthly Budget' : 'মাসিক বাজেট'} · {formatBengaliMonthYear(selectedMonth, lang)}
                 </h2>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                   {countExpensesInBudget
                     ? isEn
-                      ? 'Tracking expenses against budget'
-                      : 'বাজেট থেকে খরচ হিসাব হচ্ছে'
+                      ? 'Counting all daily expenses in this month'
+                      : 'সব দৈনিক খরচ বাজেটে ধরা হচ্ছে'
                     : isEn
-                      ? 'Target budget (expenses deduct from balance)'
-                      : 'মাসিক লক্ষ্য (খরচ ব্যালেন্স থেকে কাটা হয়)'}
+                      ? 'Counting ticked estimated expenses only'
+                      : 'শুধু টিক দেওয়া সম্ভাব্য খরচ হিসাব হচ্ছে'}
                 </p>
               </div>
               <button
@@ -976,63 +924,156 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F14] flex items-center gap-1 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
               >
                 <SlidersHorizontal className="w-3.5 h-3.5" />
-                <span>{isEn ? 'Set' : 'সেট'}</span>
+                <span>{budgetProgress.budget > 0 ? (isEn ? 'Edit' : 'পরিবর্তন') : isEn ? 'Set' : 'সেট'}</span>
               </button>
             </div>
 
-            {totalBudget === 0 ? (
-              <p className="text-xs text-slate-500 dark:text-slate-400 py-1">
-                {isEn
-                  ? 'Set a monthly target budget to compare your spending progress.'
-                  : 'খরচের সাথে তুলনা করতে মাসের একটি লক্ষ্য বাজেট সেট করুন।'}
-              </p>
+            {budgetProgress.budget === 0 ? (
+              <div className="space-y-2 py-1">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {isEn
+                    ? 'Set a monthly budget to track estimated plans and actual spending.'
+                    : 'সম্ভাব্য ও আসল খরচের সাথে তুলনা করতে এই মাসের বাজেট সেট করুন।'}
+                </p>
+                {(budgetProgress.estimatedTotal > 0 || budgetProgress.actualSpent > 0) && (
+                  <div className="flex flex-wrap items-center gap-3 text-xs tabular-nums">
+                    <span className="text-slate-600 dark:text-slate-400">
+                      {isEn ? 'Estimated:' : 'সম্ভাব্য মোট:'}{' '}
+                      <strong className="text-slate-900 dark:text-slate-100">
+                        {formatTaka(budgetProgress.estimatedTotal, { lang })}
+                      </strong>
+                    </span>
+                    <span className="text-slate-600 dark:text-slate-400">
+                      {isEn ? 'Actual:' : 'আসল খরচ:'}{' '}
+                      <strong className="text-teal-700 dark:text-teal-400">
+                        {formatTaka(budgetProgress.actualSpent, { lang })}
+                      </strong>
+                    </span>
+                  </div>
+                )}
+              </div>
             ) : (
-              <div className="space-y-2">
-                <div className="flex items-baseline justify-between text-xs tabular-nums">
-                  <span className="text-slate-600 dark:text-slate-400">
-                    {isEn ? 'Spent: ' : 'খরচ: '}
-                    <strong className="text-slate-900 dark:text-slate-100">
-                      {formatTaka(totalSpent, { lang })}
-                    </strong>
-                  </span>
-                  <span className="text-slate-600 dark:text-slate-400">
-                    {isEn ? 'Target: ' : 'লক্ষ্য: '}
-                    <strong className="text-slate-900 dark:text-slate-100">
-                      {formatTaka(totalBudget, { lang })}
-                    </strong>
-                  </span>
-                </div>
-
-                <div className="h-2.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all duration-300 ${
-                      spentPercent > 100
-                        ? 'bg-red-600 dark:bg-red-500'
-                        : spentPercent >= 80
-                          ? 'bg-amber-500'
-                          : 'bg-teal-700 dark:bg-teal-500'
-                    }`}
-                    style={{ width: `${Math.min(100, Math.max(0, spentPercent))}%` }}
-                  />
-                </div>
-
-                <div className="flex items-center justify-between text-xs tabular-nums">
-                  <span className="text-slate-500 dark:text-slate-400">
-                    {formatPercent(spentPercent, lang)} {isEn ? 'of target' : 'খরচ হয়েছে'}
-                  </span>
-                  {countExpensesInBudget && (
-                    <span
-                      className={`font-semibold ${
-                        budgetRemaining < 0
+              <div className="space-y-2.5">
+                <div className="grid grid-cols-2 gap-2 text-xs tabular-nums">
+                  <div className="p-2 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-100 dark:border-slate-800">
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {isEn ? 'Budget' : 'বাজেট'}
+                    </p>
+                    <p className="font-bold text-slate-900 dark:text-slate-100 mt-0.5">
+                      {formatTaka(budgetProgress.budget, { lang })}
+                    </p>
+                  </div>
+                  <div className="p-2 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-100 dark:border-slate-800">
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {isEn ? 'Estimated Total' : 'সম্ভাব্য মোট'}
+                    </p>
+                    <p
+                      className={`font-bold mt-0.5 ${
+                        budgetProgress.estimatedOverBudget > 0
+                          ? 'text-amber-700 dark:text-amber-400'
+                          : 'text-slate-900 dark:text-slate-100'
+                      }`}
+                    >
+                      {formatTaka(budgetProgress.estimatedTotal, { lang })}
+                    </p>
+                  </div>
+                  <div className="p-2 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-100 dark:border-slate-800">
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {isEn ? 'Actual Spent' : 'আসল খরচ'}
+                    </p>
+                    <p
+                      className={`font-bold mt-0.5 ${
+                        budgetProgress.actualOverBudget > 0
                           ? 'text-red-600 dark:text-red-400'
                           : 'text-teal-700 dark:text-teal-400'
                       }`}
                     >
-                      {isEn ? 'Remaining: ' : 'বাকি: '}
-                      {formatTaka(budgetRemaining, { lang })}
+                      {formatTaka(budgetProgress.actualSpent, { lang })}
+                    </p>
+                  </div>
+                  <div className="p-2 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-100 dark:border-slate-800">
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {isEn ? 'Remaining Budget' : 'বাকি বাজেট'}
+                    </p>
+                    <p
+                      className={`font-bold mt-0.5 ${
+                        budgetProgress.remainingBudget < 0
+                          ? 'text-red-600 dark:text-red-400'
+                          : 'text-emerald-600 dark:text-emerald-400'
+                      }`}
+                    >
+                      {formatTaka(budgetProgress.remainingBudget, { lang })}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Progress Bar for Actual Spent with Vertical Marker for Estimated */}
+                <div className="pt-1 pb-0.5">
+                  <div className="relative h-3 w-full">
+                    <div className="h-3 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all duration-300 ${
+                          budgetProgress.actualPercent > 100
+                            ? 'bg-red-600 dark:bg-red-500'
+                            : budgetProgress.actualPercent >= 80
+                              ? 'bg-amber-500'
+                              : 'bg-teal-700 dark:bg-teal-500'
+                        }`}
+                        style={{
+                          width: `${Math.min(100, Math.max(0, budgetProgress.actualPercent))}%`,
+                        }}
+                      />
+                    </div>
+                    {budgetProgress.estimatedTotal > 0 && (
+                      <div
+                        title={
+                          isEn
+                            ? `Estimated: ${formatTaka(budgetProgress.estimatedTotal, { lang })}`
+                            : `সম্ভাব্য মোট: ${formatTaka(budgetProgress.estimatedTotal, { lang })}`
+                        }
+                        style={{
+                          left: `calc(${Math.min(99, Math.max(1, budgetProgress.estimatedPercent))}% - 1px)`,
+                        }}
+                        className="absolute -top-1 w-[2.5px] h-5 rounded-full bg-amber-600 dark:bg-amber-400 ring-1 ring-white dark:ring-[#131A22]"
+                      />
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                  <span>
+                    {isEn ? 'Actual:' : 'আসল:'} {formatPercent(budgetProgress.actualPercent, lang)}
+                  </span>
+                  {budgetProgress.estimatedTotal > 0 && (
+                    <span className="inline-flex items-center gap-1">
+                      <span className="inline-block w-0.5 h-3 bg-amber-600 dark:bg-amber-400 rounded-full" />
+                      {isEn ? 'Est. marker:' : 'সম্ভাব্য চিহ্ন:'}{' '}
+                      {formatPercent(budgetProgress.estimatedPercent, lang)}
                     </span>
                   )}
                 </div>
+
+                {budgetProgress.estimatedOverBudget > 0 && (
+                  <p className="text-xs font-semibold text-amber-800 dark:text-amber-300 bg-amber-500/12 border border-amber-500/25 rounded-xl px-3 py-1.5 flex items-center gap-1.5 tabular-nums">
+                    <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                    <span>
+                      {isEn
+                        ? `Estimated expenses exceed budget by ${formatTaka(budgetProgress.estimatedOverBudget, { lang })}`
+                        : `সম্ভাব্য খরচ বাজেটের চেয়ে ${formatTaka(budgetProgress.estimatedOverBudget, { lang })} বেশি`}
+                    </span>
+                  </p>
+                )}
+
+                {budgetProgress.actualOverBudget > 0 && (
+                  <p className="text-xs font-semibold text-red-700 dark:text-red-300 bg-red-500/12 border border-red-500/25 rounded-xl px-3 py-1.5 flex items-center gap-1.5 tabular-nums">
+                    <AlertTriangle className="w-3.5 h-3.5 text-red-600 dark:text-red-400 shrink-0" />
+                    <span>
+                      {isEn
+                        ? `Budget exceeded by ${formatTaka(budgetProgress.actualOverBudget, { lang })}`
+                        : `বাজেট ছাড়িয়ে গেছে ${formatTaka(budgetProgress.actualOverBudget, { lang })}`}
+                    </span>
+                  </p>
+                )}
               </div>
             )}
           </section>
@@ -1162,11 +1203,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
       </div>
 
       {/* Category Budgets (if limits configured) */}
-      {categoryAlerts.length > 0 && (
+      {budgetProgress.categoryProgressList.length > 0 && (
         <section className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-4 space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-              {isEn ? 'Category Limits' : 'ক্যাটাগরি বাজেট সীমা'}
+              {isEn ? 'Category Budgets' : 'ক্যাটাগরি বাজেট সীমা'}
             </h2>
             <button
               type="button"
@@ -1177,53 +1218,91 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </button>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {categoryAlerts.map(({ cat, limit, spent, pct }) => {
-              const isOver = pct > 100;
-              const isWarn = !isOver && pct >= 80;
-              return (
-                <div key={cat} className="space-y-1.5 p-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800">
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <CategoryIcon
-                        categoryId={cat}
-                        customCategories={data.customCategories}
-                        className="w-3.5 h-3.5 shrink-0"
-                      />
-                      <span className="font-semibold text-slate-800 dark:text-slate-200 truncate">
-                        {getCategoryLabel(cat, lang, data.customCategories)}
+            {budgetProgress.categoryProgressList.map(
+              ({ categoryId, limit, estimated, actual, percent, estimatedPercent }) => {
+                const isOver = percent > 100;
+                const isWarn = !isOver && percent >= 80;
+                const estOver = estimated > limit;
+                return (
+                  <div
+                    key={categoryId}
+                    className="space-y-1.5 p-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <CategoryIcon
+                          categoryId={categoryId}
+                          customCategories={data.customCategories}
+                          className="w-3.5 h-3.5 shrink-0"
+                        />
+                        <span className="font-semibold text-slate-800 dark:text-slate-200 truncate">
+                          {getCategoryLabel(categoryId, lang, data.customCategories)}
+                        </span>
+                        {isOver && (
+                          <span className="inline-flex items-center gap-1 text-red-600 dark:text-red-400 font-semibold whitespace-nowrap">
+                            <AlertTriangle className="w-3.5 h-3.5" />
+                            {isEn ? 'Exceeded' : 'অতিক্রম'}
+                          </span>
+                        )}
+                        {isWarn && (
+                          <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400 font-semibold whitespace-nowrap">
+                            <AlertTriangle className="w-3.5 h-3.5" />
+                            {formatPercent(percent, lang)}
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-slate-600 dark:text-slate-400 tabular-nums whitespace-nowrap">
+                        {formatTaka(actual, { lang })} / {formatTaka(limit, { lang })}
                       </span>
-                      {isOver && (
-                        <span className="inline-flex items-center gap-1 text-red-600 dark:text-red-400 font-semibold whitespace-nowrap">
-                          <AlertTriangle className="w-3.5 h-3.5" />
-                          {isEn ? 'Over' : 'অতিক্রম'}
-                        </span>
-                      )}
-                      {isWarn && (
-                        <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400 font-semibold whitespace-nowrap">
-                          <AlertTriangle className="w-3.5 h-3.5" />
-                          {formatPercent(pct, lang)}
-                        </span>
+                    </div>
+
+                    <div className="relative h-2 w-full">
+                      <div className="h-2 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                        <div
+                          className={`h-full rounded-full ${
+                            isOver
+                              ? 'bg-red-600 dark:bg-red-500'
+                              : isWarn
+                                ? 'bg-amber-500'
+                                : 'bg-teal-700 dark:bg-teal-500'
+                          }`}
+                          style={{ width: `${Math.min(100, percent)}%` }}
+                        />
+                      </div>
+                      {estimated > 0 && (
+                        <div
+                          style={{
+                            left: `calc(${Math.min(99, Math.max(1, estimatedPercent))}% - 1px)`,
+                          }}
+                          className="absolute -top-0.5 w-[2px] h-3 rounded-full bg-amber-600 dark:bg-amber-400"
+                        />
                       )}
                     </div>
-                    <span className="text-slate-600 dark:text-slate-400 tabular-nums whitespace-nowrap">
-                      {formatTaka(spent, { lang })} / {formatTaka(limit, { lang })}
-                    </span>
+
+                    <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                      <span>
+                        {isEn ? 'Est:' : 'সম্ভাব্য:'}{' '}
+                        <strong
+                          className={
+                            estOver
+                              ? 'text-amber-700 dark:text-amber-400'
+                              : 'text-slate-700 dark:text-slate-300'
+                          }
+                        >
+                          {formatTaka(estimated, { lang })}
+                        </strong>
+                      </span>
+                      <span>
+                        {isEn ? 'Actual:' : 'আসল:'}{' '}
+                        <strong className="text-slate-800 dark:text-slate-200">
+                          {formatTaka(actual, { lang })}
+                        </strong>
+                      </span>
+                    </div>
                   </div>
-                  <div className="h-2 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
-                    <div
-                      className={`h-full rounded-full ${
-                        isOver
-                          ? 'bg-red-600 dark:bg-red-500'
-                          : isWarn
-                            ? 'bg-amber-500'
-                            : 'bg-teal-700 dark:bg-teal-500'
-                      }`}
-                      style={{ width: `${Math.min(100, pct)}%` }}
-                    />
-                  </div>
-                </div>
-              );
-            })}
+                );
+              }
+            )}
           </div>
         </section>
       )}
@@ -1333,9 +1412,41 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </div>
 
             <form onSubmit={handleSaveBudget} className="space-y-4">
+              {/* Quick switch between Current Month & Next Month inside Budget Modal */}
+              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onChangeMonth(currentMonth);
+                    loadBudgetEditorForMonth(currentMonth);
+                  }}
+                  className={`min-h-[36px] rounded-lg text-xs font-semibold transition-colors ${
+                    selectedMonth === currentMonth
+                      ? 'bg-teal-700 text-white'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {isEn ? 'This Month' : 'চলতি মাস'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onChangeMonth(nextMonth);
+                    loadBudgetEditorForMonth(nextMonth);
+                  }}
+                  className={`min-h-[36px] rounded-lg text-xs font-semibold transition-colors ${
+                    selectedMonth === nextMonth
+                      ? 'bg-teal-700 text-white'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {isEn ? 'Next Month' : 'আগামী মাস'}
+                </button>
+              </div>
+
               <div>
                 <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
-                  {isEn ? 'Monthly Target Budget (৳)' : 'মাসিক লক্ষ্য বাজেট (৳)'}
+                  {isEn ? 'Monthly Total Budget (৳)' : 'মাসিক মোট বাজেট (৳)'}
                 </label>
                 <input
                   type="text"
@@ -1349,6 +1460,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   }}
                   className="w-full min-h-[48px] px-3.5 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-lg font-bold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600 tabular-nums"
                 />
+                {budgetProgress.estimatedTotal > 0 && (
+                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                    {isEn
+                      ? `Planned estimated total: ${formatTaka(budgetProgress.estimatedTotal, { lang })}`
+                      : `সম্ভাব্য খরচের মোট পরিকল্পনা: ${formatTaka(budgetProgress.estimatedTotal, { lang })}`}
+                  </p>
+                )}
               </div>
 
               <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
@@ -1356,24 +1474,33 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   {isEn ? 'Category Limits (optional)' : 'ক্যাটাগরি অনুযায়ী সীমা (ঐচ্ছিক)'}
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {budgetCatIds.map((cat) => (
-                    <div key={cat}>
-                      <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
-                        {getCategoryLabel(cat, lang, data.customCategories)} (৳)
-                      </label>
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        placeholder={isEn ? 'No limit' : 'সীমা নেই'}
-                        value={catInputs[cat] || ''}
-                        onChange={(e) => {
-                          setCatInputs((prev) => ({ ...prev, [cat]: e.target.value }));
-                          setBudgetError('');
-                        }}
-                        className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600 tabular-nums"
-                      />
-                    </div>
-                  ))}
+                  {budgetCatIds.map((cat) => {
+                    const catStats = budgetProgress.byCategory[cat];
+                    return (
+                      <div key={cat}>
+                        <label className="block text-xs text-slate-500 dark:text-slate-400 mb-1">
+                          {getCategoryLabel(cat, lang, data.customCategories)} (৳)
+                        </label>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          placeholder={isEn ? 'No limit' : 'সীমা নেই'}
+                          value={catInputs[cat] || ''}
+                          onChange={(e) => {
+                            setCatInputs((prev) => ({ ...prev, [cat]: e.target.value }));
+                            setBudgetError('');
+                          }}
+                          className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600 tabular-nums"
+                        />
+                        {catStats && (catStats.estimated > 0 || catStats.actual > 0) && (
+                          <p className="mt-0.5 text-[10px] text-slate-400 dark:text-slate-500 tabular-nums">
+                            {isEn ? 'Est' : 'সম্ভাব্য'} {formatTaka(catStats.estimated, { lang })} ·{' '}
+                            {isEn ? 'Act' : 'আসল'} {formatTaka(catStats.actual, { lang })}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
 

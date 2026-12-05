@@ -17,6 +17,7 @@ import {
   CategoryGroupId,
   CustomCategory,
   DebtTransaction,
+  EstimatedExpenseItem,
   ExpenseCategory,
   ExpenseEntry,
   ExpenseTemplate,
@@ -76,6 +77,7 @@ import { DebtsView } from './components/DebtsView';
 import { ReportsView } from './components/ReportsView';
 import { AccountsView } from './components/AccountsView';
 import { SavingsView } from './components/SavingsView';
+import { PdfReportKind, PdfReportModal } from './components/PdfReportModal';
 
 export default function App() {
   const [{ data: initialData, isBrandNew }] = useState(() => loadInitialDataSync());
@@ -95,6 +97,10 @@ export default function App() {
     useState<ExpensesNavigationFilters | null>(null);
   const [isKeyboardOpen, setIsKeyboardOpen] = useState(false);
   const [hasOpenModal, setHasOpenModal] = useState(false);
+  const [pdfReportState, setPdfReportState] = useState<{
+    open: boolean;
+    kind: PdfReportKind;
+  }>({ open: false, kind: 'monthly' });
 
   const [toast, setToast] = useState<{ msg: string; onUndo?: () => void } | null>(null);
 
@@ -103,15 +109,25 @@ export default function App() {
   const wasBackgroundLockedRef = useRef<boolean>(false);
   const tabHistoryRef = useRef<TabId[]>(['home']);
   const activeTabRef = useRef<TabId>('home');
-  const overlaysRef = useRef({ moreMenuOpen: false, expenseSheetOpen: false, searchOpen: false });
+  const overlaysRef = useRef({
+    moreMenuOpen: false,
+    expenseSheetOpen: false,
+    searchOpen: false,
+    pdfReportOpen: false,
+  });
 
   useEffect(() => {
     activeTabRef.current = activeTab;
   }, [activeTab]);
 
   useEffect(() => {
-    overlaysRef.current = { moreMenuOpen, expenseSheetOpen, searchOpen };
-  }, [moreMenuOpen, expenseSheetOpen, searchOpen]);
+    overlaysRef.current = {
+      moreMenuOpen,
+      expenseSheetOpen,
+      searchOpen,
+      pdfReportOpen: pdfReportState.open,
+    };
+  }, [moreMenuOpen, expenseSheetOpen, searchOpen, pdfReportState.open]);
 
   const lang = data.settings.language;
   const isEn = lang === 'en';
@@ -723,6 +739,20 @@ export default function App() {
                 : u
             )
           : prev.upcoming;
+        const nextEstimated = editId
+          ? (prev.estimatedExpenses || []).map((est) =>
+              est.linkedExpenseId === editId
+                ? {
+                    ...est,
+                    completed: false,
+                    actualAmount: undefined,
+                    paidDate: undefined,
+                    paidAccount: undefined,
+                    linkedExpenseId: undefined,
+                  }
+                : est
+            )
+          : prev.estimatedExpenses || [];
 
         return {
           ...prev,
@@ -731,6 +761,7 @@ export default function App() {
           expenses: nextExpenses,
           loans: nextLoans,
           upcoming: nextUpcoming,
+          estimatedExpenses: nextEstimated,
           settings: {
             ...prev.settings,
             onboardingDismissed: true,
@@ -757,6 +788,7 @@ export default function App() {
       let nextRepayments = [...(prev.loanRepayments || [])];
       let nextDebtTxs = [...prev.debtTransactions];
       let nextUpcoming = [...prev.upcoming];
+      let nextEstimated = [...(prev.estimatedExpenses || [])];
       let nextExpenses = editId
         ? prev.expenses.map((e) =>
             e.id === editId
@@ -771,6 +803,7 @@ export default function App() {
                     ? existingExp.linkedLoanId
                     : undefined,
                   linkedUpcomingId: existingExp?.linkedUpcomingId,
+                  linkedEstimatedId: existingExp?.linkedEstimatedId,
                   linkedBazarTripId: existingExp?.linkedBazarTripId,
                   isBazarWriteoff: existingExp?.isBazarWriteoff,
                 }
@@ -795,6 +828,20 @@ export default function App() {
                 category: entry.category,
               }
             : u
+        );
+      }
+      if (editId && existingExp?.linkedEstimatedId) {
+        nextEstimated = nextEstimated.map((est) =>
+          est.id === existingExp.linkedEstimatedId || est.linkedExpenseId === editId
+            ? {
+                ...est,
+                actualAmount: entry.amount,
+                paidDate: entry.date,
+                paidAccount:
+                  entry.account !== 'loan' ? entry.account : est.paidAccount,
+                category: entry.category,
+              }
+            : est
         );
       }
       let linkedLoanId = existingExp?.linkedLoanId;
@@ -911,6 +958,7 @@ export default function App() {
         expenses: nextExpenses,
         debtTransactions: nextDebtTxs,
         upcoming: nextUpcoming,
+        estimatedExpenses: nextEstimated,
         expenseTemplates: nextTemplates,
         settings: {
           ...prev.settings,
@@ -939,6 +987,7 @@ export default function App() {
         !deletedExp.linkedLoanId &&
         !deletedExp.linkedLoanRepaymentId &&
         !deletedExp.linkedUpcomingId &&
+        !deletedExp.linkedEstimatedId &&
         !deletedExp.linkedBazarTripId &&
         !deletedExp.isBazarWriteoff
     );
@@ -949,6 +998,7 @@ export default function App() {
       const linkedSettlementId = targetExp?.linkedDebtSettlementId;
       const linkedRepayId = targetExp?.linkedLoanRepaymentId;
       const linkedUpcomingId = targetExp?.linkedUpcomingId;
+      const linkedEstimatedId = targetExp?.linkedEstimatedId;
       const autoLoanIds = new Set(
         (prev.loans || []).filter((l) => l.linkedExpenseId === id).map((l) => l.id)
       );
@@ -1002,11 +1052,25 @@ export default function App() {
           : u
       );
 
+      const nextEstimated = (prev.estimatedExpenses || []).map((est) =>
+        est.id === linkedEstimatedId || est.linkedExpenseId === id
+          ? {
+              ...est,
+              completed: false,
+              actualAmount: undefined,
+              paidDate: undefined,
+              paidAccount: undefined,
+              linkedExpenseId: undefined,
+            }
+          : est
+      );
+
       return {
         ...prev,
         expenses: nextExpenses,
         debtTransactions: nextDebtTxs,
         upcoming: nextUpcoming,
+        estimatedExpenses: nextEstimated,
         loans: (prev.loans || []).filter((l) => l.linkedExpenseId !== id),
         loanRepayments: (prev.loanRepayments || []).filter(
           (r) =>
@@ -1493,6 +1557,284 @@ export default function App() {
       recurringTemplates: prev.recurringTemplates.filter((t) => t.id !== id),
     }));
     notify(isEn ? 'Monthly recurring stopped' : 'মাসিক পুনরাবৃত্তি বন্ধ হয়েছে');
+  };
+
+  // =========================================================================
+  // ESTIMATED UPCOMING EXPENSES ("সম্ভাব্য খরচ") HANDLERS
+  // =========================================================================
+  const handleSaveEstimatedExpense = (
+    item: Omit<EstimatedExpenseItem, 'id' | 'createdAt' | 'completed'>,
+    editId?: string,
+    paidUpdates?: {
+      actualAmount?: number;
+      paidDate?: string;
+      paidAccount?: CashAccountId;
+    }
+  ) => {
+    updateData((prev) => {
+      const now = Date.now();
+      const list = prev.estimatedExpenses || [];
+      const existing = editId ? list.find((e) => e.id === editId) : undefined;
+
+      if (editId && existing) {
+        const updatedActualAmt =
+          existing.completed && paidUpdates?.actualAmount !== undefined
+            ? Math.round(paidUpdates.actualAmount * 100) / 100
+            : existing.actualAmount;
+        const updatedPaidDate =
+          existing.completed && paidUpdates?.paidDate
+            ? paidUpdates.paidDate
+            : existing.paidDate;
+        const updatedPaidAcc =
+          existing.completed && paidUpdates?.paidAccount
+            ? paidUpdates.paidAccount
+            : existing.paidAccount;
+
+        const updatedItem: EstimatedExpenseItem = {
+          ...existing,
+          ...item,
+          id: editId,
+          completed: existing.completed,
+          createdAt: existing.createdAt,
+          actualAmount: updatedActualAmt,
+          paidDate: updatedPaidDate,
+          paidAccount: updatedPaidAcc,
+        };
+
+        const noteText = updatedItem.note?.trim()
+          ? `${updatedItem.name} (${updatedItem.note.trim()})`
+          : updatedItem.name;
+
+        const nextExpenses = existing.completed
+          ? prev.expenses.map((e) =>
+              e.id === existing.linkedExpenseId || e.linkedEstimatedId === editId
+                ? {
+                    ...e,
+                    amount: updatedActualAmt ?? updatedItem.estimatedAmount,
+                    category: updatedItem.category,
+                    account: updatedPaidAcc || e.account,
+                    date: updatedPaidDate || e.date,
+                    note: noteText,
+                  }
+                : e
+            )
+          : prev.expenses;
+
+        return {
+          ...prev,
+          estimatedExpenses: list.map((e) => (e.id === editId ? updatedItem : e)),
+          expenses: nextExpenses,
+        };
+      }
+
+      const newItem: EstimatedExpenseItem = {
+        ...item,
+        id: generateId(),
+        completed: false,
+        createdAt: now,
+      };
+      return {
+        ...prev,
+        estimatedExpenses: [...list, newItem],
+        settings: { ...prev.settings, onboardingDismissed: true },
+      };
+    });
+    notify(
+      editId
+        ? isEn
+          ? 'Estimated expense updated'
+          : 'সম্ভাব্য খরচ আপডেট হয়েছে'
+        : isEn
+          ? 'Estimated expense added'
+          : 'সম্ভাব্য খরচ যোগ হয়েছে'
+    );
+  };
+
+  const handleToggleEstimatedComplete = (
+    id: string,
+    params?: {
+      account?: CashAccountId;
+      actualAmount?: number;
+      date?: string;
+    }
+  ) => {
+    const today = getTodayISO();
+    let msg = '';
+    updateData((prev) => {
+      const list = prev.estimatedExpenses || [];
+      const target = list.find((e) => e.id === id);
+      if (!target) return prev;
+
+      if (!target.completed) {
+        const usedAcc: CashAccountId =
+          params?.account || prev.settings.lastUsedAccount || 'cash';
+        const actualAmt =
+          Math.round((params?.actualAmount ?? target.estimatedAmount) * 100) / 100;
+        const paidDate = params?.date || today;
+        const now = Date.now();
+        const expenseId = generateId();
+        const expenseNote = target.note?.trim()
+          ? `${target.name} (${target.note.trim()})`
+          : target.name;
+
+        const newExpense: ExpenseEntry = {
+          id: expenseId,
+          amount: actualAmt,
+          category: target.category,
+          account: usedAcc,
+          date: paidDate,
+          note: expenseNote,
+          createdAt: now,
+          linkedEstimatedId: target.id,
+        };
+
+        msg = isEn
+          ? `${target.name} saved to daily expenses`
+          : `${target.name} দৈনিক খরচে যুক্ত হয়েছে`;
+
+        return {
+          ...prev,
+          expenses: [...prev.expenses, newExpense],
+          estimatedExpenses: list.map((e) =>
+            e.id === id
+              ? {
+                  ...e,
+                  completed: true,
+                  actualAmount: actualAmt,
+                  paidDate,
+                  paidAccount: usedAcc,
+                  linkedExpenseId: expenseId,
+                }
+              : e
+          ),
+          settings: {
+            ...prev.settings,
+            lastUsedAccount: usedAcc,
+          },
+        };
+      } else {
+        msg = isEn
+          ? 'Marked as unspent and balance restored'
+          : 'অপরিশোধিত অবস্থায় ফেরানো হয়েছে এবং ব্যালেন্স পুনরুদ্ধার হয়েছে';
+        const convId = target.linkedExpenseId;
+        return {
+          ...prev,
+          expenses: prev.expenses.filter(
+            (e) => e.linkedEstimatedId !== id && (!convId || e.id !== convId)
+          ),
+          estimatedExpenses: list.map((e) =>
+            e.id === id
+              ? {
+                  ...e,
+                  completed: false,
+                  actualAmount: undefined,
+                  paidDate: undefined,
+                  paidAccount: undefined,
+                  linkedExpenseId: undefined,
+                }
+              : e
+          ),
+        };
+      }
+    });
+    if (msg) notify(msg);
+  };
+
+  const handleDeleteEstimatedExpense = (id: string) => {
+    let wasCompleted = false;
+    updateData((prev) => {
+      const list = prev.estimatedExpenses || [];
+      const target = list.find((e) => e.id === id);
+      wasCompleted = Boolean(target?.completed);
+      const convId = target?.linkedExpenseId;
+      return {
+        ...prev,
+        estimatedExpenses: list.filter((e) => e.id !== id),
+        expenses: target?.completed
+          ? prev.expenses.filter(
+              (e) => e.linkedEstimatedId !== id && (!convId || e.id !== convId)
+            )
+          : prev.expenses,
+      };
+    });
+    notify(
+      wasCompleted
+        ? isEn
+          ? 'Estimated item and linked expense deleted'
+          : 'সম্ভাব্য খরচ ও যুক্ত দৈনিক খরচ মুছে ফেলা হয়েছে'
+        : isEn
+          ? 'Estimated item deleted'
+          : 'সম্ভাব্য খরচ মুছে ফেলা হয়েছে'
+    );
+  };
+
+  const handleMoveEstimatedToNextMonth = (ids: string[], targetMonthKey: string) => {
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    updateData((prev) => ({
+      ...prev,
+      estimatedExpenses: (prev.estimatedExpenses || []).map((e) =>
+        idSet.has(e.id) && !e.completed ? { ...e, monthKey: targetMonthKey } : e
+      ),
+    }));
+    notify(
+      isEn
+        ? `Moved ${ids.length} item(s) to ${targetMonthKey}`
+        : `${ids.length}টি খরচ পরের মাসে নেওয়া হয়েছে`
+    );
+  };
+
+  const handleCopyEstimatedFromMonth = (sourceMonthKey: string, targetMonthKey: string) => {
+    let addedCount = 0;
+    updateData((prev) => {
+      const list = prev.estimatedExpenses || [];
+      const sourceItems = list.filter((e) => e.monthKey === sourceMonthKey);
+      if (sourceItems.length === 0) return prev;
+      const existingSig = new Set(
+        list
+          .filter((e) => e.monthKey === targetMonthKey)
+          .map(
+            (e) =>
+              `${e.name.trim().toLowerCase()}::${normalizeCategoryId(e.category)}`
+          )
+      );
+      const now = Date.now();
+      const newItems: EstimatedExpenseItem[] = [];
+      sourceItems.forEach((src, idx) => {
+        const sig = `${src.name.trim().toLowerCase()}::${normalizeCategoryId(src.category)}`;
+        if (existingSig.has(sig)) return;
+        existingSig.add(sig);
+        newItems.push({
+          id: generateId(),
+          name: src.name,
+          category: src.category,
+          estimatedAmount: src.estimatedAmount,
+          note: src.note || '',
+          monthKey: targetMonthKey,
+          completed: false,
+          createdAt: now + idx,
+        });
+      });
+      addedCount = newItems.length;
+      if (addedCount === 0) return prev;
+      return {
+        ...prev,
+        estimatedExpenses: [...list, ...newItems],
+      };
+    });
+    if (addedCount > 0) {
+      notify(
+        isEn
+          ? `Copied ${addedCount} estimated item(s)`
+          : `আগের মাস থেকে ${addedCount}টি সম্ভাব্য খরচ কপি হয়েছে`
+      );
+    } else {
+      notify(
+        isEn
+          ? 'No new items to copy from previous month'
+          : 'আগের মাসের নতুন কোনো আইটেম কপি করার নেই'
+      );
+    }
   };
 
   const handleAddBazarItem = (
@@ -2875,6 +3217,7 @@ export default function App() {
       setExpenseSheetOpen(false);
       setEditingExpense(null);
       setSearchOpen(false);
+      setPdfReportState((prev) => (prev.open ? { ...prev, open: false } : prev));
 
       if (nextTab === activeTabRef.current) {
         mainScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
@@ -2942,7 +3285,11 @@ export default function App() {
   }, []);
 
   const isBackgroundLocked =
-    hasOpenModal || moreMenuOpen || expenseSheetOpen || searchOpen;
+    hasOpenModal ||
+    moreMenuOpen ||
+    expenseSheetOpen ||
+    searchOpen ||
+    pdfReportState.open;
 
   useEffect(() => {
     const mainEl = mainScrollRef.current;
@@ -3059,6 +3406,10 @@ export default function App() {
 
     const stepBack = (): boolean => {
       const overlays = overlaysRef.current;
+      if (overlays.pdfReportOpen) {
+        setPdfReportState((prev) => ({ ...prev, open: false }));
+        return true;
+      }
       if (overlays.searchOpen) {
         setSearchOpen(false);
         return true;
@@ -3100,7 +3451,10 @@ export default function App() {
     const handlePopState = () => {
       const overlays = overlaysRef.current;
       const hadOverlay =
-        overlays.searchOpen || overlays.expenseSheetOpen || overlays.moreMenuOpen;
+        overlays.pdfReportOpen ||
+        overlays.searchOpen ||
+        overlays.expenseSheetOpen ||
+        overlays.moreMenuOpen;
       const handled = stepBack();
       if (hadOverlay && handled) {
         try {
@@ -3155,14 +3509,14 @@ export default function App() {
 
   // Push a history guard when opening top-level sheets so Android back closes them cleanly
   useEffect(() => {
-    if (moreMenuOpen || expenseSheetOpen || searchOpen) {
+    if (moreMenuOpen || expenseSheetOpen || searchOpen || pdfReportState.open) {
       try {
         window.history.pushState({ hisabOverlay: true, hisabTab: activeTabRef.current }, '');
       } catch {
         // ignore
       }
     }
-  }, [moreMenuOpen, expenseSheetOpen, searchOpen]);
+  }, [moreMenuOpen, expenseSheetOpen, searchOpen, pdfReportState.open]);
 
   if (isLocked) {
     return (
@@ -3179,6 +3533,7 @@ export default function App() {
     !moreMenuOpen &&
     !expenseSheetOpen &&
     !searchOpen &&
+    !pdfReportState.open &&
     !isKeyboardOpen;
 
   return (
@@ -3350,6 +3705,9 @@ export default function App() {
               onCreateCustomCategory={handleCreateCustomCategory}
               navigationFilter={expensesNavFilter}
               onClearNavigationFilter={() => setExpensesNavFilter(null)}
+              onOpenPdfReport={() =>
+                setPdfReportState({ open: true, kind: 'daily' })
+              }
             />
           )}
 
@@ -3360,6 +3718,11 @@ export default function App() {
               onToggleComplete={handleToggleUpcomingComplete}
               onDeleteUpcoming={handleDeleteUpcoming}
               onDeleteRecurringTemplate={handleDeleteRecurringTemplate}
+              onSaveEstimated={handleSaveEstimatedExpense}
+              onToggleEstimatedComplete={handleToggleEstimatedComplete}
+              onDeleteEstimated={handleDeleteEstimatedExpense}
+              onMoveEstimatedToNextMonth={handleMoveEstimatedToNextMonth}
+              onCopyEstimatedFromMonth={handleCopyEstimatedFromMonth}
               onCreateCustomCategory={handleCreateCustomCategory}
             />
           )}
@@ -3384,6 +3747,9 @@ export default function App() {
               onSaveCustomNode={handleSaveBazarCustomNode}
               onRenameNode={handleRenameBazarNode}
               onToggleHideNode={handleToggleHideBazarNode}
+              onOpenPdfReport={() =>
+                setPdfReportState({ open: true, kind: 'bazar' })
+              }
               onNotify={notify}
             />
           )}
@@ -3429,6 +3795,9 @@ export default function App() {
               lang={lang}
               selectedMonth={selectedMonth}
               onChangeMonth={setSelectedMonth}
+              onOpenPdfReport={() =>
+                setPdfReportState({ open: true, kind: 'monthly' })
+              }
               onNotify={notify}
             />
           )}
@@ -3516,6 +3885,15 @@ export default function App() {
         isOpen={searchOpen}
         data={data}
         onClose={() => setSearchOpen(false)}
+      />
+
+      <PdfReportModal
+        isOpen={pdfReportState.open}
+        initialKind={pdfReportState.kind}
+        initialMonth={selectedMonth}
+        data={data}
+        onClose={() => setPdfReportState((prev) => ({ ...prev, open: false }))}
+        onNotify={notify}
       />
 
       <MoreMenuSheet

@@ -318,22 +318,22 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
             </button>
           </div>
 
-          {/* Count Expenses in Budget Toggle */}
+          {/* Count All Expenses in Budget Toggle */}
           <div className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800">
             <div className="flex items-center gap-3">
               <PieChart className="w-5 h-5 text-teal-700 dark:text-teal-400 shrink-0" />
               <div>
                 <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  {isEn ? 'Count expenses in budget' : 'বাজেটে খরচ হিসাব করুন'}
+                  {isEn ? 'Count all expenses in budget' : 'সব খরচ বাজেটে ধরুন'}
                 </p>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   {data.settings.countExpensesInBudget
                     ? isEn
-                      ? 'On: expenses also deduct from monthly budget target'
-                      : 'চালু: খরচ মাসিক বাজেট লক্ষ্য থেকেও বিয়োগ হবে'
+                      ? 'On: every daily expense counts in the monthly budget'
+                      : 'চালু: এই মাসের সব দৈনিক খরচই বাজেটে ধরা হচ্ছে'
                     : isEn
-                      ? 'Off: expenses deduct from account balance only'
-                      : 'বন্ধ: খরচ শুধু অ্যাকাউন্ট ব্যালেন্স থেকেই কমবে'}
+                      ? 'Off: only ticked estimated expenses count in the monthly budget'
+                      : 'বন্ধ: শুধু টিক দেওয়া সম্ভাব্য খরচই বাজেটে ধরা হচ্ছে'}
                 </p>
               </div>
             </div>

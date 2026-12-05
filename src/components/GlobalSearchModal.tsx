@@ -58,17 +58,26 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
       const catLabel = getCategoryLabel(exp.category, lang, data.customCategories);
       const accBn = getAccountLabel(exp.account || 'cash', 'bn');
       const accEn = getAccountLabel(exp.account || 'cash', 'en');
+      const tagText = exp.linkedEstimatedId
+        ? isEn
+          ? ' · From Estimated'
+          : ' · সম্ভাব্য খরচ থেকে'
+        : exp.linkedUpcomingId
+          ? isEn
+            ? ' · From Upcoming'
+            : ' · আপকামিং থেকে'
+          : '';
       hits.push({
         id: `exp-${exp.id}`,
         type: 'expense',
         date: exp.date,
         createdAt: exp.createdAt,
         title: exp.note || catLabel,
-        subtitle: `${catLabel} · ${getAccountLabel(exp.account || 'cash', lang)}`,
+        subtitle: `${catLabel} · ${getAccountLabel(exp.account || 'cash', lang)}${tagText}`,
         amount: exp.amount,
         typeLabel: isEn ? 'Expense' : 'খরচ',
         badgeColor: 'text-slate-700 dark:text-slate-300',
-        searchTokens: `${exp.note} ${catDef.nameBn} ${catDef.nameEn} ${accBn} ${accEn} ${exp.amount}`.toLowerCase(),
+        searchTokens: `${exp.note} ${catDef.nameBn} ${catDef.nameEn} ${accBn} ${accEn} ${exp.linkedEstimatedId ? 'সম্ভাব্য খরচ থেকে estimated' : ''} ${exp.amount}`.toLowerCase(),
       });
     }
 
