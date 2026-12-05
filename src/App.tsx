@@ -77,7 +77,7 @@ import { DebtsView } from './components/DebtsView';
 import { ReportsView } from './components/ReportsView';
 import { AccountsView } from './components/AccountsView';
 import { SavingsView } from './components/SavingsView';
-import { PdfReportKind, PdfReportModal } from './components/PdfReportModal';
+import { ReportKind, ReportImageModal } from './components/ReportImageModal';
 
 export default function App() {
   const [{ data: initialData, isBrandNew }] = useState(() => loadInitialDataSync());
@@ -97,9 +97,9 @@ export default function App() {
     useState<ExpensesNavigationFilters | null>(null);
   const [isKeyboardOpen, setIsKeyboardOpen] = useState(false);
   const [hasOpenModal, setHasOpenModal] = useState(false);
-  const [pdfReportState, setPdfReportState] = useState<{
+  const [reportImageState, setReportImageState] = useState<{
     open: boolean;
-    kind: PdfReportKind;
+    kind: ReportKind;
     monthKey?: string;
   }>({ open: false, kind: 'monthly' });
 
@@ -114,7 +114,7 @@ export default function App() {
     moreMenuOpen: false,
     expenseSheetOpen: false,
     searchOpen: false,
-    pdfReportOpen: false,
+    reportImageOpen: false,
   });
 
   useEffect(() => {
@@ -126,9 +126,9 @@ export default function App() {
       moreMenuOpen,
       expenseSheetOpen,
       searchOpen,
-      pdfReportOpen: pdfReportState.open,
+      reportImageOpen: reportImageState.open,
     };
-  }, [moreMenuOpen, expenseSheetOpen, searchOpen, pdfReportState.open]);
+  }, [moreMenuOpen, expenseSheetOpen, searchOpen, reportImageState.open]);
 
   const lang = data.settings.language;
   const isEn = lang === 'en';
@@ -3218,7 +3218,7 @@ export default function App() {
       setExpenseSheetOpen(false);
       setEditingExpense(null);
       setSearchOpen(false);
-      setPdfReportState((prev) => (prev.open ? { ...prev, open: false } : prev));
+      setReportImageState((prev) => (prev.open ? { ...prev, open: false } : prev));
 
       if (nextTab === activeTabRef.current) {
         mainScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
@@ -3290,7 +3290,7 @@ export default function App() {
     moreMenuOpen ||
     expenseSheetOpen ||
     searchOpen ||
-    pdfReportState.open;
+    reportImageState.open;
 
   useEffect(() => {
     const mainEl = mainScrollRef.current;
@@ -3407,8 +3407,8 @@ export default function App() {
 
     const stepBack = (): boolean => {
       const overlays = overlaysRef.current;
-      if (overlays.pdfReportOpen) {
-        setPdfReportState((prev) => ({ ...prev, open: false }));
+      if (overlays.reportImageOpen) {
+        setReportImageState((prev) => ({ ...prev, open: false }));
         return true;
       }
       if (overlays.searchOpen) {
@@ -3452,7 +3452,7 @@ export default function App() {
     const handlePopState = () => {
       const overlays = overlaysRef.current;
       const hadOverlay =
-        overlays.pdfReportOpen ||
+        overlays.reportImageOpen ||
         overlays.searchOpen ||
         overlays.expenseSheetOpen ||
         overlays.moreMenuOpen;
@@ -3510,14 +3510,14 @@ export default function App() {
 
   // Push a history guard when opening top-level sheets so Android back closes them cleanly
   useEffect(() => {
-    if (moreMenuOpen || expenseSheetOpen || searchOpen || pdfReportState.open) {
+    if (moreMenuOpen || expenseSheetOpen || searchOpen || reportImageState.open) {
       try {
         window.history.pushState({ hisabOverlay: true, hisabTab: activeTabRef.current }, '');
       } catch {
         // ignore
       }
     }
-  }, [moreMenuOpen, expenseSheetOpen, searchOpen, pdfReportState.open]);
+  }, [moreMenuOpen, expenseSheetOpen, searchOpen, reportImageState.open]);
 
   if (isLocked) {
     return (
@@ -3534,7 +3534,7 @@ export default function App() {
     !moreMenuOpen &&
     !expenseSheetOpen &&
     !searchOpen &&
-    !pdfReportState.open &&
+    !reportImageState.open &&
     !isKeyboardOpen;
 
   return (
@@ -3706,8 +3706,8 @@ export default function App() {
               onCreateCustomCategory={handleCreateCustomCategory}
               navigationFilter={expensesNavFilter}
               onClearNavigationFilter={() => setExpensesNavFilter(null)}
-              onOpenPdfReport={() =>
-                setPdfReportState({ open: true, kind: 'daily' })
+              onOpenReportImage={() =>
+                setReportImageState({ open: true, kind: 'daily' })
               }
             />
           )}
@@ -3725,8 +3725,8 @@ export default function App() {
               onMoveEstimatedToNextMonth={handleMoveEstimatedToNextMonth}
               onCopyEstimatedFromMonth={handleCopyEstimatedFromMonth}
               onCreateCustomCategory={handleCreateCustomCategory}
-              onOpenPdfReport={(mk) =>
-                setPdfReportState({ open: true, kind: 'estimated', monthKey: mk })
+              onOpenReportImage={(mk) =>
+                setReportImageState({ open: true, kind: 'estimated', monthKey: mk })
               }
             />
           )}
@@ -3751,8 +3751,8 @@ export default function App() {
               onSaveCustomNode={handleSaveBazarCustomNode}
               onRenameNode={handleRenameBazarNode}
               onToggleHideNode={handleToggleHideBazarNode}
-              onOpenPdfReport={() =>
-                setPdfReportState({ open: true, kind: 'bazar' })
+              onOpenReportImage={() =>
+                setReportImageState({ open: true, kind: 'bazar' })
               }
               onNotify={notify}
             />
@@ -3799,8 +3799,8 @@ export default function App() {
               lang={lang}
               selectedMonth={selectedMonth}
               onChangeMonth={setSelectedMonth}
-              onOpenPdfReport={() =>
-                setPdfReportState({ open: true, kind: 'monthly' })
+              onOpenReportImage={() =>
+                setReportImageState({ open: true, kind: 'monthly' })
               }
               onNotify={notify}
             />
@@ -3891,13 +3891,13 @@ export default function App() {
         onClose={() => setSearchOpen(false)}
       />
 
-      <PdfReportModal
-        isOpen={pdfReportState.open}
-        initialKind={pdfReportState.kind}
-        initialMonth={pdfReportState.monthKey || selectedMonth}
+      <ReportImageModal
+        isOpen={reportImageState.open}
+        initialKind={reportImageState.kind}
+        initialMonth={reportImageState.monthKey || selectedMonth}
         data={data}
         onClose={() =>
-          setPdfReportState((prev) => ({ ...prev, open: false, monthKey: undefined }))
+          setReportImageState((prev) => ({ ...prev, open: false, monthKey: undefined }))
         }
         onNotify={notify}
       />

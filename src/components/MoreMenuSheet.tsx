@@ -46,8 +46,8 @@ const MORE_MENU_ITEMS: {
     id: 'reports',
     labelBn: 'রিপোর্ট',
     labelEn: 'Reports & Export',
-    descBn: 'মাসিক চার্ট, ক্যালেন্ডার ও CSV/JSON এক্সপোর্ট',
-    descEn: 'Charts, calendar view & data export',
+    descBn: 'মাসিক চার্ট, ক্যালেন্ডার ও রিপোর্ট ছবি',
+    descEn: 'Charts, calendar view & report images',
     Icon: BarChart3,
   },
   {

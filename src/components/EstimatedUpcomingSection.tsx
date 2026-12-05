@@ -6,7 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
-  FileText,
+  Image as ImageIcon,
   Pencil,
   Plus,
   Trash2,
@@ -65,7 +65,7 @@ interface EstimatedUpcomingSectionProps {
     nameEn: string;
     groupId: CategoryGroupId;
   }) => string;
-  onOpenPdfReport?: (monthKey: string) => void;
+  onOpenReportImage?: (monthKey: string) => void;
 }
 
 export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> = ({
@@ -76,7 +76,7 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
   onMoveEstimatedToNextMonth,
   onCopyEstimatedFromMonth,
   onCreateCustomCategory,
-  onOpenPdfReport,
+  onOpenReportImage,
 }) => {
   const lang = data.settings.language;
   const isEn = lang === 'en';
@@ -453,11 +453,11 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => onOpenPdfReport?.(selectedMonth)}
+              onClick={() => onOpenReportImage?.(selectedMonth)}
               className="min-h-[42px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F14] text-xs sm:text-sm font-semibold text-teal-700 dark:text-teal-400 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1.5 whitespace-nowrap shrink-0"
             >
-              <FileText className="w-4 h-4" />
-              <span>{isEn ? 'PDF Report' : 'PDF রিপোর্ট'}</span>
+              <ImageIcon className="w-4 h-4" />
+              <span>{isEn ? 'Create report image' : 'রিপোর্ট ছবি করুন'}</span>
             </button>
             <button
               type="button"

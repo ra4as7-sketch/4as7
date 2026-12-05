@@ -84,7 +84,7 @@ interface UpcomingViewProps {
     nameEn: string;
     groupId: CategoryGroupId;
   }) => string;
-  onOpenPdfReport?: (monthKey: string) => void;
+  onOpenReportImage?: (monthKey: string) => void;
 }
 
 function calendarDaysDiff(fromIso: string, toIso: string): number {
@@ -108,7 +108,7 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
   onMoveEstimatedToNextMonth,
   onCopyEstimatedFromMonth,
   onCreateCustomCategory,
-  onOpenPdfReport,
+  onOpenReportImage,
 }) => {
   const lang = data.settings.language;
   const isEn = lang === 'en';
@@ -474,7 +474,7 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
           onMoveEstimatedToNextMonth={onMoveEstimatedToNextMonth}
           onCopyEstimatedFromMonth={onCopyEstimatedFromMonth}
           onCreateCustomCategory={onCreateCustomCategory}
-          onOpenPdfReport={onOpenPdfReport}
+          onOpenReportImage={onOpenReportImage}
         />
       ) : (
         <>

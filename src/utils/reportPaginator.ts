@@ -5,14 +5,9 @@ export const A4_PAGE_WIDTH = 794;
 export const A4_PAGE_HEIGHT = 1123;
 export const PAGE_PADDING_PX = 45; // ~12mm at 96dpi
 export const PAGE_CONTENT_WIDTH = A4_PAGE_WIDTH - PAGE_PADDING_PX * 2; // 704px
-export const MAX_LONG_IMAGE_PAGES = 3;
-export const MAX_LONG_IMAGE_1X_HEIGHT = 7999;
-
 export interface PaginatedReportResult {
   pages: HTMLElement[];
   pageCount: number;
-  canSingleLongImage: boolean;
-  singleLong1xHeight: number;
 }
 
 function buildPageNumberLabel(pageNum: number, totalPages: number, lang: Language): string {
@@ -350,15 +345,8 @@ export function paginateReportHtml(
     return pageEl;
   });
 
-  const singleLong1xHeight = totalPages * A4_PAGE_HEIGHT;
-  const canSingleLongImage =
-    totalPages <= MAX_LONG_IMAGE_PAGES &&
-    singleLong1xHeight <= MAX_LONG_IMAGE_1X_HEIGHT;
-
   return {
     pages,
     pageCount: totalPages,
-    canSingleLongImage,
-    singleLong1xHeight,
   };
 }

@@ -3,9 +3,8 @@ import {
   CalendarClock,
   ChevronLeft,
   ChevronRight,
-  FileSpreadsheet,
-  FileText,
   Flame,
+  Image as ImageIcon,
   Sparkles,
 } from 'lucide-react';
 import { AccountId, ExpenseEntry, HisabData, Language } from '../types';
@@ -36,7 +35,6 @@ import {
   getIncomeSourceLabel,
   normalizeIncomeSource,
 } from '../utils/categories';
-import { exportMonthlyCsv } from '../utils/exports';
 import { MonthEndSummaryModal } from './MonthEndSummaryModal';
 
 interface ReportsViewProps {
@@ -45,7 +43,7 @@ interface ReportsViewProps {
   lang: Language;
   selectedMonth: string;
   onChangeMonth: (monthKey: string) => void;
-  onOpenPdfReport?: () => void;
+  onOpenReportImage?: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -55,7 +53,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   lang,
   selectedMonth,
   onChangeMonth,
-  onOpenPdfReport,
+  onOpenReportImage,
   onNotify,
 }) => {
   const isEn = lang === 'en';
@@ -64,7 +62,6 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const [activeCategory, setActiveCategory] = useState<string | null>(null);
   const [activeDay, setActiveDay] = useState<number | null>(null);
   const [summaryOpen, setSummaryOpen] = useState(false);
-  const [exporting, setExporting] = useState<'csv' | null>(null);
 
   const monthExpenses = useMemo(
     () => expenses.filter((e) => getMonthKeyFromDate(e.date) === selectedMonth),
@@ -212,16 +209,6 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
   const hasLoans = loanStats.totalBorrowed > 0 || loanStats.summaries.length > 0;
 
-  const handleExportCsv = async () => {
-    setExporting('csv');
-    const res = await exportMonthlyCsv(data, selectedMonth);
-    setExporting(null);
-    if (res === 'shared') onNotify(isEn ? 'CSV exported/shared' : 'CSV ফাইল শেয়ার/সংরক্ষিত হয়েছে');
-    else if (res === 'downloaded') onNotify(isEn ? 'CSV report downloaded' : 'CSV রিপোর্ট ডাউনলোড হয়েছে');
-    else if (res === 'copied') onNotify(isEn ? 'CSV copied to clipboard' : 'CSV ডাটা কপি হয়েছে');
-    else onNotify(isEn ? 'Failed to export CSV' : 'CSV এক্সপোর্ট করা যায়নি');
-  };
-
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -262,30 +249,20 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         </span>
       </div>
 
-      {/* Export & Month-End Summary Actions */}
-      <div className="grid grid-cols-3 gap-2">
+      {/* Report & Month-End Summary Actions */}
+      <div className="grid grid-cols-2 gap-2">
         <button
           type="button"
-          onClick={() => onOpenPdfReport?.()}
-          disabled={exporting !== null}
-          className="min-h-[44px] px-2 py-1.5 rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 text-[11px] sm:text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-center gap-1 min-w-0"
+          onClick={() => onOpenReportImage?.()}
+          className="min-h-[44px] px-3 py-1.5 rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-center gap-1.5 min-w-0"
         >
-          <FileText className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0" />
-          <span className="truncate">{isEn ? 'PDF Report' : 'PDF রিপোর্ট'}</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => void handleExportCsv()}
-          disabled={exporting !== null}
-          className="min-h-[44px] px-2 py-1.5 rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 text-[11px] sm:text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-center gap-1 min-w-0"
-        >
-          <FileSpreadsheet className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
-          <span className="truncate">{isEn ? 'CSV / Excel' : 'CSV / এক্সেল'}</span>
+          <ImageIcon className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0" />
+          <span className="truncate">{isEn ? 'Create report image' : 'রিপোর্ট ছবি করুন'}</span>
         </button>
         <button
           type="button"
           onClick={() => setSummaryOpen(true)}
-          className="min-h-[44px] px-2 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-[11px] sm:text-xs font-semibold text-white flex items-center justify-center gap-1 min-w-0"
+          className="min-h-[44px] px-3 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-xs font-semibold text-white flex items-center justify-center gap-1.5 min-w-0"
         >
           <Sparkles className="w-4 h-4 shrink-0" />
           <span className="truncate">{isEn ? 'Month Summary' : 'মাসের সারসংক্ষেপ'}</span>

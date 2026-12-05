@@ -1,9 +1,8 @@
 import './reportViewer.css';
 import { formatDigits } from './utils/bengali';
-import { buildLocalizedAtPageCss, buildReportDocumentFromPayload } from './utils/pdfReports';
+import { buildReportDocumentFromPayload } from './utils/reportBuilder';
 import {
   canShareReportImageFiles,
-  detectDeviceRenderProfile,
   downloadAllPagesZip,
   downloadBlobViaAnchor,
   downloadPagesIndividually,
@@ -18,8 +17,6 @@ import {
 } from './utils/reportImageExporter';
 import { A4_PAGE_HEIGHT, A4_PAGE_WIDTH, paginateReportHtml } from './utils/reportPaginator';
 import { decompressBase64UrlToPayload, extractHashDataToken } from './utils/reportPayload';
-
-const DYNAMIC_STYLE_ID = 'viewer-dynamic-page-style';
 
 let activeImages: RenderedReportImage[] = [];
 let activeResizeCleanup: (() => void) | null = null;
@@ -41,16 +38,6 @@ function escapeText(raw: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
-}
-
-function applyLocalizedPageStyle(lang: 'bn' | 'en'): void {
-  let styleEl = document.getElementById(DYNAMIC_STYLE_ID) as HTMLStyleElement | null;
-  if (!styleEl) {
-    styleEl = document.createElement('style');
-    styleEl.id = DYNAMIC_STYLE_ID;
-    document.head.appendChild(styleEl);
-  }
-  styleEl.textContent = buildLocalizedAtPageCss(lang);
 }
 
 function formatBytesLabel(bytes: number, lang: 'bn' | 'en'): string {
@@ -76,12 +63,12 @@ function renderEmptyError(root: HTMLElement): void {
     <div class="report-empty-card">
       <div class="hisab-logo-badge"><span class="hisab-logo-text">হিসাব</span></div>
       <h1>রিপোর্টের ডেটা পাওয়া যায়নি, অ্যাপ থেকে আবার চেষ্টা করুন।</h1>
-      <p>Report data could not be loaded from this link. Please generate the report again from the Hisab app.</p>
+      <p>Report data could not be loaded from this link. Please create the report image again from the Hisab app.</p>
     </div>
   `;
 }
 
-function mountScaledPagesPreview(
+function mountHiddenPagesRenderHost(
   container: HTMLElement,
   pages: HTMLElement[]
 ): () => void {
@@ -157,19 +144,15 @@ async function renderReportFromHash(): Promise<void> {
   const isEn = report.lang === 'en';
   document.documentElement.lang = isEn ? 'en' : 'bn';
   document.title = report.documentTitle;
-  applyLocalizedPageStyle(report.lang);
 
-  const profile = detectDeviceRenderProfile();
-  let selectedQuality: ImageQualityKey = profile.defaultQuality;
+  let selectedQuality: ImageQualityKey = 'high';
   let selectedFormat: ImageFormatKey = 'png';
-  let singleLongImage = false;
-  let lastRenderedSignature = '';
+  let generationId = 0;
 
-  const shareSupported = canShareReportImageFiles('image/png');
   const langText = isEn ? 'English' : 'বাংলা';
 
   root.innerHTML = `
-    <div class="report-topbar no-print">
+    <div class="report-topbar">
       <div class="report-topbar-inner">
         <div class="report-topbar-header">
           <div class="report-topbar-title-wrap">
@@ -177,10 +160,13 @@ async function renderReportFromHash(): Promise<void> {
             <h1 class="report-topbar-title">${escapeText(report.title)}</h1>
             <span class="report-topbar-meta">
               ${escapeText(report.periodLabel)} · ${escapeText(langText)} · <span id="page-count-label">${escapeText(
-                isEn ? 'Measuring pages...' : 'পেজ হিসাব হচ্ছে...'
+                isEn ? 'Preparing pages...' : 'পেজ তৈরি হচ্ছে...'
               )}</span>
             </span>
           </div>
+          <span id="image-ready-pill" class="report-ready-pill" hidden>
+            ${escapeText(isEn ? 'Image ready' : 'ছবি তৈরি হয়েছে')}
+          </span>
         </div>
 
         <div class="report-controls-grid">
@@ -188,79 +174,62 @@ async function renderReportFromHash(): Promise<void> {
             <span class="report-control-label">${escapeText(isEn ? 'কোয়ালিটি (Quality):' : 'কোয়ালিটি:')}</span>
             <div class="report-seg-group" role="group" aria-label="কোয়ালিটি">
               <button type="button" class="report-seg-btn" data-quality="standard">স্ট্যান্ডার্ড</button>
-              <button type="button" class="report-seg-btn" data-quality="high">হাই</button>
-              ${
-                profile.allowUltra
-                  ? '<button type="button" class="report-seg-btn" data-quality="ultra">আল্ট্রা</button>'
-                  : ''
-              }
+              <button type="button" class="report-seg-btn active" data-quality="high">হাই</button>
+              <button type="button" class="report-seg-btn" data-quality="ultra">আল্ট্রা</button>
             </div>
           </div>
 
           <div class="report-control-group">
-            <span class="report-control-label">${escapeText(isEn ? 'ফরম্যাট (Format):' : 'ফরম্যাট:')}</span>
-            <div class="report-seg-group" role="group" aria-label="ফরম্যাট">
-              <button type="button" class="report-seg-btn active" data-format="png">PNG</button>
-              <button type="button" class="report-seg-btn" data-format="jpeg">JPEG (ছোট ফাইল)</button>
-            </div>
-          </div>
-
-          <div class="report-control-group" id="long-image-group">
-            <label class="report-long-toggle" id="long-image-label">
-              <input type="checkbox" id="long-image-checkbox" />
-              <span>এক লম্বা ছবি</span>
+            <label class="report-long-toggle">
+              <input type="checkbox" id="jpeg-format-checkbox" />
+              <span>ছোট ফাইল (JPEG)</span>
             </label>
-            <span class="report-long-note" id="long-image-note" hidden></span>
           </div>
         </div>
 
-        <div class="report-topbar-actions">
+        <div class="report-topbar-actions" id="primary-actions-bar">
           <button type="button" id="save-image-btn" class="report-save-btn" disabled>
-            ফন্ট লোড হচ্ছে...
+            ছবি সেভ করুন
           </button>
-          ${
-            shareSupported
-              ? `<button type="button" id="share-image-btn" class="report-share-btn" disabled>শেয়ার করুন</button>`
-              : ''
-          }
-          <button type="button" id="print-pdf-btn" class="report-secondary-btn" disabled>
-            PDF সেভ করুন
+          <button type="button" id="download-zip-btn" class="report-secondary-btn" hidden>
+            সব পেজ ZIP
+          </button>
+          <button type="button" id="download-all-sep-btn" class="report-secondary-btn" hidden>
+            প্রতিটি পেজ আলাদা
+          </button>
+          <button type="button" id="share-image-btn" class="report-share-btn" hidden>
+            শেয়ার করুন
           </button>
         </div>
 
-        <div id="render-status-box" class="report-status-box info" hidden></div>
+        <div id="render-status-box" class="report-status-box info">
+          <div>${escapeText(isEn ? 'Loading Bengali fonts...' : 'ফন্ট লোড হচ্ছে...')}</div>
+        </div>
       </div>
     </div>
 
-    <main class="report-stage no-print">
+    <main class="report-stage">
       <section id="generated-gallery" class="generated-gallery" hidden></section>
       <section id="pages-preview-stack" class="report-pages-stack"></section>
     </main>
-
-    <div class="print-only-document">
-      ${report.bodyHtml}
-    </div>
   `;
 
   const saveImageBtn = document.getElementById('save-image-btn') as HTMLButtonElement | null;
+  const zipBtn = document.getElementById('download-zip-btn') as HTMLButtonElement | null;
+  const sepBtn = document.getElementById('download-all-sep-btn') as HTMLButtonElement | null;
   const shareImageBtn = document.getElementById('share-image-btn') as HTMLButtonElement | null;
-  const printPdfBtn = document.getElementById('print-pdf-btn') as HTMLButtonElement | null;
+  const jpegCheckbox = document.getElementById('jpeg-format-checkbox') as HTMLInputElement | null;
   const pageCountLabel = document.getElementById('page-count-label');
+  const readyPill = document.getElementById('image-ready-pill');
   const statusBox = document.getElementById('render-status-box');
   const pagesStack = document.getElementById('pages-preview-stack');
   const gallerySection = document.getElementById('generated-gallery');
-  const longCheckbox = document.getElementById('long-image-checkbox') as HTMLInputElement | null;
-  const longLabel = document.getElementById('long-image-label');
-  const longNote = document.getElementById('long-image-note');
 
   const qualityBtns = Array.from(
     root.querySelectorAll<HTMLButtonElement>('[data-quality]')
   );
-  const formatBtns = Array.from(
-    root.querySelectorAll<HTMLButtonElement>('[data-format]')
-  );
 
-  // Wait for Bengali fonts and any SVG/images before DOM pagination measurement
+  // Wait for bundled Noto Sans Bengali fonts + SVGs before measuring page breaks
   await waitForReportAssetsAndFonts();
   const paginated = paginateReportHtml(report.bodyHtml, report.lang);
 
@@ -271,48 +240,8 @@ async function renderReportFromHash(): Promise<void> {
   }
 
   if (pagesStack) {
-    activeResizeCleanup = mountScaledPagesPreview(pagesStack, paginated.pages);
+    activeResizeCleanup = mountHiddenPagesRenderHost(pagesStack, paginated.pages);
   }
-
-  // Configure "এক লম্বা ছবি" availability
-  if (longCheckbox && longLabel && longNote) {
-    if (!paginated.canSingleLongImage) {
-      longCheckbox.checked = false;
-      longCheckbox.disabled = true;
-      longLabel.classList.add('disabled');
-      longNote.hidden = false;
-      longNote.textContent = 'রিপোর্ট বড়, পেজ ধরে ছবি হবে।';
-    } else if (paginated.pageCount === 1) {
-      longCheckbox.checked = false;
-      longCheckbox.disabled = true;
-      longLabel.classList.add('disabled');
-      longNote.hidden = false;
-      longNote.textContent = isEn ? '1 page (already single image)' : '১ পেজ (একটি ছবিই হবে)';
-    } else {
-      longCheckbox.disabled = false;
-      longLabel.classList.remove('disabled');
-      longNote.hidden = true;
-    }
-  }
-
-  const getCurrentOptionsSignature = () =>
-    `${selectedQuality}:${selectedFormat}:${singleLongImage ? 'long' : 'paged'}`;
-
-  const syncControlVisuals = () => {
-    for (const btn of qualityBtns) {
-      const q = btn.dataset.quality as ImageQualityKey;
-      btn.classList.toggle('active', q === selectedQuality);
-      btn.disabled = singleLongImage;
-    }
-    for (const btn of formatBtns) {
-      const f = btn.dataset.format as ImageFormatKey;
-      btn.classList.toggle('active', f === selectedFormat);
-    }
-    if (saveImageBtn) {
-      const extLabel = selectedFormat === 'jpeg' ? 'JPEG' : 'PNG';
-      saveImageBtn.textContent = `ছবি সেভ করুন (${extLabel})`;
-    }
-  };
 
   const setStatus = (
     kind: 'info' | 'warn' | 'error' | 'success',
@@ -324,134 +253,103 @@ async function renderReportFromHash(): Promise<void> {
     statusBox.innerHTML = html;
   };
 
-  const hideStatus = () => {
-    if (!statusBox) return;
-    statusBox.hidden = true;
-    statusBox.innerHTML = '';
+  const syncControlVisuals = (busy: boolean) => {
+    for (const btn of qualityBtns) {
+      const q = btn.dataset.quality as ImageQualityKey;
+      btn.classList.toggle('active', q === selectedQuality);
+      btn.disabled = busy;
+    }
+    if (jpegCheckbox) {
+      jpegCheckbox.checked = selectedFormat === 'jpeg';
+      jpegCheckbox.disabled = busy;
+    }
+    const hasImages = !busy && activeImages.length > 0;
+    const isMulti = hasImages && activeImages.length > 1;
+    const currentMime = activeImages[0]?.mimeType || (selectedFormat === 'jpeg' ? 'image/jpeg' : 'image/png');
+    const canShare = hasImages && canShareReportImageFiles(currentMime);
+
+    if (saveImageBtn) {
+      saveImageBtn.disabled = !hasImages;
+    }
+    if (zipBtn) {
+      zipBtn.hidden = !isMulti;
+      zipBtn.disabled = !isMulti;
+    }
+    if (sepBtn) {
+      sepBtn.hidden = !isMulti;
+      sepBtn.disabled = !isMulti;
+    }
+    if (shareImageBtn) {
+      shareImageBtn.hidden = !canShare;
+      shareImageBtn.disabled = !canShare;
+    }
+    if (readyPill) {
+      readyPill.hidden = !hasImages;
+    }
   };
 
-  const clearGeneratedPreview = () => {
-    revokeRenderedImageUrls(activeImages);
-    activeImages = [];
-    lastRenderedSignature = '';
-    if (gallerySection) {
-      gallerySection.hidden = true;
-      gallerySection.innerHTML = '';
-    }
-    if (pagesStack) {
-      pagesStack.hidden = false;
-    }
-  };
-
-  const renderGalleryAndActions = (images: RenderedReportImage[]) => {
+  const renderGallery = (images: RenderedReportImage[]) => {
     if (!gallerySection || images.length === 0) return;
 
-    const extLabel = selectedFormat === 'jpeg' ? 'JPEG' : 'PNG';
-    const filePrefix = normalizeHisabFilePrefix(report.filenameBase);
     const totalCount = images.length;
-
     const isMultiPage = totalCount > 1;
-    const summaryText = isMultiPage
-      ? `${formatDigits(totalCount, 'bn')}টি পেজের ${extLabel} ছবি তৈরি হয়েছে।`
-      : `ছবি তৈরি হয়েছে (${images[0].fileName})।`;
+    const extLabel = selectedFormat === 'jpeg' ? 'JPEG' : 'PNG';
 
-    if (isMultiPage) {
-      setStatus(
-        'success',
-        `
-          <div>${escapeText(summaryText)}</div>
-          <div class="report-export-batch-actions">
-            <button type="button" id="download-zip-btn" class="report-save-btn">
-              সব পেজ ZIP হিসেবে
-            </button>
-            <button type="button" id="download-all-sep-btn" class="report-secondary-btn">
-              প্রতিটি পেজ আলাদা
-            </button>
-          </div>
-        `
-      );
-      const zipBtn = document.getElementById('download-zip-btn') as HTMLButtonElement | null;
-      const sepBtn = document.getElementById('download-all-sep-btn') as HTMLButtonElement | null;
-
-      zipBtn?.addEventListener('click', async () => {
-        if (!zipBtn) return;
-        zipBtn.disabled = true;
-        const orig = zipBtn.textContent;
-        zipBtn.textContent = 'ZIP তৈরি হচ্ছে...';
-        try {
-          await downloadAllPagesZip(images, report.filenameBase);
-          zipBtn.textContent = `${filePrefix}.zip ডাউনলোড হয়েছে`;
-          setTimeout(() => {
-            zipBtn.textContent = orig || 'সব পেজ ZIP হিসেবে';
-            zipBtn.disabled = false;
-          }, 2000);
-        } catch {
-          zipBtn.disabled = false;
-          zipBtn.textContent = orig || 'সব পেজ ZIP হিসেবে';
-        }
-      });
-
-      sepBtn?.addEventListener('click', async () => {
-        if (!sepBtn) return;
-        sepBtn.disabled = true;
-        await downloadPagesIndividually(images);
-        sepBtn.disabled = false;
-      });
-    } else {
-      setStatus('success', `<div>${escapeText(summaryText)}</div>`);
-    }
+    setStatus(
+      'success',
+      isMultiPage
+        ? `<div>${escapeText(
+            `${formatDigits(totalCount, 'bn')}টি পেজের ${extLabel} ছবি তৈরি হয়েছে। নিচে সোয়াইপ করে দেখুন বা "ছবি সেভ করুন" / "সব পেজ ZIP" চাপুন।`
+          )}</div>`
+        : `<div>${escapeText(
+            `ছবি তৈরি হয়েছে (${images[0].fileName})। সেভ করতে "ছবি সেভ করুন" চাপুন।`
+          )}</div>`
+    );
 
     gallerySection.hidden = false;
     gallerySection.innerHTML = `
       <div class="generated-gallery-banner">
-        <p class="generated-gallery-hint">ছবি চেপে ধরে 'Download image' দিয়েও সেভ করা যাবে।</p>
-        <button type="button" id="back-to-pages-btn" class="report-secondary-btn">
-          রিপোর্ট পেজ দেখুন
-        </button>
+        <p class="generated-gallery-hint">ছবি চেপে ধরে 'Download image' বা 'ছবি সেভ' দিয়েও সেভ করা যাবে।</p>
       </div>
-      ${images
-        .map(
-          (img, idx) => `
-        <article class="generated-image-card">
-          <div class="generated-image-card-head">
-            <div>
-              <div class="generated-image-meta">
-                ${escapeText(
-                  totalCount === 1
-                    ? img.fileName
-                    : `পেজ ${formatDigits(img.pageIndex, 'bn')} / ${formatDigits(totalCount, 'bn')} (${img.fileName})`
-                )}
+      <div class="generated-gallery-scroll">
+        ${images
+          .map(
+            (img, idx) => `
+          <article class="generated-image-card">
+            <div class="generated-image-card-head">
+              <div>
+                <div class="generated-image-meta">
+                  ${escapeText(
+                    totalCount === 1
+                      ? img.fileName
+                      : `পেজ ${formatDigits(img.pageIndex, 'bn')} / ${formatDigits(totalCount, 'bn')}`
+                  )}
+                </div>
+                <div class="generated-image-sub">
+                  ${escapeText(
+                    `${formatDigits(img.width, report.lang)} × ${formatDigits(img.height, report.lang)} px · ${formatBytesLabel(img.blob.size, report.lang)}`
+                  )}
+                </div>
               </div>
-              <div class="generated-image-sub">
-                ${escapeText(
-                  `${formatDigits(img.width, report.lang)} × ${formatDigits(img.height, report.lang)} px · স্কেল ${formatDigits(img.scaleUsed, report.lang)}x · ${formatBytesLabel(img.blob.size, report.lang)}`
-                )}
-              </div>
+              <button type="button" class="report-secondary-btn" data-dl-idx="${idx}">
+                ডাউনলোড
+              </button>
             </div>
-            <button type="button" class="report-secondary-btn" data-dl-idx="${idx}">
-              ডাউনলোড
-            </button>
-          </div>
-          <img
-            src="${img.objectUrl}"
-            alt="${escapeText(`${report.title} - page ${img.pageIndex}`)}"
-            class="generated-image-preview"
-          />
-        </article>
-      `
-        )
-        .join('')}
+            <img
+              src="${img.objectUrl}"
+              alt="${escapeText(`${report.title} - page ${img.pageIndex}`)}"
+              class="generated-image-preview"
+            />
+          </article>
+        `
+          )
+          .join('')}
+      </div>
     `;
 
     if (pagesStack) {
       pagesStack.hidden = true;
     }
-
-    const backBtn = document.getElementById('back-to-pages-btn');
-    backBtn?.addEventListener('click', () => {
-      if (gallerySection) gallerySection.hidden = true;
-      if (pagesStack) pagesStack.hidden = false;
-    });
 
     gallerySection
       .querySelectorAll<HTMLButtonElement>('[data-dl-idx]')
@@ -459,52 +357,57 @@ async function renderReportFromHash(): Promise<void> {
         btn.addEventListener('click', () => {
           const i = Number(btn.dataset.dlIdx);
           const item = images[i];
-          if (item) {
-            downloadBlobViaAnchor(item.blob, item.fileName);
+          if (!item) return;
+          try {
+            if (downloadBlobViaAnchor(item.blob, item.fileName)) {
+              const origLabel = btn.textContent;
+              btn.textContent = 'সেভ হয়েছে';
+              setStatus('success', `<div>${escapeText(`সেভ হয়েছে (${item.fileName})।`)}</div>`);
+              setTimeout(() => {
+                btn.textContent = origLabel || 'ডাউনলোড';
+              }, 2000);
+            }
+          } catch {
+            setStatus('error', '<div>ছবি ডাউনলোড শুরু করা যায়নি। ছবিটি চেপে ধরে সেভ করুন।</div>');
           }
         });
       });
   };
 
-  let isBusy = false;
-  const setControlsDisabled = (disabled: boolean) => {
-    if (saveImageBtn) saveImageBtn.disabled = disabled;
-    if (shareImageBtn) shareImageBtn.disabled = disabled;
-    if (printPdfBtn) printPdfBtn.disabled = disabled;
-  };
-
-  const ensureImagesGenerated = async (
-    autoDownloadSingle: boolean
-  ): Promise<RenderedReportImage[] | null> => {
-    const sig = getCurrentOptionsSignature();
-    if (activeImages.length > 0 && lastRenderedSignature === sig) {
-      if (autoDownloadSingle && activeImages.length === 1) {
-        downloadBlobViaAnchor(activeImages[0].blob, activeImages[0].fileName);
-      }
-      if (gallerySection) {
-        gallerySection.hidden = false;
-      }
-      if (pagesStack) {
-        pagesStack.hidden = true;
-      }
-      return activeImages;
+  const generateAllPagesAutomatically = async () => {
+    const myGenId = ++generationId;
+    revokeRenderedImageUrls(activeImages);
+    activeImages = [];
+    if (gallerySection) {
+      gallerySection.hidden = true;
+      gallerySection.innerHTML = '';
     }
+    if (pagesStack) {
+      pagesStack.hidden = false;
+    }
+    syncControlVisuals(true);
 
-    if (isBusy) return null;
-    isBusy = true;
-    setControlsDisabled(true);
     let retryWarnNotice = '';
+    const initialMsg = `ছবি তৈরি হচ্ছে... পেজ ${formatDigits(1, 'bn')}/${formatDigits(paginated.pageCount, 'bn')}`;
+    setStatus(
+      'info',
+      `
+        <div>${escapeText(initialMsg)}</div>
+        <div class="report-progress-track">
+          <div class="report-progress-fill" style="width:${Math.round(100 / Math.max(1, paginated.pageCount))}%;"></div>
+        </div>
+      `
+    );
 
     try {
-      clearGeneratedPreview();
       const images = await renderReportImages({
         pages: paginated.pages,
         filenameBase: report.filenameBase,
         lang: report.lang,
         quality: selectedQuality,
         format: selectedFormat,
-        singleLongImage: singleLongImage && paginated.canSingleLongImage && paginated.pageCount > 1,
         onProgress: (msg, curr, tot) => {
+          if (myGenId !== generationId) return;
           const pct = Math.min(100, Math.round((curr / Math.max(1, tot)) * 100));
           const warnHtml = retryWarnNotice
             ? `<div style="color:#b45309;font-size:12px;">${escapeText(retryWarnNotice)}</div>`
@@ -521,98 +424,143 @@ async function renderReportFromHash(): Promise<void> {
           );
         },
         onRetryWarning: (msg) => {
+          if (myGenId !== generationId) return;
           retryWarnNotice = msg;
           setStatus('warn', `<div>${escapeText(msg)}</div>`);
         },
       });
 
-      activeImages = images;
-      lastRenderedSignature = sig;
-
-      if (autoDownloadSingle && images.length === 1) {
-        downloadBlobViaAnchor(images[0].blob, images[0].fileName);
+      if (myGenId !== generationId) {
+        revokeRenderedImageUrls(images);
+        return;
       }
 
-      renderGalleryAndActions(images);
-      return images;
+      activeImages = images;
+      syncControlVisuals(false);
+      renderGallery(images);
     } catch {
+      if (myGenId !== generationId) return;
+      syncControlVisuals(false);
       setStatus(
         'error',
-        '<div>ছবি তৈরি হয়নি। দয়া করে "স্ট্যান্ডার্ড" কোয়ালিটি বেছে আবার চেষ্টা করুন অথবা "PDF সেভ করুন" ব্যবহার করুন।</div>'
+        `
+          <div>ছবি তৈরি হয়নি। দয়া করে "স্ট্যান্ডার্ড" কোয়ালিটি বেছে আবার চেষ্টা করুন।</div>
+          <div>
+            <button type="button" id="retry-generate-btn" class="report-secondary-btn">আবার চেষ্টা করুন</button>
+          </div>
+        `
       );
-      return null;
-    } finally {
-      isBusy = false;
-      setControlsDisabled(false);
+      document.getElementById('retry-generate-btn')?.addEventListener('click', () => {
+        selectedQuality = 'standard';
+        void generateAllPagesAutomatically();
+      });
     }
   };
 
   qualityBtns.forEach((btn) => {
     btn.addEventListener('click', () => {
-      if (isBusy || singleLongImage) return;
       const q = btn.dataset.quality as ImageQualityKey;
       if (!q || q === selectedQuality) return;
       selectedQuality = q;
-      clearGeneratedPreview();
-      hideStatus();
-      syncControlVisuals();
+      void generateAllPagesAutomatically();
     });
   });
 
-  formatBtns.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      if (isBusy) return;
-      const f = btn.dataset.format as ImageFormatKey;
-      if (!f || f === selectedFormat) return;
-      selectedFormat = f;
-      clearGeneratedPreview();
-      hideStatus();
-      syncControlVisuals();
-    });
+  jpegCheckbox?.addEventListener('change', () => {
+    const nextFmt: ImageFormatKey = jpegCheckbox.checked ? 'jpeg' : 'png';
+    if (nextFmt === selectedFormat) return;
+    selectedFormat = nextFmt;
+    void generateAllPagesAutomatically();
   });
 
-  longCheckbox?.addEventListener('change', () => {
-    if (isBusy || !paginated.canSingleLongImage || paginated.pageCount <= 1) return;
-    singleLongImage = Boolean(longCheckbox.checked);
-    clearGeneratedPreview();
-    hideStatus();
-    syncControlVisuals();
-  });
-
-  syncControlVisuals();
-  setControlsDisabled(false);
-
-  saveImageBtn?.addEventListener('click', () => {
-    void ensureImagesGenerated(true);
-  });
-
-  shareImageBtn?.addEventListener('click', async () => {
-    const imgs = await ensureImagesGenerated(false);
-    if (!imgs || imgs.length === 0) return;
+  const handleSaveZip = async () => {
+    if (activeImages.length === 0 || !zipBtn || !saveImageBtn) return;
+    zipBtn.disabled = true;
+    saveImageBtn.disabled = true;
+    const origSave = saveImageBtn.textContent;
+    const origZip = zipBtn.textContent;
+    zipBtn.textContent = 'ZIP তৈরি হচ্ছে...';
     try {
-      const res = await shareRenderedReportImages(
-        imgs,
-        report.title,
-        `${report.title} · ${report.periodLabel}`
-      );
-      if (res === 'unsupported') {
-        setStatus(
-          'warn',
-          '<div>এই ব্রাউজারে সরাসরি ছবি শেয়ার সাপোর্ট করে না। "ছবি সেভ করুন" দিয়ে সেভ করে শেয়ার করুন।</div>'
-        );
-      }
+      const zipName = await downloadAllPagesZip(activeImages, report.filenameBase);
+      const fallbackZip = `${normalizeHisabFilePrefix(report.filenameBase)}.zip`;
+      setStatus('success', `<div>${escapeText(`সেভ হয়েছে (${zipName || fallbackZip})।`)}</div>`);
+      zipBtn.textContent = 'সেভ হয়েছে';
+      setTimeout(() => {
+        zipBtn.textContent = origZip || 'সব পেজ ZIP';
+        zipBtn.disabled = false;
+        saveImageBtn.disabled = false;
+        saveImageBtn.textContent = origSave || 'ছবি সেভ করুন';
+      }, 2200);
     } catch {
+      zipBtn.disabled = false;
+      saveImageBtn.disabled = false;
+      zipBtn.textContent = origZip || 'সব পেজ ZIP';
+      saveImageBtn.textContent = origSave || 'ছবি সেভ করুন';
+      setStatus('error', '<div>ZIP তৈরি করা যায়নি। প্রতিটি পেজ আলাদাভাবে সেভ করুন।</div>');
+    }
+  };
+
+  saveImageBtn?.addEventListener('click', async () => {
+    if (activeImages.length === 0) return;
+    if (activeImages.length === 1) {
+      try {
+        if (downloadBlobViaAnchor(activeImages[0].blob, activeImages[0].fileName)) {
+          setStatus('success', `<div>${escapeText(`সেভ হয়েছে (${activeImages[0].fileName})।`)}</div>`);
+        }
+      } catch {
+        setStatus('error', '<div>ছবি ডাউনলোড শুরু করা যায়নি। নিচের ছবি চেপে ধরে সেভ করুন।</div>');
+      }
+      return;
+    }
+    await handleSaveZip();
+  });
+
+  zipBtn?.addEventListener('click', () => {
+    void handleSaveZip();
+  });
+
+  sepBtn?.addEventListener('click', async () => {
+    if (activeImages.length === 0 || !sepBtn) return;
+    sepBtn.disabled = true;
+    const orig = sepBtn.textContent;
+    try {
+      await downloadPagesIndividually(activeImages);
       setStatus(
-        'warn',
-        '<div>শেয়ার চালু করা যায়নি। নিচের ছবি থেকে ডাউনলোড করে শেয়ার করুন।</div>'
+        'success',
+        `<div>${escapeText(`সেভ হয়েছে (${formatDigits(activeImages.length, 'bn')}টি পেজ আলাদাভাবে)।`)}</div>`
       );
+      sepBtn.textContent = 'সেভ হয়েছে';
+      setTimeout(() => {
+        sepBtn.textContent = orig || 'প্রতিটি পেজ আলাদা';
+        sepBtn.disabled = false;
+      }, 2200);
+    } catch {
+      sepBtn.disabled = false;
+      sepBtn.textContent = orig || 'প্রতিটি পেজ আলাদা';
+      setStatus('error', '<div>পেজগুলো ডাউনলোড শুরু করা যায়নি। নিচের প্রতিটি ছবির ডাউনলোড চাপুন।</div>');
     }
   });
 
-  printPdfBtn?.addEventListener('click', () => {
-    document.title = report.documentTitle;
-    window.print();
+  shareImageBtn?.addEventListener('click', async () => {
+    if (activeImages.length === 0) return;
+    try {
+      const res = await shareRenderedReportImages(
+        activeImages,
+        report.title,
+        `${report.title} · ${report.periodLabel}`
+      );
+      if (res === 'shared') {
+        setStatus('success', '<div>শেয়ার সম্পন্ন হয়েছে।</div>');
+      } else if (res === 'unsupported') {
+        syncControlVisuals(false);
+      }
+    } catch {
+      setStatus('warn', '<div>শেয়ার চালু করা যায়নি। "ছবি সেভ করুন" ব্যবহার করুন।</div>');
+    }
   });
+
+  // Automatically start generating images as soon as the page & fonts are ready
+  await generateAllPagesAutomatically();
 }
 
 registerOfflineServiceWorker();

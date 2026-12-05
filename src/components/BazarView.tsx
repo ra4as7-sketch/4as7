@@ -7,10 +7,10 @@ import {
   ChevronLeft,
   ChevronRight,
   Edit3,
-  FileText,
   FolderOpen,
   GripVertical,
   History,
+  Image as ImageIcon,
   Plus,
   ShoppingBasket,
   SlidersHorizontal,
@@ -132,7 +132,7 @@ interface BazarViewProps {
   }) => { id: string; l1Id?: string; l2Id?: string };
   onRenameNode: (nodeId: string, nameBn: string, nameEn: string) => void;
   onToggleHideNode: (nodeId: string) => void;
-  onOpenPdfReport?: () => void;
+  onOpenReportImage?: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -155,7 +155,7 @@ export const BazarView: React.FC<BazarViewProps> = ({
   onSaveCustomNode,
   onRenameNode,
   onToggleHideNode,
-  onOpenPdfReport,
+  onOpenReportImage,
   onNotify,
 }) => {
   const lang = data.settings.language;
@@ -703,14 +703,14 @@ export const BazarView: React.FC<BazarViewProps> = ({
           <h1 className="text-lg font-bold text-slate-900 dark:text-slate-100">
             {isEn ? 'Bazar' : 'বাজার'}
           </h1>
-          {onOpenPdfReport && (
+          {onOpenReportImage && (
             <button
               type="button"
-              onClick={onOpenPdfReport}
+              onClick={onOpenReportImage}
               className="min-h-[34px] px-2.5 rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1 shrink-0"
             >
-              <FileText className="w-3.5 h-3.5 text-red-600 dark:text-red-400 shrink-0" />
-              <span>{isEn ? 'PDF Report' : 'PDF রিপোর্ট'}</span>
+              <ImageIcon className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400 shrink-0" />
+              <span>{isEn ? 'Create report image' : 'রিপোর্ট ছবি করুন'}</span>
             </button>
           )}
         </div>

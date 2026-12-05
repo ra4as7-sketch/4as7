@@ -3,7 +3,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
-  FileText,
+  Image as ImageIcon,
   Pencil,
   Plus,
   Trash2,
@@ -77,7 +77,7 @@ interface ExpensesViewProps {
   }) => string;
   navigationFilter?: ExpensesNavigationFilters | null;
   onClearNavigationFilter?: () => void;
-  onOpenPdfReport?: () => void;
+  onOpenReportImage?: () => void;
 }
 
 export const ExpensesView: React.FC<ExpensesViewProps> = ({
@@ -94,7 +94,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   onCreateCustomCategory,
   navigationFilter,
   onClearNavigationFilter,
-  onOpenPdfReport,
+  onOpenReportImage,
 }) => {
   const lang = data.settings.language;
   const isEn = lang === 'en';
@@ -370,14 +370,14 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          {onOpenPdfReport && (
+          {onOpenReportImage && (
             <button
               type="button"
-              onClick={onOpenPdfReport}
+              onClick={onOpenReportImage}
               className="min-h-[44px] px-3 rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5 whitespace-nowrap"
             >
-              <FileText className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0" />
-              <span>{isEn ? 'PDF Report' : 'PDF রিপোর্ট'}</span>
+              <ImageIcon className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0" />
+              <span>{isEn ? 'Create report image' : 'রিপোর্ট ছবি করুন'}</span>
             </button>
           )}
           <button
