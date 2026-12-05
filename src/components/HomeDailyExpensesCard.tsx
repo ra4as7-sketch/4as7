@@ -300,6 +300,11 @@ export const HomeDailyExpensesCard: React.FC<HomeDailyExpensesCardProps> = ({
                     · {isEn ? 'Bazar' : 'বাজার'}
                   </span>
                 )}
+                {exp.isBazarWriteoff && (
+                  <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 shrink-0">
+                    · {isEn ? 'Written off' : 'ছেড়ে দেওয়া'}
+                  </span>
+                )}
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                 {exp.note ? `${catLabel} · ` : ''}

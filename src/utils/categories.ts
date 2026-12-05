@@ -249,6 +249,7 @@ export const INCOME_SOURCES: IncomeSourceDef[] = [
   { id: 'scholarship', nameBn: 'স্কলারশিপ', nameEn: 'Scholarship', color: '#2563EB' },
   { id: 'freelancing', nameBn: 'ফ্রিল্যান্সিং', nameEn: 'Freelancing', color: '#7C3AED' },
   { id: 'from_home', nameBn: 'বাড়ি থেকে পাঠানো', nameEn: 'Sent from Home', color: '#D97706' },
+  { id: 'bazar_leftover', nameBn: 'বাজারের বাকি টাকা', nameEn: 'Bazar Leftover', color: '#059669' },
   { id: 'debt_return', nameBn: 'দেনা ফেরত', nameEn: 'Debt Return', color: '#DB2777' },
   { id: 'others', nameBn: 'অন্যান্য', nameEn: 'Others', color: '#64748B' },
 ];
@@ -264,6 +265,8 @@ const INCOME_SOURCE_LEGACY_MAP: Record<string, string> = {
   স্কলারশিপ: 'scholarship',
   ফ্রিল্যান্সিং: 'freelancing',
   'বাড়ি থেকে পাঠানো': 'from_home',
+  'বাজারের বাকি টাকা': 'bazar_leftover',
+  'Bazar Leftover': 'bazar_leftover',
   'দেনা ফেরত': 'debt_return',
   'Debt Repayment': 'debt_return',
   অন্যান্য: 'others',

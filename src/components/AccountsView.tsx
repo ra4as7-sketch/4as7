@@ -5,7 +5,6 @@ import {
   CreditCard,
   History,
   Landmark,
-  ShoppingBasket,
   Smartphone,
   Trash2,
   Wallet,
@@ -25,7 +24,6 @@ import {
   ACCOUNT_DOT_BG,
   CASH_ACCOUNTS,
   computeAccountBalances,
-  computeBazarWalletBalance,
   computeLoanTotals,
   computeUnsettledLoanDebtsTotal,
   formatBengaliDate,
@@ -77,7 +75,6 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
 
   const balances = useMemo(() => computeAccountBalances(data), [data]);
   const totalAccountBalance = balances.bkash + balances.bank + balances.cash;
-  const bazarWalletBalance = useMemo(() => computeBazarWalletBalance(data), [data]);
   const loanStats = useMemo(() => computeLoanTotals(data), [data]);
   const unsettledLoanDebts = useMemo(() => computeUnsettledLoanDebtsTotal(data), [data]);
   const totalCombinedLoanOutstanding =
@@ -366,31 +363,6 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
             );
           })}
         </div>
-
-        {bazarWalletBalance > 0 && (
-          <button
-            type="button"
-            onClick={() => onNavigateTab('bazar')}
-            className="w-full rounded-xl bg-emerald-500/10 dark:bg-emerald-950/30 border border-emerald-500/30 px-4 py-3 flex items-center justify-between gap-2 text-left hover:bg-emerald-500/15"
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <ShoppingBasket className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
-              <div className="min-w-0">
-                <p className="text-xs font-bold text-emerald-900 dark:text-emerald-200">
-                  {isEn ? 'Bazar Wallet' : 'বাজারের টাকা'}
-                </p>
-                <p className="text-[11px] text-emerald-800/80 dark:text-emerald-300/80 truncate">
-                  {isEn
-                    ? `Separated from ${getAccountLabel(data.bazarBudget.account, lang)}`
-                    : `${getAccountLabel(data.bazarBudget.account, lang)} থেকে আলাদা করা`}
-                </p>
-              </div>
-            </div>
-            <span className="text-sm font-bold text-emerald-700 dark:text-emerald-300 tabular-nums shrink-0">
-              {formatTaka(bazarWalletBalance, { lang })}
-            </span>
-          </button>
-        )}
       </section>
 
       {/* Loan Liability Card */}

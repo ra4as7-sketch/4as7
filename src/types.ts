@@ -60,6 +60,7 @@ export interface ExpenseEntry {
   linkedLoanRepaymentId?: string;
   linkedUpcomingId?: string;
   linkedBazarTripId?: string;
+  isBazarWriteoff?: boolean;
 }
 
 export interface ExpenseTemplate {
@@ -100,6 +101,7 @@ export interface IncomeEntry {
   createdAt: number;
   source?: string;
   linkedDebtTxId?: string;
+  linkedBazarTripId?: string;
 }
 
 export interface TransferEntry {
@@ -186,6 +188,17 @@ export interface DebtSettlement {
   createdAt: number;
 }
 
+export interface BazarDebtResolution {
+  id: string;
+  kind: 'receive' | 'writeoff';
+  amount: number;
+  account?: CashAccountId;
+  date: string; // YYYY-MM-DD
+  note?: string;
+  linkedExpenseId?: string;
+  createdAt: number;
+}
+
 export interface DebtTransaction {
   id: string;
   friendId: string;
@@ -205,6 +218,10 @@ export interface DebtTransaction {
   extraCashAccount?: CashAccountId; // cash account that received extraCashAmount
   settlements?: DebtSettlement[];
   settledDate?: string; // YYYY-MM-DD when fully settled
+  // Bazar extra spending debt (receivable from Home/fromWhom)
+  isBazarExtra?: boolean;
+  linkedBazarTripId?: string;
+  bazarResolutions?: BazarDebtResolution[];
 }
 
 export type Language = 'bn' | 'en';
@@ -300,6 +317,7 @@ export interface BazarListItem {
   actualTotalPrice?: number;
   pricePerUnit?: number;
   shopName?: string;
+  isGroupPayment?: boolean;
   boughtAt?: number;
   createdAt: number;
 }
@@ -320,18 +338,24 @@ export interface BazarPurchaseRecord {
   totalPrice: number;
   pricePerUnit: number;
   shopName?: string;
+  isGroupPayment?: boolean;
   tripId?: string; // 'active' while in current list, or finished trip id
   listItemId?: string;
   createdAt: number;
 }
 
+export type BazarBudgetSourceType = 'home_budget' | 'own_money';
+
 export interface BazarTripBudget {
   tripBudget: number;
   note?: string;
   account: CashAccountId;
-  walletSeparated: boolean;
+  sourceType: BazarBudgetSourceType;
+  fromWhom: string;
   categoryBudgets: Record<string, number>;
 }
+
+export type BazarLeftoverAction = 'none' | 'returned_home' | 'added_to_balance' | 'split';
 
 export interface BazarFinishedTrip {
   id: string;
@@ -340,9 +364,17 @@ export interface BazarFinishedTrip {
   recordMode: 'single' | 'per_category';
   totalSpent: number;
   budget: number;
-  walletSeparated?: boolean;
-  walletAccount?: CashAccountId;
+  note?: string;
+  sourceType?: BazarBudgetSourceType;
+  fromWhom?: string;
+  leftoverAction?: BazarLeftoverAction;
+  leftoverReturnedAmount?: number;
+  leftoverKeptAmount?: number;
+  returnAccount?: CashAccountId;
+  linkedIncomeId?: string;
+  extraAmount?: number;
   extraPaidAccount?: CashAccountId;
+  linkedDebtTxId?: string;
   items: BazarListItem[];
   linkedExpenseIds: string[];
   linkedTransferId?: string;
@@ -360,6 +392,7 @@ export interface BazarSavedTemplateItem {
   plannedQty: number;
   unit: BazarUnit;
   estimatedPrice?: number;
+  shopName?: string;
   note?: string;
 }
 
@@ -367,6 +400,8 @@ export interface BazarSavedTemplate {
   id: string;
   name: string;
   budget?: number;
+  fromWhom?: string;
+  sourceType?: BazarBudgetSourceType;
   items: BazarSavedTemplateItem[];
   createdAt: number;
 }

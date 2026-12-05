@@ -111,7 +111,8 @@ export function createEmptyData(): HisabData {
       tripBudget: 0,
       note: '',
       account: 'cash',
-      walletSeparated: false,
+      sourceType: 'home_budget',
+      fromWhom: 'বাড়ি',
       categoryBudgets: {},
     },
     bazarPurchaseLog: [],
@@ -570,7 +571,7 @@ function normalizeLoadedData(raw: Partial<HisabData>): HisabData {
   }
 
   // Normalize Bazar trip budget
-  const rawBB = raw.bazarBudget;
+  const rawBB = raw.bazarBudget as (HisabData['bazarBudget'] & { walletSeparated?: boolean }) | undefined;
   const bazarCategoryBudgets: Record<string, number> = {};
   if (rawBB?.categoryBudgets && typeof rawBB.categoryBudgets === 'object') {
     for (const [k, v] of Object.entries(rawBB.categoryBudgets)) {
@@ -585,7 +586,14 @@ function normalizeLoadedData(raw: Partial<HisabData>): HisabData {
         : 0,
     note: typeof rawBB?.note === 'string' ? rawBB.note : '',
     account: isValidCashAccount(rawBB?.account) ? rawBB.account : 'cash',
-    walletSeparated: Boolean(rawBB?.walletSeparated),
+    sourceType:
+      rawBB?.sourceType === 'own_money'
+        ? 'own_money'
+        : 'home_budget',
+    fromWhom:
+      typeof rawBB?.fromWhom === 'string' && rawBB.fromWhom.trim()
+        ? rawBB.fromWhom.trim()
+        : 'বাড়ি',
     categoryBudgets: bazarCategoryBudgets,
   };
 

@@ -9,13 +9,14 @@ import {
   Star,
   Store,
   Trash2,
-  Wallet,
   X,
 } from 'lucide-react';
 import {
   AccountId,
+  BazarBudgetSourceType,
   BazarFinishedTrip,
   BazarItemMeta,
+  BazarLeftoverAction,
   BazarListItem,
   BazarPurchaseRecord,
   BazarSavedTemplate,
@@ -25,11 +26,9 @@ import {
   Language,
 } from '../types';
 import {
-  CASH_ACCOUNTS,
   formatBengaliDate,
   formatDigits,
   formatTaka,
-  getAccountLabel,
   getTodayISO,
   parseNumericInput,
 } from '../utils/bengali';
@@ -53,6 +52,7 @@ interface BazarTickModalProps {
   lang: Language;
   meta?: BazarItemMeta;
   lastPurchase?: BazarPurchaseRecord;
+  rememberedShops?: string[];
   onClose: () => void;
   onConfirm: (payload: {
     itemId: string;
@@ -69,6 +69,7 @@ export const BazarTickModal: React.FC<BazarTickModalProps> = ({
   lang,
   meta,
   lastPurchase,
+  rememberedShops = [],
   onClose,
   onConfirm,
 }) => {
@@ -332,10 +333,32 @@ export const BazarTickModal: React.FC<BazarTickModalProps> = ({
                 type="text"
                 value={shopName}
                 onChange={(e) => setShopName(e.target.value)}
-                placeholder={isEn ? 'e.g. Karwan Bazar / Shwapno' : 'যেমন: কাঁচাবাজার / মুদি দোকান'}
-                className="w-full min-h-[42px] pl-9 pr-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+                placeholder={isEn ? 'e.g. Rahim Store / Fish Market' : 'যেমন: রহিম স্টোর / সবজি বাজার'}
+                className="w-full min-h-[42px] pl-9 pr-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-base sm:text-sm text-slate-900 dark:text-slate-100"
               />
             </div>
+            {rememberedShops.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 mt-1.5">
+                {rememberedShops
+                  .filter(
+                    (s) =>
+                      s.toLowerCase() !== shopName.trim().toLowerCase() &&
+                      (!shopName.trim() ||
+                        s.toLowerCase().includes(shopName.trim().toLowerCase()))
+                  )
+                  .slice(0, 6)
+                  .map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      onClick={() => setShopName(s)}
+                      className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-teal-700/10 text-[11px] font-medium text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700"
+                    >
+                      {s}
+                    </button>
+                  ))}
+              </div>
+            )}
           </div>
 
           {error && <p className="text-xs text-red-600 dark:text-red-400">{error}</p>}
@@ -593,7 +616,7 @@ export const BazarItemDetailModal: React.FC<BazarItemDetailModalProps> = ({
 };
 
 // =============================================================================
-// 3. BAZAR BUDGET SETTINGS MODAL
+// 3. BAZAR BUDGET SETTINGS MODAL (HOME BUDGET VS OWN MONEY)
 // =============================================================================
 
 interface BazarBudgetModalProps {
@@ -632,8 +655,11 @@ export const BazarBudgetModal: React.FC<BazarBudgetModalProps> = ({
     budget.tripBudget > 0 ? String(budget.tripBudget) : ''
   );
   const [note, setNote] = useState(budget.note || '');
+  const [sourceType, setSourceType] = useState<BazarBudgetSourceType>(
+    budget.sourceType || 'home_budget'
+  );
+  const [fromWhom, setFromWhom] = useState(budget.fromWhom || 'বাড়ি');
   const [account, setAccount] = useState<CashAccountId>(budget.account || 'cash');
-  const [walletSeparated, setWalletSeparated] = useState(Boolean(budget.walletSeparated));
   const [monthlyStr, setMonthlyStr] = useState(
     monthlyBudget > 0 ? String(monthlyBudget) : ''
   );
@@ -648,6 +674,10 @@ export const BazarBudgetModal: React.FC<BazarBudgetModalProps> = ({
   const [showCatLimits, setShowCatLimits] = useState(false);
 
   if (!isOpen) return null;
+
+  const quickSources = isEn
+    ? ['Home', 'Mom', 'Dad', 'Family']
+    : ['বাড়ি', 'আম্মু', 'আব্বু', 'বাসা থেকে'];
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -665,7 +695,8 @@ export const BazarBudgetModal: React.FC<BazarBudgetModalProps> = ({
         tripBudget: cleanTrip,
         note: note.trim(),
         account,
-        walletSeparated: cleanTrip > 0 ? walletSeparated : false,
+        sourceType,
+        fromWhom: fromWhom.trim() || 'বাড়ি',
         categoryBudgets: nextCatBudgets,
       },
       Number.isFinite(parsedMonthly) && parsedMonthly > 0 ? Math.round(parsedMonthly) : 0
@@ -685,7 +716,7 @@ export const BazarBudgetModal: React.FC<BazarBudgetModalProps> = ({
 
         <div className="flex items-center justify-between">
           <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
-            {isEn ? 'Bazar Budget & Money Carried' : 'বাজারের বাজেট / নিয়ে যাওয়া টাকা'}
+            {isEn ? 'Bazar Budget & Source' : 'বাজারের বাজেট ও টাকার উৎস'}
           </h3>
           <button
             type="button"
@@ -697,6 +728,93 @@ export const BazarBudgetModal: React.FC<BazarBudgetModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
+          {/* Money Source Switch: Home Budget vs Own Money */}
+          <div>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+              {isEn ? 'Money Source' : 'টাকা কোথা থেকে এসেছে?'}
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setSourceType('home_budget')}
+                className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-semibold transition-colors ${
+                  sourceType === 'home_budget'
+                    ? 'border-teal-700 bg-teal-700/12 text-teal-900 dark:text-teal-200'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                {isEn ? 'Home Budget' : 'বাড়ির বাজেট'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setSourceType('own_money')}
+                className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-semibold transition-colors ${
+                  sourceType === 'own_money'
+                    ? 'border-teal-700 bg-teal-700/12 text-teal-900 dark:text-teal-200'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                {isEn ? 'Own Money' : 'নিজের টাকায়'}
+              </button>
+            </div>
+            {sourceType === 'home_budget' ? (
+              <p className="text-[11px] text-emerald-700 dark:text-emerald-300 mt-1.5 leading-relaxed">
+                {isEn
+                  ? 'Not connected to your bKash/Bank/Cash balances. Spending stays separate unless you keep leftover or pay extra.'
+                  : 'এই বাজেট আপনার বিকাশ/ব্যাংক/হাতের টাকার সাথে যুক্ত নয়। বাজারের খরচ সরাসরি আপনার ব্যালেন্স থেকে কাটবে না।'}
+              </p>
+            ) : (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5">
+                {isEn
+                  ? 'Paid from your personal account when you finish the trip and recorded in Daily Expenses.'
+                  : 'নিজের অ্যাকাউন্ট থেকে খরচ হবে এবং বাজার শেষে দৈনিক খরচে যুক্ত হবে।'}
+              </p>
+            )}
+          </div>
+
+          {sourceType === 'home_budget' ? (
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                {isEn ? 'Received From' : 'কার কাছ থেকে নিলাম'}
+              </label>
+              <input
+                type="text"
+                value={fromWhom}
+                onChange={(e) => setFromWhom(e.target.value)}
+                placeholder={isEn ? 'Home' : 'বাড়ি'}
+                className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-base sm:text-sm text-slate-900 dark:text-slate-100"
+              />
+              <div className="flex flex-wrap gap-1.5 mt-1.5">
+                {quickSources.map((src) => (
+                  <button
+                    key={src}
+                    type="button"
+                    onClick={() => setFromWhom(src)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border ${
+                      fromWhom === src
+                        ? 'bg-teal-700 text-white border-teal-700'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                    }`}
+                  >
+                    {src}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                {isEn ? 'Default Personal Account' : 'নিজের অ্যাকাউন্ট'}
+              </label>
+              <AccountSelector
+                value={account}
+                onChange={(a) => setAccount(a as CashAccountId)}
+                balances={balances}
+                lang={lang}
+              />
+            </div>
+          )}
+
           <div>
             <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
               {isEn ? 'Trip Budget / Money Taken (৳)' : 'এই বাজারের বাজেট / নিয়ে যাওয়া টাকা (৳)'}
@@ -757,42 +875,9 @@ export const BazarBudgetModal: React.FC<BazarBudgetModalProps> = ({
               value={note}
               onChange={(e) => setNote(e.target.value)}
               placeholder={isEn ? 'Weekly groceries...' : 'সাপ্তাহিক বাজার...'}
-              className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm"
+              className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-base sm:text-sm"
             />
           </div>
-
-          <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-              {isEn ? 'Account' : 'টাকার উৎস অ্যাকাউন্ট'}
-            </label>
-            <AccountSelector
-              value={account}
-              onChange={(a) => setAccount(a as CashAccountId)}
-              balances={balances}
-              lang={lang}
-            />
-          </div>
-
-          {/* Separate Bazar Wallet Toggle */}
-          <label className="flex items-start justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B0F14] p-3 cursor-pointer">
-            <div className="space-y-0.5">
-              <span className="text-xs font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
-                <Wallet className="w-3.5 h-3.5 text-emerald-600" />
-                {isEn ? 'Separate Bazar Money' : 'টাকা আলাদা করুন'}
-              </span>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                {isEn
-                  ? 'Temporarily sets aside the budget from the selected account into a "Bazar Wallet" until you finish the trip.'
-                  : 'চালু করলে বাজেটের টাকা অ্যাকাউন্ট থেকে সাময়িকভাবে "বাজারের টাকা" হিসেবে আলাদা থাকবে, বাজার শেষে বাকি টাকা ফেরত যাবে।'}
-              </p>
-            </div>
-            <input
-              type="checkbox"
-              checked={walletSeparated}
-              onChange={(e) => setWalletSeparated(e.target.checked)}
-              className="w-5 h-5 mt-0.5 rounded accent-teal-700 shrink-0"
-            />
-          </label>
 
           {/* Monthly Bazar Budget */}
           <div>
@@ -805,7 +890,7 @@ export const BazarBudgetModal: React.FC<BazarBudgetModalProps> = ({
               value={monthlyStr}
               onChange={(e) => setMonthlyStr(e.target.value)}
               placeholder={isEn ? 'Optional monthly cap' : 'যেমন: ৮০০০'}
-              className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm tabular-nums"
+              className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-base sm:text-sm tabular-nums"
             />
           </div>
 
@@ -872,6 +957,498 @@ export const BazarBudgetModal: React.FC<BazarBudgetModalProps> = ({
 };
 
 // =============================================================================
+// 3B. SHOP GROUP PAY MODAL ("গ্রুপ পে")
+// =============================================================================
+
+interface BazarGroupPayModalProps {
+  isOpen: boolean;
+  shopName: string;
+  items: BazarListItem[];
+  preselectedIds?: string[];
+  budget: BazarTripBudget;
+  balances: Record<AccountId, number>;
+  bazarItemMeta: Record<string, BazarItemMeta>;
+  defaultAccount: CashAccountId;
+  rememberedShops?: string[];
+  lang: Language;
+  onClose: () => void;
+  onConfirm: (payload: {
+    shopName?: string;
+    totalPaid: number;
+    account?: CashAccountId;
+    entries: {
+      itemId: string;
+      actualQty: number;
+      actualUnit: BazarUnit;
+      actualTotalPrice: number;
+      pricePerUnit: number;
+    }[];
+  }) => void;
+}
+
+export const BazarGroupPayModal: React.FC<BazarGroupPayModalProps> = ({
+  isOpen,
+  shopName: initialShopName,
+  items,
+  preselectedIds,
+  budget,
+  balances,
+  bazarItemMeta,
+  defaultAccount,
+  rememberedShops = [],
+  lang,
+  onClose,
+  onConfirm,
+}) => {
+  const isEn = lang === 'en';
+
+  const getItemEstimate = (it: BazarListItem, qtyOverride?: number): number => {
+    const qty = qtyOverride ?? it.plannedQty ?? 1;
+    if (it.estimatedPrice && it.estimatedPrice > 0) return it.estimatedPrice;
+    const key = makeBazarItemKey(it);
+    const meta = bazarItemMeta[key];
+    if (meta?.lastPricePerUnit && meta.lastPricePerUnit > 0) {
+      return Math.round(meta.lastPricePerUnit * qty * 100) / 100;
+    }
+    if (meta?.lastPrice && meta.lastPrice > 0) {
+      return Math.round(meta.lastPrice * 100) / 100;
+    }
+    return 0;
+  };
+
+  const [selectedMap, setSelectedMap] = useState<Record<string, boolean>>(() => {
+    const map: Record<string, boolean> = {};
+    const usePre = preselectedIds && preselectedIds.length > 0;
+    const preSet = new Set(preselectedIds || []);
+    for (const it of items) {
+      map[it.id] = usePre ? preSet.has(it.id) : true;
+    }
+    return map;
+  });
+
+  const [qtysStr, setQtysStr] = useState<Record<string, string>>(() => {
+    const out: Record<string, string> = {};
+    for (const it of items) out[it.id] = String(it.actualQty ?? it.plannedQty ?? 1);
+    return out;
+  });
+
+  // Any item with pre-entered actualTotalPrice starts pinned; user edits also pin
+  const [pinnedMap, setPinnedMap] = useState<Record<string, string>>(() => {
+    const out: Record<string, string> = {};
+    for (const it of items) {
+      if (it.actualTotalPrice && it.actualTotalPrice > 0) {
+        out[it.id] = String(it.actualTotalPrice);
+      }
+    }
+    return out;
+  });
+
+  const defaultEstimatedTotal = useMemo(() => {
+    let sum = 0;
+    for (const it of items) {
+      if (!selectedMap[it.id]) continue;
+      if (pinnedMap[it.id] !== undefined) {
+        const p = parseNumericInput(pinnedMap[it.id]);
+        if (Number.isFinite(p) && p >= 0) sum += p;
+      } else {
+        sum += getItemEstimate(it);
+      }
+    }
+    return Math.round(sum * 100) / 100;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const [totalStr, setTotalStr] = useState(
+    defaultEstimatedTotal > 0 ? String(defaultEstimatedTotal) : ''
+  );
+  const [editedShop, setEditedShop] = useState(initialShopName);
+  const [account, setAccount] = useState<CashAccountId>(budget.account || defaultAccount);
+  const [error, setError] = useState('');
+
+  if (!isOpen) return null;
+
+  const selectedItems = items.filter((it) => selectedMap[it.id]);
+  const parsedTotal = parseNumericInput(totalStr);
+  const validTotal =
+    totalStr.trim() && Number.isFinite(parsedTotal) && parsedTotal >= 0
+      ? Math.round(parsedTotal * 100) / 100
+      : 0;
+
+  // Compute known price sum & distributed price per selected item
+  let knownEstimateSum = 0;
+  let knownCount = 0;
+  let pinnedSum = 0;
+  const unpinnedItems: { item: BazarListItem; est: number }[] = [];
+
+  for (const it of selectedItems) {
+    const q = parseNumericInput(qtysStr[it.id] || '');
+    const qty = Number.isFinite(q) && q > 0 ? q : it.plannedQty || 1;
+    const est = getItemEstimate(it, qty);
+    if (est > 0) {
+      knownEstimateSum += est;
+      knownCount++;
+    }
+    if (pinnedMap[it.id] !== undefined) {
+      const pVal = parseNumericInput(pinnedMap[it.id]);
+      pinnedSum += Number.isFinite(pVal) && pVal >= 0 ? pVal : 0;
+    } else {
+      unpinnedItems.push({ item: it, est });
+    }
+  }
+
+  const remainingToDistribute = Math.max(0, Math.round((validTotal - pinnedSum) * 100) / 100);
+  const unpinnedEstSum = unpinnedItems.reduce((s, u) => s + u.est, 0);
+
+  const distributedPrices: Record<string, number> = {};
+  for (const it of selectedItems) {
+    if (pinnedMap[it.id] !== undefined) {
+      const pVal = parseNumericInput(pinnedMap[it.id]);
+      distributedPrices[it.id] =
+        Number.isFinite(pVal) && pVal >= 0 ? Math.round(pVal * 100) / 100 : 0;
+    }
+  }
+
+  if (unpinnedItems.length > 0) {
+    let runningAllocated = 0;
+    unpinnedItems.forEach((u, idx) => {
+      let share = 0;
+      if (idx === unpinnedItems.length - 1) {
+        share = Math.max(0, Math.round((remainingToDistribute - runningAllocated) * 100) / 100);
+      } else if (unpinnedEstSum > 0) {
+        share = Math.round(((remainingToDistribute * u.est) / unpinnedEstSum) * 100) / 100;
+        runningAllocated += share;
+      } else {
+        share = Math.round((remainingToDistribute / unpinnedItems.length) * 100) / 100;
+        runningAllocated += share;
+      }
+      distributedPrices[u.item.id] = share;
+    });
+  }
+
+  const allocatedGrandTotal = Math.round(
+    selectedItems.reduce((s, it) => s + (distributedPrices[it.id] || 0), 0) * 100
+  ) / 100;
+
+  const adjustmentDiff =
+    knownEstimateSum > 0 && validTotal > 0
+      ? Math.round((validTotal - knownEstimateSum) * 100) / 100
+      : 0;
+
+  const isOwnMoney = budget.sourceType === 'own_money';
+  const lowBalance = isOwnMoney && validTotal > balances[account];
+
+  const handleConfirm = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (selectedItems.length === 0) {
+      setError(isEn ? 'Select at least one item' : 'কমপক্ষে একটি আইটেম নির্বাচন করুন');
+      return;
+    }
+    if (!totalStr.trim() || !Number.isFinite(parsedTotal) || parsedTotal < 0) {
+      setError(isEn ? 'Enter the total paid amount' : 'দোকানে মোট কত টাকা দিয়েছেন তা লিখুন');
+      return;
+    }
+
+    const entries = selectedItems.map((it) => {
+      const q = parseNumericInput(qtysStr[it.id] || '');
+      const actualQty = Number.isFinite(q) && q > 0 ? Math.round(q * 1000) / 1000 : it.plannedQty || 1;
+      const actualUnit = it.actualUnit || it.unit;
+      const actualTotalPrice = distributedPrices[it.id] ?? 0;
+      const pricePerUnit =
+        actualQty > 0 ? Math.round((actualTotalPrice / actualQty) * 100) / 100 : 0;
+      return {
+        itemId: it.id,
+        actualQty,
+        actualUnit,
+        actualTotalPrice,
+        pricePerUnit,
+      };
+    });
+
+    onConfirm({
+      shopName: editedShop.trim() || undefined,
+      totalPaid: allocatedGrandTotal > 0 ? allocatedGrandTotal : validTotal,
+      account: isOwnMoney ? account : undefined,
+      entries,
+    });
+  };
+
+  return (
+    <div
+      className="fixed modal-above-nav z-[60] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs"
+      role="dialog"
+      aria-modal="true"
+      aria-label={isEn ? 'Group Pay' : 'গ্রুপ পে'}
+    >
+      <div className="w-full sm:max-w-lg max-h-full overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#131A22] border-t sm:border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-2xl">
+        <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto sm:hidden" />
+
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <h3 className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+              <Store className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0" />
+              <span className="truncate">
+                {initialShopName || (isEn ? 'Other Shops' : 'অন্যান্য দোকান')} ·{' '}
+                {isEn ? 'Group Pay' : 'গ্রুপ পে'}
+              </span>
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+              {isEn
+                ? `${selectedItems.length} of ${items.length} items selected`
+                : `${formatDigits(items.length, lang)}টির মধ্যে ${formatDigits(selectedItems.length, lang)}টি আইটেম নির্বাচিত`}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[40px] min-w-[40px] -mr-2 -mt-1 flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <form onSubmit={handleConfirm} className="space-y-3.5">
+          {/* Shop Name (optional / editable) */}
+          <div>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              {isEn ? 'Shop Name (optional)' : 'দোকানের নাম (ঐচ্ছিক)'}
+            </label>
+            <input
+              type="text"
+              value={editedShop}
+              onChange={(e) => setEditedShop(e.target.value)}
+              placeholder={isEn ? 'e.g. Rahim Store' : 'যেমন: রহিম স্টোর'}
+              className="w-full min-h-[40px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-base sm:text-sm"
+            />
+            {rememberedShops.length > 0 && (
+              <div className="flex flex-wrap gap-1 mt-1.5">
+                {rememberedShops
+                  .filter((s) => s.toLowerCase() !== editedShop.trim().toLowerCase())
+                  .slice(0, 5)
+                  .map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      onClick={() => setEditedShop(s)}
+                      className="px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px] text-slate-700 dark:text-slate-300"
+                    >
+                      {s}
+                    </button>
+                  ))}
+              </div>
+            )}
+          </div>
+
+          {/* Total Paid Input */}
+          <div className="rounded-xl bg-teal-700/8 border border-teal-700/20 p-3.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                {isEn ? 'Total Amount Paid to Shop (৳)' : 'দোকানে মোট কত টাকা দিয়েছেন? (৳)'}
+              </label>
+              {Object.keys(pinnedMap).length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setPinnedMap({})}
+                  className="text-[11px] font-semibold text-teal-700 dark:text-teal-400 hover:underline"
+                >
+                  {isEn ? 'Auto-split all' : 'সব অটো-ভাগ করুন'}
+                </button>
+              )}
+            </div>
+            <input
+              type="text"
+              inputMode="decimal"
+              autoFocus
+              value={totalStr}
+              onChange={(e) => setTotalStr(e.target.value)}
+              placeholder="০"
+              className="w-full min-h-[48px] px-3 rounded-xl bg-white dark:bg-[#0B0F14] border border-teal-700/40 text-xl font-bold text-slate-900 dark:text-slate-100 tabular-nums focus:outline-none focus:ring-2 focus:ring-teal-600"
+            />
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
+              {knownCount > 0 && (
+                <span className="text-slate-600 dark:text-slate-400">
+                  {isEn ? 'Known estimates:' : 'আনুমানিক যোগফল:'}{' '}
+                  {formatTaka(knownEstimateSum, { lang })}
+                </span>
+              )}
+              {adjustmentDiff < -0.01 && (
+                <span className="px-2 py-0.5 rounded-lg bg-emerald-600/15 text-emerald-700 dark:text-emerald-300 font-bold">
+                  {isEn ? 'Discount' : 'ছাড়'} {formatTaka(Math.abs(adjustmentDiff), { lang })}
+                </span>
+              )}
+              {adjustmentDiff > 0.01 && (
+                <span className="px-2 py-0.5 rounded-lg bg-amber-500/15 text-amber-800 dark:text-amber-300 font-bold">
+                  {isEn ? 'Extra' : 'অতিরিক্ত'} {formatTaka(adjustmentDiff, { lang })}
+                </span>
+              )}
+            </div>
+          </div>
+
+          {isOwnMoney && (
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                {isEn ? 'Account (Own Money)' : 'কোন অ্যাকাউন্ট থেকে দিচ্ছেন?'}
+              </label>
+              <AccountSelector
+                value={account}
+                onChange={(a) => setAccount(a as CashAccountId)}
+                balances={balances}
+                lang={lang}
+              />
+              {lowBalance && (
+                <div className="rounded-xl bg-amber-500/12 border border-amber-500/30 px-3 py-2 flex items-start gap-2 text-xs text-amber-800 dark:text-amber-300">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>
+                    {isEn
+                      ? 'Warning: Chosen account balance is less than this amount.'
+                      : 'সতর্কতা: নির্বাচিত অ্যাকাউন্টের ব্যালেন্সের চেয়ে টাকার পরিমাণ বেশি।'}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Distributed Items Editable Preview */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-300">
+              <span>{isEn ? 'Item-wise Distribution (Editable)' : 'আইটেম অনুযায়ী ভাগ (সংশোধনযোগ্য)'}</span>
+              <span className="tabular-nums text-teal-700 dark:text-teal-400">
+                {formatTaka(allocatedGrandTotal, { lang })}
+              </span>
+            </div>
+
+            <div className="max-h-60 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-[#0B0F14]">
+              {items.map((it) => {
+                const included = Boolean(selectedMap[it.id]);
+                const nm = isEn ? it.nameEn || it.name : it.nameBn || it.name;
+                const isPinned = pinnedMap[it.id] !== undefined;
+                const priceVal = isPinned
+                  ? pinnedMap[it.id]
+                  : distributedPrices[it.id] !== undefined
+                    ? String(distributedPrices[it.id])
+                    : '';
+
+                return (
+                  <div
+                    key={it.id}
+                    className={`p-2.5 flex items-center justify-between gap-2 ${
+                      !included ? 'opacity-50' : ''
+                    }`}
+                  >
+                    <label className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={included}
+                        onChange={(e) =>
+                          setSelectedMap((p) => ({ ...p, [it.id]: e.target.checked }))
+                        }
+                        className="w-4 h-4 accent-teal-700 shrink-0"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                          {nm}
+                        </p>
+                        <div className="flex items-center gap-1 mt-0.5 text-[11px] text-slate-500">
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            disabled={!included}
+                            value={qtysStr[it.id] || ''}
+                            onChange={(e) =>
+                              setQtysStr((p) => ({ ...p, [it.id]: e.target.value }))
+                            }
+                            aria-label={isEn ? 'Quantity' : 'পরিমাণ'}
+                            className="w-12 min-h-[26px] px-1.5 rounded bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-700 text-[11px] text-center tabular-nums"
+                          />
+                          <span>{getBazarUnitLabel(it.unit, lang)}</span>
+                          {getItemEstimate(it) > 0 && (
+                            <span className="tabular-nums">
+                              · ~{formatTaka(getItemEstimate(it), { lang })}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </label>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        disabled={!included}
+                        value={included ? priceVal : '0'}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setPinnedMap((prev) => {
+                            if (!v.trim()) {
+                              const next = { ...prev };
+                              delete next[it.id];
+                              return next;
+                            }
+                            return { ...prev, [it.id]: v };
+                          });
+                        }}
+                        aria-label={isEn ? 'Price' : 'দাম'}
+                        className={`w-20 min-h-[34px] px-2 rounded-lg text-right text-xs font-bold tabular-nums border ${
+                          isPinned
+                            ? 'bg-amber-50 dark:bg-amber-950/30 border-amber-400 dark:border-amber-700 text-slate-900 dark:text-slate-100'
+                            : 'bg-white dark:bg-[#131A22] border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100'
+                        }`}
+                      />
+                      {isPinned && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPinnedMap((prev) => {
+                              const next = { ...prev };
+                              delete next[it.id];
+                              return next;
+                            })
+                          }
+                          title={isEn ? 'Unlock for auto-split' : 'অটো-ভাগ করুন'}
+                          className="text-[10px] px-1 text-slate-400 hover:text-teal-700"
+                        >
+                          ×
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            {pinnedSum > validTotal && validTotal > 0 && (
+              <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                {isEn
+                  ? `Fixed item prices (${formatTaka(pinnedSum, { lang })}) exceed entered total.`
+                  : `নির্ধারিত আইটেমের যোগফল (${formatTaka(pinnedSum, { lang })}) মোট টাকার চেয়ে বেশি।`}
+              </p>
+            )}
+          </div>
+
+          {error && <p className="text-xs text-red-600 dark:text-red-400">{error}</p>}
+
+          <div className="flex gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex-1 min-h-[46px] rounded-xl border border-slate-300 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-300"
+            >
+              {isEn ? 'Cancel' : 'বাতিল'}
+            </button>
+            <button
+              type="submit"
+              className="flex-1 min-h-[46px] rounded-xl bg-teal-700 hover:bg-teal-800 text-sm font-semibold text-white flex items-center justify-center gap-1.5"
+            >
+              <Check className="w-4 h-4" />
+              <span>{isEn ? 'Confirm Group Pay' : 'গ্রুপ পে সেভ করুন'}</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+};
+
+// =============================================================================
 // 4. FINISH TRIP ("বাজার শেষ") MODAL
 // =============================================================================
 
@@ -887,8 +1464,11 @@ interface BazarFinishTripModalProps {
     account: CashAccountId;
     date: string;
     recordMode: 'single' | 'per_category';
-    returnAccount: CashAccountId;
-    extraPaidAccount: CashAccountId;
+    leftoverAction?: BazarLeftoverAction;
+    leftoverReturnedAmount?: number;
+    leftoverKeptAmount?: number;
+    returnAccount?: CashAccountId;
+    extraPaidAccount?: CashAccountId;
   }) => void;
 }
 
@@ -904,27 +1484,114 @@ export const BazarFinishTripModal: React.FC<BazarFinishTripModalProps> = ({
 }) => {
   const isEn = lang === 'en';
   const today = getTodayISO();
-  const [account, setAccount] = useState<CashAccountId>(budget.account || defaultAccount);
-  const [date, setDate] = useState(today);
-  const [recordMode, setRecordMode] = useState<'single' | 'per_category'>('single');
-  const [returnAccount, setReturnAccount] = useState<CashAccountId>(budget.account || defaultAccount);
-  const [extraPaidAccount, setExtraPaidAccount] = useState<CashAccountId>(
-    budget.account || defaultAccount
-  );
-
-  if (!isOpen) return null;
 
   const totalSpent =
     Math.round(boughtItems.reduce((s, i) => s + (i.actualTotalPrice || 0), 0) * 100) / 100;
-  const hasSeparatedWallet = Boolean(budget.walletSeparated && budget.tripBudget > 0);
-  const walletBalance = hasSeparatedWallet ? budget.tripBudget : 0;
-  const leftover = hasSeparatedWallet ? Math.max(0, walletBalance - totalSpent) : 0;
-  const excess = hasSeparatedWallet ? Math.max(0, totalSpent - walletBalance) : 0;
+  const isHomeBudget =
+    (budget.sourceType || 'home_budget') === 'home_budget' && budget.tripBudget > 0;
+  const fromWhomLabel = (budget.fromWhom || 'বাড়ি').trim() || 'বাড়ি';
+  const leftover = isHomeBudget
+    ? Math.max(0, Math.round((budget.tripBudget - totalSpent) * 100) / 100)
+    : 0;
+  const extra = isHomeBudget
+    ? Math.max(0, Math.round((totalSpent - budget.tripBudget) * 100) / 100)
+    : 0;
 
-  const effectiveAvailForNonSep = balances[account];
-  const lowBalance = hasSeparatedWallet
-    ? excess > balances[extraPaidAccount]
-    : totalSpent > effectiveAvailForNonSep;
+  const [account, setAccount] = useState<CashAccountId>(budget.account || defaultAccount);
+  const [date, setDate] = useState(today);
+  const [recordMode, setRecordMode] = useState<'single' | 'per_category'>('single');
+  const [leftoverAction, setLeftoverAction] =
+    useState<BazarLeftoverAction>('returned_home');
+  const [returnAccount, setReturnAccount] = useState<CashAccountId>(defaultAccount);
+  const [splitReturnedStr, setSplitReturnedStr] = useState(() =>
+    leftover > 0 ? String(Math.round(leftover / 2)) : '0'
+  );
+  const [splitKeptStr, setSplitKeptStr] = useState(() =>
+    leftover > 0 ? String(Math.round((leftover - Math.round(leftover / 2)) * 100) / 100) : '0'
+  );
+  const [extraPaidAccount, setExtraPaidAccount] =
+    useState<CashAccountId>(defaultAccount);
+  const [error, setError] = useState('');
+
+  if (!isOpen) return null;
+
+  const lowBalance = isHomeBudget
+    ? extra > 0 && extra > balances[extraPaidAccount]
+    : totalSpent > balances[account];
+
+  const handleSplitReturnedChange = (val: string) => {
+    setSplitReturnedStr(val);
+    const r = parseNumericInput(val);
+    if (Number.isFinite(r) && r >= 0 && r <= leftover) {
+      setSplitKeptStr(String(Math.round((leftover - r) * 100) / 100));
+    }
+  };
+
+  const handleSplitKeptChange = (val: string) => {
+    setSplitKeptStr(val);
+    const k = parseNumericInput(val);
+    if (Number.isFinite(k) && k >= 0 && k <= leftover) {
+      setSplitReturnedStr(String(Math.round((leftover - k) * 100) / 100));
+    }
+  };
+
+  const handleSubmit = () => {
+    setError('');
+    if (isHomeBudget && leftover > 0 && leftoverAction === 'split') {
+      const r = parseNumericInput(splitReturnedStr);
+      const k = parseNumericInput(splitKeptStr);
+      if (
+        !Number.isFinite(r) ||
+        !Number.isFinite(k) ||
+        r < 0 ||
+        k < 0 ||
+        Math.abs(r + k - leftover) > 0.05
+      ) {
+        setError(
+          isEn
+            ? `Returned + kept amounts must equal ${formatTaka(leftover, { lang })}`
+            : `ফেরত ও রাখা টাকার যোগফল অবশ্যই ${formatTaka(leftover, { lang })} হতে হবে`
+        );
+        return;
+      }
+      onConfirm({
+        account: returnAccount,
+        date: date || today,
+        recordMode: 'single',
+        leftoverAction: 'split',
+        leftoverReturnedAmount: Math.round(r * 100) / 100,
+        leftoverKeptAmount: Math.round(k * 100) / 100,
+        returnAccount,
+      });
+      return;
+    }
+
+    onConfirm({
+      account: isHomeBudget
+        ? extra > 0
+          ? extraPaidAccount
+          : leftoverAction === 'added_to_balance'
+            ? returnAccount
+            : defaultAccount
+        : account,
+      date: date || today,
+      recordMode,
+      leftoverAction: isHomeBudget && leftover > 0 ? leftoverAction : undefined,
+      leftoverReturnedAmount:
+        isHomeBudget && leftover > 0 && leftoverAction === 'returned_home'
+          ? leftover
+          : 0,
+      leftoverKeptAmount:
+        isHomeBudget && leftover > 0 && leftoverAction === 'added_to_balance'
+          ? leftover
+          : 0,
+      returnAccount:
+        isHomeBudget && leftover > 0 && leftoverAction === 'added_to_balance'
+          ? returnAccount
+          : undefined,
+      extraPaidAccount: isHomeBudget && extra > 0 ? extraPaidAccount : undefined,
+    });
+  };
 
   return (
     <div
@@ -938,7 +1605,7 @@ export const BazarFinishTripModal: React.FC<BazarFinishTripModalProps> = ({
 
         <div className="flex items-center justify-between">
           <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
-            {isEn ? 'Finish Bazar & Save Expense' : 'বাজার শেষ ও খরচে সেভ করুন'}
+            {isEn ? 'Finish Bazar Trip' : 'বাজার শেষ করুন'}
           </h3>
           <button
             type="button"
@@ -949,6 +1616,7 @@ export const BazarFinishTripModal: React.FC<BazarFinishTripModalProps> = ({
           </button>
         </div>
 
+        {/* Summary Card */}
         <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 p-3.5 space-y-1.5 text-sm">
           <div className="flex items-center justify-between">
             <span className="text-slate-600 dark:text-slate-400">
@@ -958,6 +1626,22 @@ export const BazarFinishTripModal: React.FC<BazarFinishTripModalProps> = ({
               {formatDigits(boughtItems.length, lang)} {isEn ? 'items' : 'টি'}
             </span>
           </div>
+          {budget.tripBudget > 0 && (
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-slate-500">
+                {isHomeBudget
+                  ? isEn
+                    ? `Home Budget (${fromWhomLabel}):`
+                    : `বাড়ির বাজেট (${fromWhomLabel}):`
+                  : isEn
+                    ? 'Budget:'
+                    : 'বাজেট:'}
+              </span>
+              <span className="font-bold tabular-nums">
+                {formatTaka(budget.tripBudget, { lang })}
+              </span>
+            </div>
+          )}
           <div className="flex items-center justify-between">
             <span className="text-slate-600 dark:text-slate-400">
               {isEn ? 'Total Spent' : 'মোট খরচ'}
@@ -969,7 +1653,7 @@ export const BazarFinishTripModal: React.FC<BazarFinishTripModalProps> = ({
           {budget.tripBudget > 0 && (
             <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-200 dark:border-slate-800 tabular-nums">
               <span className="text-slate-500">
-                {isEn ? 'Trip Budget:' : 'বাজেট:'} {formatTaka(budget.tripBudget, { lang })}
+                {isEn ? 'Difference:' : 'পার্থক্য:'}
               </span>
               <span
                 className={`font-bold ${
@@ -978,68 +1662,198 @@ export const BazarFinishTripModal: React.FC<BazarFinishTripModalProps> = ({
                     : 'text-emerald-600 dark:text-emerald-400'
                 }`}
               >
-                {totalSpent <= budget.tripBudget
+                {totalSpent < budget.tripBudget
                   ? isEn
-                    ? `${formatTaka(budget.tripBudget - totalSpent, { lang })} saved`
+                    ? `${formatTaka(budget.tripBudget - totalSpent, { lang })} left`
                     : `${formatTaka(budget.tripBudget - totalSpent, { lang })} বেঁচেছে`
-                  : isEn
-                    ? `${formatTaka(totalSpent - budget.tripBudget, { lang })} over`
-                    : `${formatTaka(totalSpent - budget.tripBudget, { lang })} বেশি গেছে`}
+                  : totalSpent > budget.tripBudget
+                    ? isEn
+                      ? `${formatTaka(totalSpent - budget.tripBudget, { lang })} extra`
+                      : `${formatTaka(totalSpent - budget.tripBudget, { lang })} বেশি গেছে`
+                    : isEn
+                      ? 'Exact match'
+                      : 'হুবহু সমান'}
               </span>
             </div>
           )}
         </div>
 
-        {/* Account / Separated Wallet Settlement */}
-        {hasSeparatedWallet ? (
-          <div className="space-y-3 rounded-xl bg-emerald-500/8 border border-emerald-500/25 p-3.5 text-xs">
-            <p className="font-bold text-emerald-900 dark:text-emerald-200 tabular-nums">
+        {isHomeBudget ? (
+          <div className="space-y-3">
+            <div className="rounded-xl bg-teal-700/8 border border-teal-700/20 px-3 py-2 text-[11px] text-teal-900 dark:text-teal-200">
               {isEn
-                ? `Bazar Wallet: ${formatTaka(walletBalance, { lang })} (from ${getAccountLabel(budget.account, lang)})`
-                : `বাজারের টাকা: ${formatTaka(walletBalance, { lang })} (${getAccountLabel(budget.account, lang)} থেকে)`}
-            </p>
+                ? `Budget came from ${fromWhomLabel} — not counted in your personal balance or Daily Expenses.`
+                : `এই বাজেট ${fromWhomLabel} থেকে এসেছে — আপনার ব্যক্তিগত ব্যালেন্স বা দৈনিক খরচে যুক্ত হবে না।`}
+            </div>
+
             {leftover > 0 && (
-              <div>
-                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">
+              <div className="space-y-2 rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3.5">
+                <p className="text-xs font-bold text-emerald-800 dark:text-emerald-200 tabular-nums">
                   {isEn
-                    ? `${formatTaka(leftover, { lang })} leftover — return to account:`
-                    : `বেঁচে যাওয়া ${formatTaka(leftover, { lang })} কোন অ্যাকাউন্টে ফেরত যাবে?`}
-                </label>
-                <AccountSelector
-                  value={returnAccount}
-                  onChange={(a) => setReturnAccount(a as CashAccountId)}
-                  balances={balances}
-                  lang={lang}
-                />
+                    ? `What to do with remaining ${formatTaka(leftover, { lang })}?`
+                    : `বাকি ${formatTaka(leftover, { lang })} কী করবেন?`}
+                </p>
+
+                <div className="space-y-1.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setLeftoverAction('returned_home')}
+                    className={`w-full p-2.5 rounded-xl border text-left transition-colors ${
+                      leftoverAction === 'returned_home'
+                        ? 'border-emerald-600 bg-emerald-600/12 font-semibold text-emerald-900 dark:text-emerald-100'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    {isEn ? `Returned to ${fromWhomLabel}` : `${fromWhomLabel}-তে ফেরত দিলাম`}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setLeftoverAction('added_to_balance')}
+                    className={`w-full p-2.5 rounded-xl border text-left transition-colors ${
+                      leftoverAction === 'added_to_balance'
+                        ? 'border-emerald-600 bg-emerald-600/12 font-semibold text-emerald-900 dark:text-emerald-100'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    {isEn ? 'Add to my balance (Income)' : 'আমার ব্যালেন্সে যোগ করুন'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setLeftoverAction('split')}
+                    className={`w-full p-2.5 rounded-xl border text-left transition-colors ${
+                      leftoverAction === 'split'
+                        ? 'border-emerald-600 bg-emerald-600/12 font-semibold text-emerald-900 dark:text-emerald-100'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    {isEn ? 'Split (Return part & keep part)' : 'ভাগ করুন (কিছু ফেরত, কিছু রাখি)'}
+                  </button>
+                </div>
+
+                {leftoverAction === 'split' && (
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-0.5">
+                        {isEn ? 'Returned' : 'ফেরত দিলাম'}
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={splitReturnedStr}
+                        onChange={(e) => handleSplitReturnedChange(e.target.value)}
+                        className="w-full min-h-[38px] px-2.5 rounded-lg bg-white dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm font-bold tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-0.5">
+                        {isEn ? 'Kept by me' : 'নিজে রাখলাম'}
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={splitKeptStr}
+                        onChange={(e) => handleSplitKeptChange(e.target.value)}
+                        className="w-full min-h-[38px] px-2.5 rounded-lg bg-white dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm font-bold tabular-nums"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {(leftoverAction === 'added_to_balance' || leftoverAction === 'split') && (
+                  <div className="pt-1">
+                    <label className="block text-[11px] font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      {isEn ? 'Add kept money to account:' : 'কোন অ্যাকাউন্টে যোগ হবে?'}
+                    </label>
+                    <AccountSelector
+                      value={returnAccount}
+                      onChange={(a) => setReturnAccount(a as CashAccountId)}
+                      balances={balances}
+                      lang={lang}
+                    />
+                  </div>
+                )}
               </div>
             )}
-            {excess > 0 && (
-              <div>
-                <label className="block font-medium text-red-700 dark:text-red-300 mb-1">
+
+            {extra > 0 && (
+              <div className="space-y-2 rounded-xl border border-red-500/30 bg-red-500/5 p-3.5">
+                <p className="text-xs font-bold text-red-700 dark:text-red-300 tabular-nums">
                   {isEn
-                    ? `${formatTaka(excess, { lang })} over wallet — paid from account:`
-                    : `বাজেটের চেয়ে ${formatTaka(excess, { lang })} বেশি গেছে — কোন অ্যাকাউন্ট থেকে নিয়েছেন?`}
-                </label>
+                    ? `Extra ${formatTaka(extra, { lang })} spent — paid from which account?`
+                    : `অতিরিক্ত ${formatTaka(extra, { lang })} নিজের কোন অ্যাকাউন্ট থেকে দিয়েছেন?`}
+                </p>
                 <AccountSelector
                   value={extraPaidAccount}
                   onChange={(a) => setExtraPaidAccount(a as CashAccountId)}
                   balances={balances}
                   lang={lang}
                 />
+                <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+                  {isEn
+                    ? `This deducts ${formatTaka(extra, { lang })} from your account and adds it to "Receivable" under "${fromWhomLabel}" in Debts (not as personal expense yet).`
+                    : `এই ${formatTaka(extra, { lang })} অ্যাকাউন্ট থেকে কমবে এবং দেনা-পাওনায় "${fromWhomLabel}"-এর কাছে পাওনা হিসেবে যুক্ত হবে।`}
+                </p>
+              </div>
+            )}
+
+            {leftover === 0 && extra === 0 && (
+              <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/25 px-3 py-2.5 text-xs font-semibold text-emerald-800 dark:text-emerald-200">
+                {isEn
+                  ? 'Exact budget match! No leftover or extra spending.'
+                  : 'বাজেট ও খরচ হুবহু সমান হয়েছে! কোনো বাকি বা বাড়তি খরচ নেই।'}
               </div>
             )}
           </div>
         ) : (
-          <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-              {isEn ? 'Pay from Account' : 'কোন অ্যাকাউন্ট থেকে খরচ হয়েছে'}
-            </label>
-            <AccountSelector
-              value={account}
-              onChange={(a) => setAccount(a as CashAccountId)}
-              balances={balances}
-              lang={lang}
-            />
+          <div className="space-y-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                {isEn ? 'Pay from Account' : 'কোন অ্যাকাউন্ট থেকে খরচ হয়েছে'}
+              </label>
+              <AccountSelector
+                value={account}
+                onChange={(a) => setAccount(a as CashAccountId)}
+                balances={balances}
+                lang={lang}
+              />
+            </div>
+
+            {/* Recording mode */}
+            <div className="space-y-1.5">
+              <p className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                {isEn ? 'How to record in Daily Expenses?' : 'দৈনিক খরচে কীভাবে সেভ করবেন?'}
+              </p>
+              <div className="grid grid-cols-1 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setRecordMode('single')}
+                  className={`p-3 rounded-xl border text-left text-xs transition-colors ${
+                    recordMode === 'single'
+                      ? 'border-teal-700 bg-teal-700/10 text-teal-900 dark:text-teal-200 font-semibold'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  {isEn
+                    ? '1. Single total expense ("Groceries")'
+                    : '১. একটি মোট খরচ হিসেবে ("খুচরা বাজার")'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRecordMode('per_category')}
+                  className={`p-3 rounded-xl border text-left text-xs transition-colors ${
+                    recordMode === 'per_category'
+                      ? 'border-teal-700 bg-teal-700/10 text-teal-900 dark:text-teal-200 font-semibold'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  {isEn
+                    ? '2. Separate expense per category (tagged "Bazar")'
+                    : '২. ক্যাটাগরি অনুযায়ী আলাদা খরচ (প্রতিটিতে "বাজার" ট্যাগ)'}
+                </button>
+              </div>
+            </div>
           </div>
         )}
 
@@ -1056,50 +1870,17 @@ export const BazarFinishTripModal: React.FC<BazarFinishTripModalProps> = ({
 
         <div>
           <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-            {isEn ? 'Expense Date' : 'খরচের তারিখ'}
+            {isEn ? 'Date' : 'তারিখ'}
           </label>
           <input
             type="date"
             value={date}
             onChange={(e) => setDate(e.target.value)}
-            className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm"
+            className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-base sm:text-sm"
           />
         </div>
 
-        {/* Recording mode */}
-        <div className="space-y-1.5">
-          <p className="text-xs font-medium text-slate-700 dark:text-slate-300">
-            {isEn ? 'How to record in Daily Expenses?' : 'দৈনিক খরচে কীভাবে সেভ করবেন?'}
-          </p>
-          <div className="grid grid-cols-1 gap-2">
-            <button
-              type="button"
-              onClick={() => setRecordMode('single')}
-              className={`p-3 rounded-xl border text-left text-xs transition-colors ${
-                recordMode === 'single'
-                  ? 'border-teal-700 bg-teal-700/10 text-teal-900 dark:text-teal-200 font-semibold'
-                  : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
-              }`}
-            >
-              {isEn
-                ? '1. Single total expense ("Groceries")'
-                : '১. একটি মোট খরচ হিসেবে ("খুচরা বাজার")'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setRecordMode('per_category')}
-              className={`p-3 rounded-xl border text-left text-xs transition-colors ${
-                recordMode === 'per_category'
-                  ? 'border-teal-700 bg-teal-700/10 text-teal-900 dark:text-teal-200 font-semibold'
-                  : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
-              }`}
-            >
-              {isEn
-                ? '2. Separate expense per category (tagged "Bazar")'
-                : '২. ক্যাটাগরি অনুযায়ী আলাদা খরচ (প্রতিটিতে "বাজার" ট্যাগ)'}
-            </button>
-          </div>
-        </div>
+        {error && <p className="text-xs text-red-600 dark:text-red-400">{error}</p>}
 
         <p className="text-[11px] text-slate-500 dark:text-slate-400">
           {isEn
@@ -1117,20 +1898,10 @@ export const BazarFinishTripModal: React.FC<BazarFinishTripModalProps> = ({
           </button>
           <button
             type="button"
-            onClick={() =>
-              onConfirm({
-                account: hasSeparatedWallet ? budget.account : account,
-                date: date || today,
-                recordMode,
-                returnAccount: CASH_ACCOUNTS.includes(returnAccount) ? returnAccount : 'cash',
-                extraPaidAccount: CASH_ACCOUNTS.includes(extraPaidAccount)
-                  ? extraPaidAccount
-                  : 'cash',
-              })
-            }
+            onClick={handleSubmit}
             className="flex-1 min-h-[46px] rounded-xl bg-teal-700 hover:bg-teal-800 text-sm font-semibold text-white"
           >
-            {isEn ? 'Save & Finish' : 'খরচে সেভ করুন'}
+            {isEn ? 'Finish & Save' : 'বাজার শেষ করুন'}
           </button>
         </div>
       </div>
@@ -1191,8 +1962,9 @@ export const BazarTemplatesModal: React.FC<BazarTemplatesModalProps> = ({
       for (const it of items) {
         const nm = isEn ? it.nameEn || it.name : it.nameBn || it.name;
         const vNote = it.varietyNote ? ` (${it.varietyNote})` : '';
+        const shopTag = it.shopName ? ` [${it.shopName}]` : '';
         lines.push(
-          `  - ${nm}${vNote}: ${formatDigits(it.plannedQty, lang)} ${getBazarUnitLabel(it.unit, lang)}`
+          `  - ${nm}${vNote}${shopTag}: ${formatDigits(it.plannedQty, lang)} ${getBazarUnitLabel(it.unit, lang)}`
         );
       }
     }
@@ -1384,8 +2156,8 @@ export const BazarDeleteTripConfirmModal: React.FC<{
         </h3>
         <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
           {isEn
-            ? `This will delete the finished trip (${formatTaka(trip.totalSpent, { lang })}), remove its linked entries from Daily Expenses and Purchase Log, and restore account balance.`
-            : `এটি মুছলে এই বাজারের খরচ (${formatTaka(trip.totalSpent, { lang })}) দৈনিক খরচ ও ক্রয় লগ থেকে মুছে যাবে এবং অ্যাকাউন্ট ব্যালেন্স পুনরুদ্ধার হবে।`}
+            ? `This will delete the finished trip (${formatTaka(trip.totalSpent, { lang })}), reverse any linked expenses, leftover income, extra-spending debt or write-offs, remove its Purchase Log entries, and restore balances.`
+            : `এটি মুছলে এই বাজারের হিসাব (${formatTaka(trip.totalSpent, { lang })}), এর সাথে যুক্ত আয়/খরচ/দেনা-পাওনা/ছেড়ে দেওয়া হিসাব ও ক্রয় লগ মুছে যাবে এবং ব্যালেন্স আগের অবস্থায় ফিরবে।`}
         </p>
         <div className="flex gap-2.5">
           <button

@@ -8,6 +8,7 @@ import {
   Plus,
   Search,
   Star,
+  Store,
   X,
 } from 'lucide-react';
 import {
@@ -521,6 +522,7 @@ interface BazarAddEditModalProps {
   catalog: ResolvedBazarCatalog;
   fullCatalogIncludingHidden: ResolvedBazarCatalog;
   bazarItemMeta: Record<string, BazarItemMeta>;
+  rememberedShops?: string[];
   initialItem?: BazarListItem | null;
   initialPrefillName?: string;
   onClose: () => void;
@@ -547,6 +549,7 @@ export const BazarAddEditModal: React.FC<BazarAddEditModalProps> = ({
   catalog,
   fullCatalogIncludingHidden,
   bazarItemMeta,
+  rememberedShops = [],
   initialItem,
   initialPrefillName,
   onClose,
@@ -575,6 +578,7 @@ export const BazarAddEditModal: React.FC<BazarAddEditModalProps> = ({
   const [estPriceStr, setEstPriceStr] = useState(
     initialItem?.estimatedPrice ? String(initialItem.estimatedPrice) : ''
   );
+  const [shopName, setShopName] = useState(initialItem?.shopName || '');
   const [note, setNote] = useState(initialItem?.note || '');
   const [error, setError] = useState('');
 
@@ -679,6 +683,9 @@ export const BazarAddEditModal: React.FC<BazarAddEditModalProps> = ({
       } else if (meta?.lastPricePerUnit) {
         setEstPriceStr(String(Math.round(meta.lastPricePerUnit * nextQty)));
       }
+      if (!shopName.trim() && meta?.lastShop) {
+        setShopName(meta.lastShop);
+      }
     }
   };
 
@@ -747,6 +754,7 @@ export const BazarAddEditModal: React.FC<BazarAddEditModalProps> = ({
         plannedQty: Math.round(qty * 1000) / 1000,
         unit,
         estimatedPrice: parsedEst > 0 ? Math.round(parsedEst * 100) / 100 : undefined,
+        shopName: shopName.trim() || undefined,
         note: note.trim() || undefined,
       },
       initialItem?.id
@@ -1296,14 +1304,52 @@ export const BazarAddEditModal: React.FC<BazarAddEditModalProps> = ({
 
           <div>
             <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              {isEn ? 'Shop (optional)' : 'দোকান (ঐচ্ছিক)'}
+            </label>
+            <div className="relative">
+              <Store className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={shopName}
+                onChange={(e) => setShopName(e.target.value)}
+                placeholder={isEn ? 'e.g. Rahim Store, Fish Market...' : 'যেমন: রহিম স্টোর, সবজি বাজার, মাছের দোকান...'}
+                className="w-full min-h-[42px] pl-9 pr-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-base sm:text-sm text-slate-900 dark:text-slate-100"
+              />
+            </div>
+            {rememberedShops.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 mt-1.5">
+                {rememberedShops
+                  .filter(
+                    (s) =>
+                      s.toLowerCase() !== shopName.trim().toLowerCase() &&
+                      (!shopName.trim() ||
+                        s.toLowerCase().includes(shopName.trim().toLowerCase()))
+                  )
+                  .slice(0, 8)
+                  .map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      onClick={() => setShopName(s)}
+                      className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-teal-700/10 text-[11px] font-medium text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700"
+                    >
+                      {s}
+                    </button>
+                  ))}
+              </div>
+            )}
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
               {isEn ? 'Extra Note (optional)' : 'মন্তব্য (ঐচ্ছিক)'}
             </label>
             <input
               type="text"
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              placeholder={isEn ? 'Brand, store preference...' : 'ব্র্যান্ড বা দোকানের নাম...'}
-              className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+              placeholder={isEn ? 'Brand, special note...' : 'ব্র্যান্ড বা বাড়তি নোট...'}
+              className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-base sm:text-sm text-slate-900 dark:text-slate-100"
             />
           </div>
 

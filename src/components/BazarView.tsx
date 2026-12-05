@@ -1,21 +1,20 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowDown,
-  ArrowUp,
   BarChart3,
   Check,
-  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Edit3,
   FolderOpen,
+  GripVertical,
   History,
   Plus,
   ShoppingBasket,
   SlidersHorizontal,
   Star,
+  Store,
   Trash2,
   TrendingDown,
   TrendingUp,
@@ -23,6 +22,7 @@ import {
 } from 'lucide-react';
 import {
   BazarFinishedTrip,
+  BazarLeftoverAction,
   BazarListItem,
   BazarPurchaseRecord,
   BazarSavedTemplate,
@@ -39,6 +39,7 @@ import {
   formatPercent,
   formatTaka,
   getAccountLabel,
+  getBazarExtraDebtSummary,
   getCurrentMonthKey,
   getMonthKeyFromDate,
   getPrevMonthKey,
@@ -61,6 +62,7 @@ import {
   BazarBudgetModal,
   BazarDeleteTripConfirmModal,
   BazarFinishTripModal,
+  BazarGroupPayModal,
   BazarItemDetailModal,
   BazarTemplatesModal,
   BazarTickModal,
@@ -75,7 +77,7 @@ interface BazarViewProps {
     id: string,
     updates: Omit<BazarListItem, 'id' | 'order' | 'bought' | 'createdAt'>
   ) => void;
-  onReorderItem: (id: string, direction: 'up' | 'down') => void;
+  onMoveItemShop: (id: string, targetShopName?: string) => void;
   onDeleteItem: (id: string) => void;
   onMarkItemBought: (payload: {
     itemId: string;
@@ -84,6 +86,18 @@ interface BazarViewProps {
     actualTotalPrice: number;
     pricePerUnit: number;
     shopName?: string;
+  }) => void;
+  onGroupPayShop: (payload: {
+    shopName?: string;
+    totalPaid: number;
+    account?: CashAccountId;
+    entries: {
+      itemId: string;
+      actualQty: number;
+      actualUnit: BazarUnit;
+      actualTotalPrice: number;
+      pricePerUnit: number;
+    }[];
   }) => void;
   onUnmarkItemBought: (itemId: string) => void;
   onToggleFavorite: (itemKey: string) => void;
@@ -96,8 +110,11 @@ interface BazarViewProps {
     account: CashAccountId;
     date: string;
     recordMode: 'single' | 'per_category';
-    returnAccount: CashAccountId;
-    extraPaidAccount: CashAccountId;
+    leftoverAction?: BazarLeftoverAction;
+    leftoverReturnedAmount?: number;
+    leftoverKeptAmount?: number;
+    returnAccount?: CashAccountId;
+    extraPaidAccount?: CashAccountId;
   }) => void;
   onDeleteFinishedTrip: (tripId: string) => void;
   onSaveTemplate: (name: string) => void;
@@ -121,9 +138,10 @@ export const BazarView: React.FC<BazarViewProps> = ({
   data,
   onAddItem,
   onUpdateItem,
-  onReorderItem,
+  onMoveItemShop,
   onDeleteItem,
   onMarkItemBought,
+  onGroupPayShop,
   onUnmarkItemBought,
   onToggleFavorite,
   onSaveBudget,
@@ -146,9 +164,17 @@ export const BazarView: React.FC<BazarViewProps> = ({
   const [analyticsMonth, setAnalyticsMonth] = useState(currentMonth);
   const [analyticsL1Filter, setAnalyticsL1Filter] = useState<string>('all');
   const [expandedAnalyticsL1, setExpandedAnalyticsL1] = useState<string | null>(null);
+  const [historyMonthFilter, setHistoryMonthFilter] = useState<string>('all');
 
-  const [collapsedL1, setCollapsedL1] = useState<Record<string, boolean>>({});
+  const [collapsedShops, setCollapsedShops] = useState<Record<string, boolean>>({});
   const [expandedTrips, setExpandedTrips] = useState<Record<string, boolean>>({});
+  const [selectedByShop, setSelectedByShop] = useState<Record<string, string[]>>({});
+  const [draggingItem, setDraggingItem] = useState<{
+    id: string;
+    fromShopKey: string;
+  } | null>(null);
+  const [dropTargetShopKey, setDropTargetShopKey] = useState<string | null>(null);
+  const [quickMoveTarget, setQuickMoveTarget] = useState<BazarListItem | null>(null);
 
   // Modals
   const [addModalState, setAddModalState] = useState<{
@@ -157,6 +183,12 @@ export const BazarView: React.FC<BazarViewProps> = ({
     prefillName?: string;
   }>({ open: false, editItem: null });
   const [tickTarget, setTickTarget] = useState<BazarListItem | null>(null);
+  const [groupPayTarget, setGroupPayTarget] = useState<{
+    shopKey: string;
+    shopName: string;
+    items: BazarListItem[];
+    preselectedIds?: string[];
+  } | null>(null);
   const [detailTarget, setDetailTarget] = useState<{
     key: string;
     title: string;
@@ -190,6 +222,25 @@ export const BazarView: React.FC<BazarViewProps> = ({
     [data.bazarList]
   );
 
+  // Remembered shop names from active list, item metadata, purchase log & trip history
+  const rememberedShops = useMemo(() => {
+    const counts = new Map<string, number>();
+    const bump = (s?: string) => {
+      const clean = s?.trim();
+      if (!clean) return;
+      counts.set(clean, (counts.get(clean) || 0) + 1);
+    };
+    for (const it of data.bazarList || []) bump(it.shopName);
+    for (const m of Object.values(data.bazarItemMeta || {})) bump(m.lastShop);
+    for (const r of data.bazarPurchaseLog || []) bump(r.shopName);
+    for (const t of data.bazarHistory || []) {
+      for (const it of t.items) bump(it.shopName);
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([name]) => name);
+  }, [data.bazarList, data.bazarItemMeta, data.bazarPurchaseLog, data.bazarHistory]);
+
   const filteredList = useMemo(() => {
     const q = searchQuery.trim();
     if (!q) return orderedList;
@@ -203,6 +254,7 @@ export const BazarView: React.FC<BazarViewProps> = ({
           item.nameBn,
           item.nameEn,
           item.varietyNote,
+          item.shopName,
           item.note,
           l1?.nameBn,
           l1?.nameEn,
@@ -215,15 +267,6 @@ export const BazarView: React.FC<BazarViewProps> = ({
     });
   }, [orderedList, searchQuery, catalog]);
 
-  const untickedItems = useMemo(
-    () => filteredList.filter((i) => !i.bought),
-    [filteredList]
-  );
-  const boughtItems = useMemo(
-    () => filteredList.filter((i) => i.bought),
-    [filteredList]
-  );
-
   const allUnticked = useMemo(
     () => orderedList.filter((i) => !i.bought),
     [orderedList]
@@ -233,49 +276,67 @@ export const BazarView: React.FC<BazarViewProps> = ({
     [orderedList]
   );
 
-  // Group unticked items by L1 -> L2
-  const groupedUnticked = useMemo(() => {
-    const l1Map = new Map<
+  const OTHER_SHOP_KEY = '__other__';
+
+  // Group all filtered items by Shop ("দোকান অনুযায়ী"), keeping "অন্যান্য দোকান" at bottom
+  const shopGroups = useMemo(() => {
+    const map = new Map<
       string,
       {
-        l1Id: string;
-        l1Name: string;
-        l1Order: number;
-        items: BazarListItem[];
-        l2Groups: Map<string, { l2Id: string; l2Name: string; items: BazarListItem[] }>;
+        shopKey: string;
+        shopName: string;
+        displayName: string;
+        unpaidItems: BazarListItem[];
+        boughtItems: BazarListItem[];
+        totalCount: number;
+        plannedTotal: number;
+        paidTotal: number;
       }
     >();
 
-    for (const item of untickedItems) {
-      const l1Def = catalog.l1Map.get(item.l1Id);
-      const l2Def = catalog.l2Map.get(item.l2Id);
-      const l1Name = getBazarNodeName(l1Def, lang, item.l1Id);
-      const l2Name = getBazarNodeName(l2Def, lang, item.l2Id);
-      const l1Order = l1Def?.order ?? 99;
-
-      let grp = l1Map.get(item.l1Id);
+    for (const item of filteredList) {
+      const cleanShop = item.shopName?.trim() || '';
+      const shopKey = cleanShop || OTHER_SHOP_KEY;
+      let grp = map.get(shopKey);
       if (!grp) {
         grp = {
-          l1Id: item.l1Id,
-          l1Name,
-          l1Order,
-          items: [],
-          l2Groups: new Map(),
+          shopKey,
+          shopName: cleanShop,
+          displayName: cleanShop || (isEn ? 'Other Shops' : 'অন্যান্য দোকান'),
+          unpaidItems: [],
+          boughtItems: [],
+          totalCount: 0,
+          plannedTotal: 0,
+          paidTotal: 0,
         };
-        l1Map.set(item.l1Id, grp);
+        map.set(shopKey, grp);
       }
-      grp.items.push(item);
-
-      let l2Grp = grp.l2Groups.get(item.l2Id);
-      if (!l2Grp) {
-        l2Grp = { l2Id: item.l2Id, l2Name, items: [] };
-        grp.l2Groups.set(item.l2Id, l2Grp);
+      grp.totalCount++;
+      if (item.bought) {
+        grp.boughtItems.push(item);
+        grp.paidTotal += item.actualTotalPrice || 0;
+      } else {
+        grp.unpaidItems.push(item);
+        if (item.estimatedPrice && item.estimatedPrice > 0) {
+          grp.plannedTotal += item.estimatedPrice;
+        } else {
+          const key = makeBazarItemKey(item);
+          const meta = data.bazarItemMeta?.[key];
+          if (meta?.lastPricePerUnit) {
+            grp.plannedTotal += meta.lastPricePerUnit * item.plannedQty;
+          }
+        }
       }
-      l2Grp.items.push(item);
     }
 
-    return Array.from(l1Map.values()).sort((a, b) => a.l1Order - b.l1Order);
-  }, [untickedItems, catalog, lang]);
+    return Array.from(map.values()).sort((a, b) => {
+      if (a.shopKey === OTHER_SHOP_KEY) return 1;
+      if (b.shopKey === OTHER_SHOP_KEY) return -1;
+      if (a.unpaidItems.length > 0 && b.unpaidItems.length === 0) return -1;
+      if (a.unpaidItems.length === 0 && b.unpaidItems.length > 0) return 1;
+      return a.displayName.localeCompare(b.displayName);
+    });
+  }, [filteredList, data.bazarItemMeta, isEn]);
 
   // Subtotals & Budget Math
   const boughtTotal = useMemo(
@@ -307,27 +368,31 @@ export const BazarView: React.FC<BazarViewProps> = ({
   const tripBudget = data.bazarBudget?.tripBudget || 0;
   const budgetRemaining = tripBudget - boughtTotal;
   const budgetPct = tripBudget > 0 ? (boughtTotal / tripBudget) * 100 : 0;
+  const budgetSourceType = data.bazarBudget?.sourceType || 'home_budget';
+  const budgetFromWhom = (data.bazarBudget?.fromWhom || 'বাড়ি').trim() || 'বাড়ি';
 
-  // Per-L1 stats across full active list
-  const l1Totals = useMemo(() => {
-    const map: Record<
-      string,
-      { totalCount: number; boughtCount: number; spent: number; planned: number }
-    > = {};
+  // Exceeded per-category budget alerts
+  const exceededCategoryAlerts = useMemo(() => {
+    const caps = data.bazarBudget?.categoryBudgets || {};
+    const spentByL1: Record<string, number> = {};
     for (const it of orderedList) {
-      if (!map[it.l1Id]) {
-        map[it.l1Id] = { totalCount: 0, boughtCount: 0, spent: 0, planned: 0 };
-      }
-      map[it.l1Id].totalCount++;
       if (it.bought) {
-        map[it.l1Id].boughtCount++;
-        map[it.l1Id].spent += it.actualTotalPrice || 0;
-      } else {
-        map[it.l1Id].planned += it.estimatedPrice || 0;
+        spentByL1[it.l1Id] = (spentByL1[it.l1Id] || 0) + (it.actualTotalPrice || 0);
       }
     }
-    return map;
-  }, [orderedList]);
+    const alerts: { l1Id: string; name: string; spent: number; cap: number }[] = [];
+    for (const [l1Id, cap] of Object.entries(caps)) {
+      if (cap > 0 && (spentByL1[l1Id] || 0) > cap) {
+        alerts.push({
+          l1Id,
+          name: getBazarNodeName(catalog.l1Map.get(l1Id), lang, l1Id),
+          spent: Math.round((spentByL1[l1Id] || 0) * 100) / 100,
+          cap,
+        });
+      }
+    }
+    return alerts;
+  }, [orderedList, data.bazarBudget?.categoryBudgets, catalog.l1Map, lang]);
 
   // Historical suggestions
   const lastTripSpent = useMemo(() => {
@@ -446,6 +511,36 @@ export const BazarView: React.FC<BazarViewProps> = ({
       .sort((a, b) => b.count - a.count || b.totalSpent - a.totalSpent)
       .slice(0, 5);
 
+    // Shop-wise breakdown for analyticsMonth
+    const byShop = new Map<
+      string,
+      { shopName: string; spent: number; count: number; dates: Set<string> }
+    >();
+    for (const r of monthLogsAll) {
+      const sName = r.shopName?.trim() || (isEn ? 'Other Shops' : 'অন্যান্য দোকান');
+      const cur = byShop.get(sName) || {
+        shopName: sName,
+        spent: 0,
+        count: 0,
+        dates: new Set<string>(),
+      };
+      cur.spent += r.totalPrice;
+      cur.count += 1;
+      cur.dates.add(r.date);
+      byShop.set(sName, cur);
+    }
+    const shopBreakdown = Array.from(byShop.values())
+      .map((s) => ({
+        shopName: s.shopName,
+        spent: Math.round(s.spent * 100) / 100,
+        itemCount: s.count,
+        visitCount: s.dates.size,
+      }))
+      .sort((a, b) => b.spent - a.spent);
+    const mostUsedShops = [...shopBreakdown]
+      .sort((a, b) => b.visitCount - a.visitCount || b.itemCount - a.itemCount || b.spent - a.spent)
+      .slice(0, 5);
+
     const sortedLogs = [...monthLogs].sort(
       (a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt
     );
@@ -457,6 +552,8 @@ export const BazarView: React.FC<BazarViewProps> = ({
       categoryBreakdown,
       topExpensive,
       mostFrequent,
+      shopBreakdown,
+      mostUsedShops,
       itemStats: [...itemStats].sort((a, b) => b.totalSpent - a.totalSpent),
       sortedLogs,
     };
@@ -470,34 +567,83 @@ export const BazarView: React.FC<BazarViewProps> = ({
     isEn,
   ]);
 
-  // Filtered Trip History
+  // Filtered Trip History & Monthly History Summary
+  const historyMonths = useMemo(() => {
+    const set = new Set<string>();
+    for (const t of data.bazarHistory || []) {
+      set.add(getMonthKeyFromDate(t.date));
+    }
+    return Array.from(set).sort((a, b) => b.localeCompare(a));
+  }, [data.bazarHistory]);
+
   const filteredHistory = useMemo(() => {
     const q = searchQuery.trim();
     const sorted = [...(data.bazarHistory || [])].sort(
       (a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt
     );
-    if (!q) return sorted;
-    return sorted.filter((trip) =>
-      trip.items.some((it) => {
-        const l1 = catalog.l1Map.get(it.l1Id);
-        const l2 = catalog.l2Map.get(it.l2Id);
-        return matchesBazarQuery(
-          [
-            it.name,
-            it.nameBn,
-            it.nameEn,
-            it.varietyNote,
-            it.shopName,
-            l1?.nameBn,
-            l1?.nameEn,
-            l2?.nameBn,
-            l2?.nameEn,
-          ],
-          q
-        );
-      })
-    );
-  }, [data.bazarHistory, searchQuery, catalog]);
+    return sorted.filter((trip) => {
+      if (
+        historyMonthFilter !== 'all' &&
+        getMonthKeyFromDate(trip.date) !== historyMonthFilter
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        matchesBazarQuery([trip.fromWhom, trip.note], q) ||
+        trip.items.some((it) => {
+          const l1 = catalog.l1Map.get(it.l1Id);
+          const l2 = catalog.l2Map.get(it.l2Id);
+          return matchesBazarQuery(
+            [
+              it.name,
+              it.nameBn,
+              it.nameEn,
+              it.varietyNote,
+              it.shopName,
+              l1?.nameBn,
+              l1?.nameEn,
+              l2?.nameBn,
+              l2?.nameEn,
+            ],
+            q
+          );
+        })
+      );
+    });
+  }, [data.bazarHistory, historyMonthFilter, searchQuery, catalog]);
+
+  const historySummary = useMemo(() => {
+    let totalSpent = 0;
+    let returned = 0;
+    let kept = 0;
+    let extraPaid = 0;
+    let receivedBack = 0;
+    let writtenOff = 0;
+    for (const trip of filteredHistory) {
+      totalSpent += trip.totalSpent;
+      returned += trip.leftoverReturnedAmount || 0;
+      kept += trip.leftoverKeptAmount || 0;
+      extraPaid += trip.extraAmount || 0;
+      if (trip.linkedDebtTxId) {
+        const tx = data.debtTransactions.find((d) => d.id === trip.linkedDebtTxId);
+        if (tx) {
+          const sum = getBazarExtraDebtSummary(tx);
+          receivedBack += sum.received;
+          writtenOff += sum.writtenOff;
+        }
+      }
+    }
+    return {
+      tripsCount: filteredHistory.length,
+      totalSpent: Math.round(totalSpent * 100) / 100,
+      returned: Math.round(returned * 100) / 100,
+      kept: Math.round(kept * 100) / 100,
+      extraPaid: Math.round(extraPaid * 100) / 100,
+      receivedBack: Math.round(receivedBack * 100) / 100,
+      writtenOff: Math.round(writtenOff * 100) / 100,
+    };
+  }, [filteredHistory, data.debtTransactions]);
 
   const handleQuickAddCandidate = (cand: BazarSearchCandidate, qty: number) => {
     const meta = data.bazarItemMeta?.[cand.itemKey];
@@ -518,6 +664,7 @@ export const BazarView: React.FC<BazarViewProps> = ({
       plannedQty: Math.round(qty * 1000) / 1000,
       unit,
       estimatedPrice: estPrice,
+      shopName: meta?.lastShop || undefined,
     });
   };
 
@@ -603,29 +750,41 @@ export const BazarView: React.FC<BazarViewProps> = ({
           <section className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-4 space-y-3">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <Wallet className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0" />
                   <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
                     {isEn ? 'Bazar Budget' : 'বাজারের বাজেট'}
                   </h2>
+                  <span
+                    className={`px-2 py-0.5 rounded-lg text-[10px] font-bold ${
+                      budgetSourceType === 'home_budget'
+                        ? 'bg-teal-700/12 text-teal-800 dark:text-teal-300'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    {budgetSourceType === 'home_budget'
+                      ? isEn
+                        ? `Home: ${budgetFromWhom}`
+                        : `বাড়ির বাজেট: ${budgetFromWhom}`
+                      : isEn
+                        ? `Own: ${getAccountLabel(data.bazarBudget?.account || 'cash', lang)}`
+                        : `নিজের: ${getAccountLabel(data.bazarBudget?.account || 'cash', lang)}`}
+                  </span>
                   {data.bazarBudget?.note && (
                     <span className="text-xs text-slate-500 dark:text-slate-400 truncate">
                       · {data.bazarBudget.note}
                     </span>
                   )}
                 </div>
-                {tripBudget > 0 && (
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-                    {getAccountLabel(data.bazarBudget.account || 'cash', lang)}
-                    {data.bazarBudget.walletSeparated
-                      ? isEn
-                        ? ' · Separated into Bazar Wallet'
-                        : ' · আলাদা করা টাকা (বাজার ওয়ালেট)'
-                      : isEn
-                        ? ' · Deducts on Finish'
-                        : ' · বাজার শেষে অ্যাকাউন্ট থেকে কাটবে'}
-                  </p>
-                )}
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  {budgetSourceType === 'home_budget'
+                    ? isEn
+                      ? 'Separate from your personal balance & daily expenses'
+                      : 'মূল ব্যালেন্স বা দৈনিক খরচের সাথে যুক্ত নয়'
+                    : isEn
+                      ? 'Deducts from your chosen account when finishing trip'
+                      : 'বাজার শেষে নিজের অ্যাকাউন্ট থেকে খরচ হবে'}
+                </p>
               </div>
 
               <button
@@ -734,6 +893,19 @@ export const BazarView: React.FC<BazarViewProps> = ({
                       : `বাকি লিস্টের আনুমানিক খরচ ${formatTaka(untickedEstimate, { lang })}, হাতে আছে ${formatTaka(budgetRemaining, { lang })}`}
                   </p>
                 )}
+
+                {exceededCategoryAlerts.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {exceededCategoryAlerts.map((al) => (
+                      <span
+                        key={al.l1Id}
+                        className="px-2 py-0.5 rounded-lg bg-red-500/10 text-red-700 dark:text-red-300 text-[11px] font-semibold tabular-nums"
+                      >
+                        {al.name}: {formatTaka(al.spent, { lang })} / {formatTaka(al.cap, { lang })}
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 
@@ -812,272 +984,465 @@ export const BazarView: React.FC<BazarViewProps> = ({
             </div>
           ) : (
             <>
-              {/* Active Pending Items Grouped by Category (L1) & Sub-category (L2) */}
-              {groupedUnticked.length === 0 && searchQuery.trim() && boughtItems.length === 0 ? (
+              {/* Active List Grouped by Shop ("দোকান অনুযায়ী") */}
+              {shopGroups.length === 0 && searchQuery.trim() ? (
                 <div className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-6 text-center text-sm text-slate-500">
                   {isEn ? 'No matching items in list' : 'লিস্টে মিল আছে এমন কোনো আইটেম নেই'}
                 </div>
               ) : (
                 <div className="space-y-3">
-                  {groupedUnticked.map((group) => {
-                    const isCollapsed = Boolean(collapsedL1[group.l1Id]);
-                    const stats = l1Totals[group.l1Id] || {
-                      totalCount: group.items.length,
-                      boughtCount: 0,
-                      spent: 0,
-                      planned: 0,
+                  {shopGroups.map((group) => {
+                    const isCollapsed = Boolean(collapsedShops[group.shopKey]);
+                    const unpaidIds = group.unpaidItems.map((it) => it.id);
+                    const selectedSet = new Set(selectedByShop[group.shopKey] || []);
+                    const selectedUnpaidCount = unpaidIds.filter((id) =>
+                      selectedSet.has(id)
+                    ).length;
+                    const allSelected =
+                      unpaidIds.length > 0 && selectedUnpaidCount === unpaidIds.length;
+                    const isDropHere =
+                      draggingItem !== null &&
+                      draggingItem.fromShopKey !== group.shopKey &&
+                      dropTargetShopKey === group.shopKey;
+
+                    const toggleGroupCheckbox = () => {
+                      if (unpaidIds.length === 0) return;
+                      setSelectedByShop((prev) => ({
+                        ...prev,
+                        [group.shopKey]: allSelected ? [] : unpaidIds,
+                      }));
                     };
-                    const catBudget =
-                      data.bazarBudget?.categoryBudgets?.[group.l1Id] || 0;
-                    const catOver = catBudget > 0 && stats.spent > catBudget;
+
+                    const toggleItemSelect = (itemId: string) => {
+                      setSelectedByShop((prev) => {
+                        const cur = new Set(prev[group.shopKey] || []);
+                        if (cur.has(itemId)) cur.delete(itemId);
+                        else cur.add(itemId);
+                        return { ...prev, [group.shopKey]: Array.from(cur) };
+                      });
+                    };
 
                     return (
                       <section
-                        key={group.l1Id}
-                        className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 overflow-hidden"
-                      >
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setCollapsedL1((p) => ({
-                              ...p,
-                              [group.l1Id]: !p[group.l1Id],
-                            }))
+                        key={group.shopKey}
+                        data-shop-group-key={group.shopKey}
+                        onDragOver={(e) => {
+                          if (!draggingItem || draggingItem.fromShopKey === group.shopKey) return;
+                          e.preventDefault();
+                          setDropTargetShopKey(group.shopKey);
+                        }}
+                        onDragLeave={() => {
+                          if (dropTargetShopKey === group.shopKey) {
+                            setDropTargetShopKey(null);
                           }
-                          className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left bg-slate-50/70 dark:bg-[#0B0F14]/60 border-b border-slate-100 dark:border-slate-800"
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <ChevronDown
-                              className={`w-4 h-4 text-slate-400 transition-transform ${
-                                isCollapsed ? '-rotate-90' : ''
-                              }`}
-                            />
-                            <span className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
-                              {group.l1Name}
-                            </span>
-                            <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
-                              — {formatDigits(stats.boughtCount, lang)}/
-                              {formatDigits(stats.totalCount, lang)}{' '}
-                              {isEn ? 'bought' : 'কেনা'}
-                            </span>
-                          </div>
-                          <div className="text-right shrink-0 tabular-nums">
-                            <span
-                              className={`text-xs font-bold ${
-                                catOver
-                                  ? 'text-red-600 dark:text-red-400'
-                                  : 'text-slate-800 dark:text-slate-200'
-                              }`}
-                            >
-                              {stats.spent > 0
-                                ? formatTaka(stats.spent, { lang })
-                                : stats.planned > 0
-                                  ? `~${formatTaka(stats.planned, { lang })}`
-                                  : ''}
-                            </span>
-                            {catBudget > 0 && (
-                              <span className="block text-[10px] text-slate-500">
-                                / {formatTaka(catBudget, { lang })}
-                              </span>
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          const itemId = e.dataTransfer.getData('text/plain') || draggingItem?.id;
+                          if (itemId && draggingItem?.fromShopKey !== group.shopKey) {
+                            onMoveItemShop(
+                              itemId,
+                              group.shopKey === OTHER_SHOP_KEY ? undefined : group.shopName
+                            );
+                          }
+                          setDraggingItem(null);
+                          setDropTargetShopKey(null);
+                        }}
+                        className={`rounded-2xl bg-white dark:bg-[#131A22] border overflow-hidden transition-colors ${
+                          isDropHere
+                            ? 'border-teal-600 ring-2 ring-teal-500/30'
+                            : 'border-slate-200 dark:border-slate-800'
+                        }`}
+                      >
+                        {/* Shop Group Header */}
+                        <div className="px-3 py-3 bg-slate-50/80 dark:bg-[#0B0F14]/70 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                            {unpaidIds.length > 0 && (
+                              <input
+                                type="checkbox"
+                                checked={allSelected}
+                                onChange={toggleGroupCheckbox}
+                                aria-label={
+                                  isEn
+                                    ? `Select all items in ${group.displayName}`
+                                    : `${group.displayName}-এর সব আইটেম নির্বাচন`
+                                }
+                                className="w-5 h-5 accent-teal-700 shrink-0 rounded cursor-pointer"
+                              />
                             )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCollapsedShops((p) => ({
+                                  ...p,
+                                  [group.shopKey]: !p[group.shopKey],
+                                }))
+                              }
+                              className="flex items-center gap-1.5 min-w-0 flex-1 text-left"
+                            >
+                              <ChevronDown
+                                className={`w-4 h-4 text-slate-400 transition-transform shrink-0 ${
+                                  isCollapsed ? '-rotate-90' : ''
+                                }`}
+                              />
+                              <Store className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0" />
+                              <div className="min-w-0 flex-1">
+                                <p className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+                                  {group.displayName}
+                                </p>
+                                <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums truncate">
+                                  {formatDigits(group.totalCount, lang)}{' '}
+                                  {isEn ? 'items' : 'টি'}
+                                  {group.plannedTotal > 0
+                                    ? ` · ${isEn ? 'Plan' : 'আনু.'} ${formatTaka(group.plannedTotal, { lang })}`
+                                    : ''}
+                                  {group.paidTotal > 0
+                                    ? ` · ${isEn ? 'Paid' : 'পরিশোধিত'} ${formatTaka(group.paidTotal, { lang })}`
+                                    : ''}
+                                </p>
+                              </div>
+                            </button>
                           </div>
-                        </button>
+
+                          {unpaidIds.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setGroupPayTarget({
+                                  shopKey: group.shopKey,
+                                  shopName: group.shopName,
+                                  items: group.unpaidItems,
+                                  preselectedIds:
+                                    selectedUnpaidCount > 0
+                                      ? unpaidIds.filter((id) => selectedSet.has(id))
+                                      : undefined,
+                                })
+                              }
+                              className="min-h-[36px] px-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold whitespace-nowrap shrink-0 tabular-nums"
+                            >
+                              {selectedUnpaidCount > 0
+                                ? isEn
+                                  ? `Group Pay (${selectedUnpaidCount})`
+                                  : `গ্রুপ পে (${formatDigits(selectedUnpaidCount, lang)})`
+                                : isEn
+                                  ? 'Group Pay'
+                                  : 'গ্রুপ পে'}
+                            </button>
+                          )}
+                        </div>
 
                         {!isCollapsed && (
                           <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                            {Array.from(group.l2Groups.values()).map((sub) => (
-                              <div key={sub.l2Id}>
-                                <div className="px-4 py-1.5 bg-slate-50/40 dark:bg-slate-900/20 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                                  {sub.l2Name}
-                                </div>
-                                <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                                  {sub.items.map((item) => {
-                                    const itemKey = makeBazarItemKey(item);
-                                    const meta = data.bazarItemMeta?.[itemKey];
-                                    const displayName = isEn
-                                      ? item.nameEn || item.name
-                                      : item.nameBn || item.name;
-                                    const isSwiped = swipedId === item.id;
+                            {/* Unpaid items in this shop */}
+                            {group.unpaidItems.map((item) => {
+                              const itemKey = makeBazarItemKey(item);
+                              const meta = data.bazarItemMeta?.[itemKey];
+                              const displayName = isEn
+                                ? item.nameEn || item.name
+                                : item.nameBn || item.name;
+                              const l1Name = getBazarNodeName(
+                                catalog.l1Map.get(item.l1Id),
+                                lang,
+                                item.l1Id
+                              );
+                              const isSwiped = swipedId === item.id;
+                              const isSelected = selectedSet.has(item.id);
+                              const isDraggingThis = draggingItem?.id === item.id;
 
-                                    return (
-                                      <div
-                                        key={item.id}
-                                        onTouchStart={(e) => {
-                                          touchStartXRef.current = {
-                                            id: item.id,
-                                            x: e.touches[0].clientX,
-                                          };
-                                        }}
-                                        onTouchMove={(e) => {
-                                          if (
-                                            !touchStartXRef.current ||
-                                            touchStartXRef.current.id !== item.id
-                                          ) {
-                                            return;
+                              return (
+                                <div
+                                  key={item.id}
+                                  draggable
+                                  onDragStart={(e) => {
+                                    e.dataTransfer.setData('text/plain', item.id);
+                                    setDraggingItem({ id: item.id, fromShopKey: group.shopKey });
+                                  }}
+                                  onDragEnd={() => {
+                                    setDraggingItem(null);
+                                    setDropTargetShopKey(null);
+                                  }}
+                                  onTouchStart={(e) => {
+                                    touchStartXRef.current = {
+                                      id: item.id,
+                                      x: e.touches[0].clientX,
+                                    };
+                                  }}
+                                  onTouchMove={(e) => {
+                                    if (
+                                      draggingItem ||
+                                      !touchStartXRef.current ||
+                                      touchStartXRef.current.id !== item.id
+                                    ) {
+                                      return;
+                                    }
+                                    const dx =
+                                      touchStartXRef.current.x -
+                                      e.touches[0].clientX;
+                                    if (dx > 45) setSwipedId(item.id);
+                                    else if (dx < -25) setSwipedId(null);
+                                  }}
+                                  onTouchEnd={() => {
+                                    touchStartXRef.current = null;
+                                  }}
+                                  className={`px-3 py-2.5 flex items-center justify-between gap-2 transition-colors ${
+                                    isDraggingThis
+                                      ? 'opacity-50 bg-teal-700/8'
+                                      : isSelected
+                                        ? 'bg-teal-700/6'
+                                        : isSwiped
+                                          ? 'bg-red-500/8'
+                                          : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/30'
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                                    {/* Touch + pointer drag handle to drag between shop groups */}
+                                    <button
+                                      type="button"
+                                      aria-label={
+                                        isEn ? 'Drag to another shop' : 'অন্য দোকানে সরান'
+                                      }
+                                      onPointerDown={(e) => {
+                                        e.stopPropagation();
+                                        const startY = e.clientY;
+                                        let moved = false;
+                                        setDraggingItem({
+                                          id: item.id,
+                                          fromShopKey: group.shopKey,
+                                        });
+                                        const handleMove = (ev: PointerEvent) => {
+                                          if (Math.abs(ev.clientY - startY) > 6) moved = true;
+                                          const el = document.elementFromPoint(ev.clientX, ev.clientY);
+                                          const target = el?.closest('[data-shop-group-key]');
+                                          const targetKey = target?.getAttribute('data-shop-group-key') || null;
+                                          setDropTargetShopKey(targetKey);
+                                        };
+                                        const handleUp = (ev: PointerEvent) => {
+                                          window.removeEventListener('pointermove', handleMove);
+                                          window.removeEventListener('pointerup', handleUp);
+                                          window.removeEventListener('pointercancel', handleUp);
+                                          const el = document.elementFromPoint(ev.clientX, ev.clientY);
+                                          const target = el?.closest('[data-shop-group-key]');
+                                          const targetKey = target?.getAttribute('data-shop-group-key');
+                                          if (moved && targetKey && targetKey !== group.shopKey) {
+                                            onMoveItemShop(
+                                              item.id,
+                                              targetKey === OTHER_SHOP_KEY ? undefined : targetKey
+                                            );
                                           }
-                                          const dx =
-                                            touchStartXRef.current.x -
-                                            e.touches[0].clientX;
-                                          if (dx > 45) setSwipedId(item.id);
-                                          else if (dx < -25) setSwipedId(null);
-                                        }}
-                                        onTouchEnd={() => {
-                                          touchStartXRef.current = null;
-                                        }}
-                                        className={`px-3 py-2.5 flex items-center justify-between gap-2 transition-colors ${
-                                          isSwiped
-                                            ? 'bg-red-500/8'
-                                            : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/30'
-                                        }`}
-                                      >
-                                        <div className="flex items-center gap-2 min-w-0 flex-1">
+                                          setDraggingItem(null);
+                                          setDropTargetShopKey(null);
+                                        };
+                                        window.addEventListener('pointermove', handleMove);
+                                        window.addEventListener('pointerup', handleUp);
+                                        window.addEventListener('pointercancel', handleUp);
+                                      }}
+                                      onClick={() => setQuickMoveTarget(item)}
+                                      style={{ touchAction: 'none' }}
+                                      className="min-h-[38px] min-w-[26px] flex items-center justify-center text-slate-400 hover:text-teal-700 cursor-grab active:cursor-grabbing shrink-0"
+                                    >
+                                      <GripVertical className="w-4 h-4" />
+                                    </button>
+
+                                    {/* Individual Tick-to-Buy button */}
+                                    <button
+                                      type="button"
+                                      onClick={() => setTickTarget(item)}
+                                      aria-label={
+                                        isEn
+                                          ? `Mark ${displayName} bought`
+                                          : `${displayName} কেনা হয়েছে`
+                                      }
+                                      className="min-h-[42px] min-w-[38px] flex items-center justify-center rounded-xl text-slate-400 hover:text-teal-700 dark:hover:text-teal-400 shrink-0"
+                                    >
+                                      <span className="w-6 h-6 rounded-lg border-2 border-slate-300 dark:border-slate-600 flex items-center justify-center" />
+                                    </button>
+
+                                    <div className="min-w-0 flex-1">
+                                      <div className="flex flex-wrap items-center gap-1 min-w-0">
+                                        <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                                          <HighlightedText
+                                            text={displayName}
+                                            query={searchQuery}
+                                          />
+                                        </p>
+                                        {item.varietyNote && (
+                                          <span className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                                            (
+                                            <HighlightedText
+                                              text={item.varietyNote}
+                                              query={searchQuery}
+                                            />
+                                            )
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
+                                        <span className="font-medium text-slate-700 dark:text-slate-300">
+                                          {formatDigits(item.plannedQty, lang)}{' '}
+                                          {getBazarUnitLabel(item.unit, lang)}
+                                        </span>
+                                        {item.estimatedPrice ? (
+                                          <span>
+                                            · ~{formatTaka(item.estimatedPrice, { lang })}
+                                          </span>
+                                        ) : null}
+                                        <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px]">
+                                          {l1Name}
+                                        </span>
+                                        {item.note && (
+                                          <span className="truncate">· {item.note}</span>
+                                        )}
+                                        {meta?.lastBoughtAt && (
                                           <button
                                             type="button"
-                                            onClick={() => setTickTarget(item)}
-                                            aria-label={
-                                              isEn
-                                                ? `Mark ${displayName} bought`
-                                                : `${displayName} কেনা হয়েছে`
+                                            onClick={() =>
+                                              openDetailForItem(itemKey, displayName)
                                             }
-                                            className="min-h-[44px] min-w-[44px] -ml-1.5 flex items-center justify-center rounded-xl text-slate-400 hover:text-teal-700 dark:hover:text-teal-400 shrink-0"
+                                            className="text-teal-700 dark:text-teal-400 hover:underline font-medium"
                                           >
-                                            <span className="w-6 h-6 rounded-lg border-2 border-slate-300 dark:border-slate-600 flex items-center justify-center" />
+                                            · {isEn ? 'Price history' : 'আগের দাম'}
                                           </button>
-
-                                          <div className="min-w-0 flex-1">
-                                            <div className="flex items-center gap-1 min-w-0">
-                                              <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-                                                <HighlightedText
-                                                  text={displayName}
-                                                  query={searchQuery}
-                                                />
-                                              </p>
-                                              {item.varietyNote && (
-                                                <span className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                                                  (
-                                                  <HighlightedText
-                                                    text={item.varietyNote}
-                                                    query={searchQuery}
-                                                  />
-                                                  )
-                                                </span>
-                                              )}
-                                            </div>
-                                            <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
-                                              <span className="font-medium text-slate-700 dark:text-slate-300">
-                                                {formatDigits(item.plannedQty, lang)}{' '}
-                                                {getBazarUnitLabel(item.unit, lang)}
-                                              </span>
-                                              {item.estimatedPrice ? (
-                                                <span>
-                                                  · ~
-                                                  {formatTaka(item.estimatedPrice, {
-                                                    lang,
-                                                  })}
-                                                </span>
-                                              ) : null}
-                                              {item.note && (
-                                                <span className="truncate">
-                                                  · {item.note}
-                                                </span>
-                                              )}
-                                              {meta?.lastBoughtAt && (
-                                                <button
-                                                  type="button"
-                                                  onClick={() =>
-                                                    openDetailForItem(
-                                                      itemKey,
-                                                      displayName
-                                                    )
-                                                  }
-                                                  className="text-teal-700 dark:text-teal-400 hover:underline font-medium"
-                                                >
-                                                  ·{' '}
-                                                  {isEn ? 'Price history' : 'আগের দাম'}
-                                                </button>
-                                              )}
-                                            </div>
-                                          </div>
-                                        </div>
-
-                                        <div className="flex items-center gap-0.5 shrink-0">
-                                          {isSwiped ? (
-                                            <button
-                                              type="button"
-                                              onClick={() => {
-                                                setSwipedId(null);
-                                                onDeleteItem(item.id);
-                                              }}
-                                              className="min-h-[38px] px-3 rounded-xl bg-red-600 text-white text-xs font-semibold"
-                                            >
-                                              {isEn ? 'Delete' : 'মুছুন'}
-                                            </button>
-                                          ) : (
-                                            <>
-                                              <button
-                                                type="button"
-                                                onClick={() => onToggleFavorite(itemKey)}
-                                                aria-label={isEn ? 'Favorite' : 'ফেভারিট'}
-                                                className="min-h-[36px] min-w-[32px] flex items-center justify-center rounded-lg text-slate-400 hover:text-amber-500"
-                                              >
-                                                <Star
-                                                  className={`w-3.5 h-3.5 ${
-                                                    meta?.favorite
-                                                      ? 'fill-amber-400 text-amber-500'
-                                                      : ''
-                                                  }`}
-                                                />
-                                              </button>
-                                              <button
-                                                type="button"
-                                                onClick={() =>
-                                                  onReorderItem(item.id, 'up')
-                                                }
-                                                aria-label={isEn ? 'Move up' : 'উপরে নিন'}
-                                                className="min-h-[36px] min-w-[30px] hidden sm:flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-                                              >
-                                                <ArrowUp className="w-3.5 h-3.5" />
-                                              </button>
-                                              <button
-                                                type="button"
-                                                onClick={() =>
-                                                  onReorderItem(item.id, 'down')
-                                                }
-                                                aria-label={isEn ? 'Move down' : 'নিচে নিন'}
-                                                className="min-h-[36px] min-w-[30px] hidden sm:flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-                                              >
-                                                <ArrowDown className="w-3.5 h-3.5" />
-                                              </button>
-                                              <button
-                                                type="button"
-                                                onClick={() =>
-                                                  setAddModalState({
-                                                    open: true,
-                                                    editItem: item,
-                                                  })
-                                                }
-                                                aria-label={isEn ? 'Edit' : 'এডিট'}
-                                                className="min-h-[38px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-400 hover:text-teal-700 dark:hover:text-teal-400"
-                                              >
-                                                <Edit3 className="w-4 h-4" />
-                                              </button>
-                                              <button
-                                                type="button"
-                                                onClick={() => onDeleteItem(item.id)}
-                                                aria-label={isEn ? 'Delete' : 'মুছুন'}
-                                                className="min-h-[38px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-400 hover:text-red-600"
-                                              >
-                                                <Trash2 className="w-4 h-4" />
-                                              </button>
-                                            </>
-                                          )}
-                                        </div>
+                                        )}
                                       </div>
-                                    );
-                                  })}
+                                    </div>
+                                  </div>
+
+                                  <div className="flex items-center gap-0.5 shrink-0">
+                                    {isSwiped ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setSwipedId(null);
+                                          onDeleteItem(item.id);
+                                        }}
+                                        className="min-h-[38px] px-3 rounded-xl bg-red-600 text-white text-xs font-semibold"
+                                      >
+                                        {isEn ? 'Delete' : 'মুছুন'}
+                                      </button>
+                                    ) : (
+                                      <>
+                                        {selectedUnpaidCount > 0 && (
+                                          <input
+                                            type="checkbox"
+                                            checked={isSelected}
+                                            onChange={() => toggleItemSelect(item.id)}
+                                            aria-label={isEn ? 'Select for group pay' : 'গ্রুপ পে-র জন্য নির্বাচন'}
+                                            className="w-4 h-4 accent-teal-700 mr-1 cursor-pointer"
+                                          />
+                                        )}
+                                        <button
+                                          type="button"
+                                          onClick={() => onToggleFavorite(itemKey)}
+                                          aria-label={isEn ? 'Favorite' : 'ফেভারিট'}
+                                          className="min-h-[36px] min-w-[30px] flex items-center justify-center rounded-lg text-slate-400 hover:text-amber-500"
+                                        >
+                                          <Star
+                                            className={`w-3.5 h-3.5 ${
+                                              meta?.favorite
+                                                ? 'fill-amber-400 text-amber-500'
+                                                : ''
+                                            }`}
+                                          />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setAddModalState({
+                                              open: true,
+                                              editItem: item,
+                                            })
+                                          }
+                                          aria-label={isEn ? 'Edit' : 'এডিট'}
+                                          className="min-h-[36px] min-w-[34px] flex items-center justify-center rounded-lg text-slate-400 hover:text-teal-700 dark:hover:text-teal-400"
+                                        >
+                                          <Edit3 className="w-4 h-4" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => onDeleteItem(item.id)}
+                                          aria-label={isEn ? 'Delete' : 'মুছুন'}
+                                          className="min-h-[36px] min-w-[34px] flex items-center justify-center rounded-lg text-slate-400 hover:text-red-600"
+                                        >
+                                          <Trash2 className="w-4 h-4" />
+                                        </button>
+                                      </>
+                                    )}
+                                  </div>
                                 </div>
-                              </div>
-                            ))}
+                              );
+                            })}
+
+                            {/* Bought items in this shop (struck-through) */}
+                            {group.boughtItems.map((item) => {
+                              const displayName = isEn
+                                ? item.nameEn || item.name
+                                : item.nameBn || item.name;
+                              const qty = item.actualQty ?? item.plannedQty;
+                              const u = item.actualUnit || item.unit;
+                              const ppu = item.pricePerUnit || 0;
+                              const tot = item.actualTotalPrice || 0;
+                              const isService = item.l1Id === 'services' || u === 'service';
+
+                              return (
+                                <div
+                                  key={item.id}
+                                  className="px-3 py-2.5 flex items-center justify-between gap-2 bg-emerald-500/[0.04]"
+                                >
+                                  <div className="flex items-center gap-2 min-w-0 flex-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => onUnmarkItemBought(item.id)}
+                                      aria-label={isEn ? 'Uncheck' : 'অপরিশোধিত অবস্থায় ফেরান'}
+                                      className="min-h-[40px] min-w-[40px] -ml-1 flex items-center justify-center rounded-xl shrink-0"
+                                    >
+                                      <span className="w-6 h-6 rounded-lg bg-emerald-600 text-white flex items-center justify-center">
+                                        <Check className="w-4 h-4" />
+                                      </span>
+                                    </button>
+
+                                    <div className="min-w-0 flex-1">
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        <p className="text-sm font-medium line-through text-slate-500 dark:text-slate-400 truncate">
+                                          <HighlightedText
+                                            text={displayName}
+                                            query={searchQuery}
+                                          />
+                                          {item.varietyNote ? ` (${item.varietyNote})` : ''}
+                                        </p>
+                                        {item.isGroupPayment && (
+                                          <span className="px-1.5 py-0.5 rounded bg-teal-700/12 text-teal-800 dark:text-teal-300 text-[10px] font-semibold">
+                                            {isEn ? 'Group Pay' : 'গ্রুপ পেমেন্ট'}
+                                          </span>
+                                        )}
+                                      </div>
+                                      <p className="text-xs text-slate-600 dark:text-slate-300 tabular-nums mt-0.5">
+                                        {isService
+                                          ? formatTaka(tot, { lang })
+                                          : `${formatDigits(qty, lang)} ${getBazarUnitLabel(u, lang)} × ${formatTaka(ppu, { decimals: true, lang })} = ${formatTaka(tot, { lang })}`}
+                                      </p>
+                                    </div>
+                                  </div>
+
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => setTickTarget(item)}
+                                      className="min-h-[34px] px-2 rounded-lg text-xs font-semibold text-teal-700 dark:text-teal-400 hover:bg-teal-700/10"
+                                    >
+                                      {isEn ? 'Edit' : 'এডিট'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => onDeleteItem(item.id)}
+                                      aria-label={isEn ? 'Delete' : 'মুছুন'}
+                                      className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-slate-400 hover:text-red-600"
+                                    >
+                                      <Trash2 className="w-4 h-4" />
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
                           </div>
                         )}
                       </section>
@@ -1085,92 +1450,59 @@ export const BazarView: React.FC<BazarViewProps> = ({
                   })}
                 </div>
               )}
-
-              {/* Bought Items Section (Struck-through, Move Below Active List) */}
-              {boughtItems.length > 0 && (
-                <section className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 overflow-hidden">
-                  <div className="px-4 py-3 bg-emerald-500/8 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                      <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                        {isEn ? 'Bought' : 'কেনা হয়েছে'} (
-                        {formatDigits(boughtItems.length, lang)})
-                      </h3>
-                    </div>
-                    <span className="text-sm font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                      {formatTaka(boughtTotal, { lang })}
-                    </span>
-                  </div>
-
-                  <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {boughtItems.map((item) => {
-                      const displayName = isEn
-                        ? item.nameEn || item.name
-                        : item.nameBn || item.name;
-                      const qty = item.actualQty ?? item.plannedQty;
-                      const u = item.actualUnit || item.unit;
-                      const ppu = item.pricePerUnit || 0;
-                      const tot = item.actualTotalPrice || 0;
-                      const isService = item.l1Id === 'services' || u === 'service';
-
-                      return (
-                        <div
-                          key={item.id}
-                          className="px-3 py-2.5 flex items-center justify-between gap-2"
-                        >
-                          <div className="flex items-center gap-2 min-w-0 flex-1">
-                            <button
-                              type="button"
-                              onClick={() => onUnmarkItemBought(item.id)}
-                              aria-label={isEn ? 'Uncheck' : 'অপরিশোধিত অবস্থায় ফেরান'}
-                              className="min-h-[44px] min-w-[44px] -ml-1.5 flex items-center justify-center rounded-xl shrink-0"
-                            >
-                              <span className="w-6 h-6 rounded-lg bg-emerald-600 text-white flex items-center justify-center">
-                                <Check className="w-4 h-4" />
-                              </span>
-                            </button>
-
-                            <div className="min-w-0 flex-1">
-                              <p className="text-sm font-medium line-through text-slate-500 dark:text-slate-400 truncate">
-                                <HighlightedText
-                                  text={displayName}
-                                  query={searchQuery}
-                                />
-                                {item.varietyNote ? ` (${item.varietyNote})` : ''}
-                              </p>
-                              <p className="text-xs text-slate-600 dark:text-slate-300 tabular-nums mt-0.5">
-                                {isService
-                                  ? formatTaka(tot, { lang })
-                                  : `${formatDigits(qty, lang)} ${getBazarUnitLabel(u, lang)} × ${formatTaka(ppu, { decimals: true, lang })} = ${formatTaka(tot, { lang })}`}
-                                {item.shopName ? ` · ${item.shopName}` : ''}
-                              </p>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-1 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => setTickTarget(item)}
-                              className="min-h-[36px] px-2.5 rounded-lg text-xs font-semibold text-teal-700 dark:text-teal-400 hover:bg-teal-700/10"
-                            >
-                              {isEn ? 'Edit' : 'এডিট'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onDeleteItem(item.id)}
-                              aria-label={isEn ? 'Delete' : 'মুছুন'}
-                              className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-400 hover:text-red-600"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </section>
-              )}
             </>
+          )}
+
+          {/* Quick Move Shop Mini Modal (tap GripVertical on an item) */}
+          {quickMoveTarget && (
+            <div
+              className="fixed modal-above-nav z-[60] flex items-center justify-center bg-black/50 backdrop-blur-xs p-4"
+              role="dialog"
+              aria-modal="true"
+            >
+              <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-4 space-y-3 shadow-2xl">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                    {isEn ? 'Move to Shop' : 'দোকান পরিবর্তন করুন'}
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={() => setQuickMoveTarget(null)}
+                    className="text-xs text-slate-500 px-2 py-1"
+                  >
+                    {isEn ? 'Close' : 'বন্ধ'}
+                  </button>
+                </div>
+                <p className="text-xs text-slate-500">
+                  {isEn ? quickMoveTarget.nameEn || quickMoveTarget.name : quickMoveTarget.nameBn || quickMoveTarget.name}
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onMoveItemShop(quickMoveTarget.id, undefined);
+                      setQuickMoveTarget(null);
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold"
+                  >
+                    {isEn ? 'Other Shops' : 'অন্যান্য দোকান'}
+                  </button>
+                  {rememberedShops.map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      onClick={() => {
+                        onMoveItemShop(quickMoveTarget.id, s);
+                        setQuickMoveTarget(null);
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-teal-700/10 text-teal-800 dark:text-teal-300 text-xs font-semibold"
+                    >
+                      {s}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
           )}
 
           {/* Finish Trip Bar ("বাজার শেষ") */}
@@ -1423,6 +1755,52 @@ export const BazarView: React.FC<BazarViewProps> = ({
             </div>
           )}
 
+          {/* Shop-wise Spending & Most Used Shops */}
+          {analyticsData.shopBreakdown.length > 0 && (
+            <section className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                  <Store className="w-4 h-4 text-teal-700 dark:text-teal-400" />
+                  <span>{isEn ? 'Spent by Shop & Most Visited' : 'দোকান অনুযায়ী খরচ ও ব্যবহার'}</span>
+                </h3>
+                <span className="text-[11px] text-slate-500 tabular-nums">
+                  {formatDigits(analyticsData.shopBreakdown.length, lang)}{' '}
+                  {isEn ? 'shops' : 'টি দোকান'}
+                </span>
+              </div>
+              <div className="space-y-2">
+                {analyticsData.shopBreakdown.map((shop) => {
+                  const pct =
+                    analyticsData.totalSpent > 0
+                      ? (shop.spent / analyticsData.totalSpent) * 100
+                      : 0;
+                  return (
+                    <div key={shop.shopName} className="space-y-1">
+                      <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
+                        <span className="font-semibold text-slate-800 dark:text-slate-200 truncate">
+                          {shop.shopName}{' '}
+                          <span className="text-[11px] font-normal text-slate-500">
+                            ({formatDigits(shop.visitCount, lang)} {isEn ? 'visits' : 'বার'} ·{' '}
+                            {formatDigits(shop.itemCount, lang)} {isEn ? 'items' : 'টি'})
+                          </span>
+                        </span>
+                        <span className="font-bold shrink-0">
+                          {formatTaka(shop.spent, { lang })}
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-emerald-600"
+                          style={{ width: `${Math.min(100, pct)}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
           {/* Purchase Log List */}
           <section className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-4 space-y-2.5">
             <div className="flex items-center justify-between">
@@ -1458,10 +1836,17 @@ export const BazarView: React.FC<BazarViewProps> = ({
                       className="w-full py-2.5 flex items-center justify-between gap-2 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/30"
                     >
                       <div className="min-w-0">
-                        <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-                          <HighlightedText text={title} query={searchQuery} />
-                          {rec.varietyNote ? ` (${rec.varietyNote})` : ''}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                            <HighlightedText text={title} query={searchQuery} />
+                            {rec.varietyNote ? ` (${rec.varietyNote})` : ''}
+                          </p>
+                          {rec.isGroupPayment && (
+                            <span className="px-1.5 py-0.5 rounded bg-teal-700/12 text-teal-800 dark:text-teal-300 text-[10px] font-semibold">
+                              {isEn ? 'Group Pay' : 'গ্রুপ পেমেন্ট'}
+                            </span>
+                          )}
+                        </div>
                         <p className="text-xs text-slate-500 dark:text-slate-400 truncate tabular-nums">
                           {l1Name} · {formatDigits(rec.quantity, lang)}{' '}
                           {getBazarUnitLabel(rec.unit, lang)} ×{' '}
@@ -1487,6 +1872,89 @@ export const BazarView: React.FC<BazarViewProps> = ({
       {/* ===================================================================== */}
       {subTab === 'history' && (
         <div className="space-y-3">
+          {/* Month filter & Monthly Summary Card */}
+          {(data.bazarHistory || []).length > 0 && (
+            <section className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                  {isEn ? 'Bazar Trips Summary' : 'বাজারের সারসংক্ষেপ'}
+                </h3>
+                <select
+                  value={historyMonthFilter}
+                  onChange={(e) => setHistoryMonthFilter(e.target.value)}
+                  className="min-h-[34px] px-2.5 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-700 text-xs font-semibold"
+                >
+                  <option value="all">{isEn ? 'All Months' : 'সব মাস'}</option>
+                  {historyMonths.map((mk) => (
+                    <option key={mk} value={mk}>
+                      {formatBengaliMonthYear(mk, lang)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs tabular-nums">
+                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#0B0F14]">
+                  <p className="text-[11px] text-slate-500">
+                    {isEn ? 'Spent' : 'মোট বাজার খরচ'} ({formatDigits(historySummary.tripsCount, lang)})
+                  </p>
+                  <p className="font-bold text-slate-900 dark:text-slate-100 mt-0.5">
+                    {formatTaka(historySummary.totalSpent, { lang })}
+                  </p>
+                </div>
+                {historySummary.returned > 0 && (
+                  <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#0B0F14]">
+                    <p className="text-[11px] text-slate-500">
+                      {isEn ? 'Returned Home' : 'বাড়িতে ফেরত'}
+                    </p>
+                    <p className="font-bold text-emerald-700 dark:text-emerald-300 mt-0.5">
+                      {formatTaka(historySummary.returned, { lang })}
+                    </p>
+                  </div>
+                )}
+                {historySummary.kept > 0 && (
+                  <div className="p-2.5 rounded-xl bg-emerald-500/8">
+                    <p className="text-[11px] text-emerald-700 dark:text-emerald-300">
+                      {isEn ? 'Added to Balance' : 'ব্যালেন্সে যোগ'}
+                    </p>
+                    <p className="font-bold text-emerald-700 dark:text-emerald-300 mt-0.5">
+                      {formatTaka(historySummary.kept, { lang })}
+                    </p>
+                  </div>
+                )}
+                {historySummary.extraPaid > 0 && (
+                  <div className="p-2.5 rounded-xl bg-red-500/8">
+                    <p className="text-[11px] text-red-700 dark:text-red-300">
+                      {isEn ? 'Extra Paid' : 'নিজের থেকে বেশি'}
+                    </p>
+                    <p className="font-bold text-red-700 dark:text-red-300 mt-0.5">
+                      {formatTaka(historySummary.extraPaid, { lang })}
+                    </p>
+                  </div>
+                )}
+                {historySummary.receivedBack > 0 && (
+                  <div className="p-2.5 rounded-xl bg-teal-700/8">
+                    <p className="text-[11px] text-teal-800 dark:text-teal-300">
+                      {isEn ? 'Received Back' : 'পাওনা আদায়'}
+                    </p>
+                    <p className="font-bold text-teal-800 dark:text-teal-300 mt-0.5">
+                      {formatTaka(historySummary.receivedBack, { lang })}
+                    </p>
+                  </div>
+                )}
+                {historySummary.writtenOff > 0 && (
+                  <div className="p-2.5 rounded-xl bg-amber-500/8">
+                    <p className="text-[11px] text-amber-800 dark:text-amber-300">
+                      {isEn ? 'Written Off' : 'ছেড়ে দেওয়া'}
+                    </p>
+                    <p className="font-bold text-amber-800 dark:text-amber-300 mt-0.5">
+                      {formatTaka(historySummary.writtenOff, { lang })}
+                    </p>
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
           {filteredHistory.length === 0 ? (
             <div className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-8 text-center space-y-2">
               <History className="w-9 h-9 text-slate-300 dark:text-slate-700 mx-auto" />
@@ -1503,6 +1971,17 @@ export const BazarView: React.FC<BazarViewProps> = ({
             filteredHistory.map((trip) => {
               const isExpanded = Boolean(expandedTrips[trip.id]);
               const diff = trip.budget > 0 ? trip.budget - trip.totalSpent : 0;
+              const isHomeSource =
+                (trip.sourceType || (trip.linkedExpenseIds.length === 0 ? 'home_budget' : 'own_money')) ===
+                'home_budget';
+              const tripFromWhom = trip.fromWhom || 'বাড়ি';
+              const uniqueShops = Array.from(
+                new Set(trip.items.map((it) => it.shopName?.trim()).filter(Boolean))
+              ) as string[];
+              const linkedDebt = trip.linkedDebtTxId
+                ? data.debtTransactions.find((d) => d.id === trip.linkedDebtTxId)
+                : undefined;
+              const debtSummary = linkedDebt ? getBazarExtraDebtSummary(linkedDebt) : null;
 
               return (
                 <section
@@ -1520,7 +1999,7 @@ export const BazarView: React.FC<BazarViewProps> = ({
                       }
                       className="flex-1 text-left min-w-0"
                     >
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <ChevronDown
                           className={`w-4 h-4 text-slate-400 transition-transform shrink-0 ${
                             isExpanded ? '' : '-rotate-90'
@@ -1530,7 +2009,12 @@ export const BazarView: React.FC<BazarViewProps> = ({
                           {formatBengaliDate(trip.date, true, lang)}
                         </p>
                         <span className="text-xs text-slate-500 dark:text-slate-400">
-                          · {getAccountLabel(trip.account, lang)}
+                          ·{' '}
+                          {isHomeSource
+                            ? isEn
+                              ? `From ${tripFromWhom}`
+                              : `${tripFromWhom}-এর বাজেট`
+                            : getAccountLabel(trip.account, lang)}
                         </span>
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 mt-1 pl-5 tabular-nums">
@@ -1538,32 +2022,77 @@ export const BazarView: React.FC<BazarViewProps> = ({
                           {formatDigits(trip.items.length, lang)}{' '}
                           {isEn ? 'items' : 'টি আইটেম'}
                         </span>
-                        <span>
-                          ·{' '}
-                          {trip.recordMode === 'per_category'
-                            ? isEn
-                              ? 'Per category'
-                              : 'ক্যাটাগরি অনুযায়ী'
-                            : isEn
-                              ? 'Single expense'
-                              : 'একসাথে খরচ'}
-                        </span>
                         {trip.budget > 0 && (
+                          <span>
+                            · {isEn ? 'Budget' : 'বাজেট'} {formatTaka(trip.budget, { lang })}
+                          </span>
+                        )}
+                        {uniqueShops.length > 0 && (
+                          <span className="truncate">
+                            · {uniqueShops.join(', ')}
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Settlement result & Debt Status badges */}
+                      <div className="flex flex-wrap items-center gap-1.5 mt-1.5 pl-5 tabular-nums">
+                        {trip.leftoverAction === 'returned_home' && (
+                          <span className="px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[11px] font-semibold">
+                            {isEn
+                              ? `Saved ${formatTaka(diff, { lang })} → Returned`
+                              : `বেঁচেছে ${formatTaka(diff, { lang })} → ফেরত`}
+                          </span>
+                        )}
+                        {trip.leftoverAction === 'added_to_balance' && (
+                          <span className="px-2 py-0.5 rounded-lg bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold">
+                            {isEn
+                              ? `Saved ${formatTaka(trip.leftoverKeptAmount || diff, { lang })} → Added to balance`
+                              : `বেঁচেছে ${formatTaka(trip.leftoverKeptAmount || diff, { lang })} → ব্যালেন্সে যোগ`}
+                          </span>
+                        )}
+                        {trip.leftoverAction === 'split' && (
+                          <span className="px-2 py-0.5 rounded-lg bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold">
+                            {isEn
+                              ? `Split: Returned ${formatTaka(trip.leftoverReturnedAmount || 0, { lang })}, Kept ${formatTaka(trip.leftoverKeptAmount || 0, { lang })}`
+                              : `ভাগ: ফেরত ${formatTaka(trip.leftoverReturnedAmount || 0, { lang })}, রাখলাম ${formatTaka(trip.leftoverKeptAmount || 0, { lang })}`}
+                          </span>
+                        )}
+                        {trip.extraAmount && trip.extraAmount > 0 ? (
+                          <span className="px-2 py-0.5 rounded-lg bg-red-500/10 text-red-700 dark:text-red-300 text-[11px] font-semibold">
+                            {isEn
+                              ? `Extra ${formatTaka(trip.extraAmount, { lang })} → Receivable (${tripFromWhom})`
+                              : `বেশি গেছে ${formatTaka(trip.extraAmount, { lang })} → ${tripFromWhom} থেকে পাওনা`}
+                          </span>
+                        ) : null}
+                        {debtSummary && (
                           <span
-                            className={`font-semibold ${
-                              diff >= 0
-                                ? 'text-emerald-600 dark:text-emerald-400'
-                                : 'text-red-600 dark:text-red-400'
+                            className={`px-2 py-0.5 rounded-lg text-[11px] font-semibold ${
+                              debtSummary.status === 'pending'
+                                ? 'bg-amber-500/12 text-amber-800 dark:text-amber-300'
+                                : debtSummary.status === 'partial'
+                                  ? 'bg-teal-700/12 text-teal-800 dark:text-teal-300'
+                                  : 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
                             }`}
                           >
-                            ·{' '}
-                            {diff >= 0
+                            {debtSummary.status === 'pending'
                               ? isEn
-                                ? `${formatTaka(diff, { lang })} saved`
-                                : `${formatTaka(diff, { lang })} বেঁচেছে`
-                              : isEn
-                                ? `${formatTaka(Math.abs(diff), { lang })} over`
-                                : `${formatTaka(Math.abs(diff), { lang })} বেশি`}
+                                ? `Due ${formatTaka(debtSummary.remaining, { lang })}`
+                                : `বাকি ${formatTaka(debtSummary.remaining, { lang })}`
+                              : debtSummary.status === 'partial'
+                                ? isEn
+                                  ? `Partial (${formatTaka(debtSummary.remaining, { lang })} left)`
+                                  : `আংশিক (${formatTaka(debtSummary.remaining, { lang })} বাকি)`
+                                : debtSummary.status === 'received'
+                                  ? isEn
+                                    ? 'Received'
+                                    : 'পেয়েছি'
+                                  : debtSummary.status === 'written_off'
+                                    ? isEn
+                                      ? 'Written off'
+                                      : 'ছেড়ে দিয়েছি'
+                                    : isEn
+                                      ? 'Settled'
+                                      : 'মিটেছে'}
                           </span>
                         )}
                       </div>
@@ -1605,7 +2134,13 @@ export const BazarView: React.FC<BazarViewProps> = ({
                               <span className="text-slate-500 ml-1.5">
                                 ({formatDigits(q, lang)}{' '}
                                 {getBazarUnitLabel(u, lang)})
+                                {it.shopName ? ` · ${it.shopName}` : ''}
                               </span>
+                              {it.isGroupPayment && (
+                                <span className="ml-1.5 px-1.5 py-0.5 rounded bg-teal-700/12 text-teal-800 dark:text-teal-300 text-[10px] font-semibold">
+                                  {isEn ? 'Group Pay' : 'গ্রুপ পেমেন্ট'}
+                                </span>
+                              )}
                             </div>
                             <span className="font-semibold text-slate-900 dark:text-slate-100 shrink-0">
                               {formatTaka(tot, { lang })}
@@ -1630,6 +2165,7 @@ export const BazarView: React.FC<BazarViewProps> = ({
           catalog={catalog}
           fullCatalogIncludingHidden={fullCatalog}
           bazarItemMeta={data.bazarItemMeta || {}}
+          rememberedShops={rememberedShops}
           initialItem={addModalState.editItem}
           initialPrefillName={addModalState.prefillName}
           onClose={() => setAddModalState({ open: false, editItem: null })}
@@ -1649,10 +2185,35 @@ export const BazarView: React.FC<BazarViewProps> = ({
           lang={lang}
           meta={data.bazarItemMeta?.[makeBazarItemKey(tickTarget)]}
           lastPurchase={getLastPurchaseForItem(tickTarget)}
+          rememberedShops={rememberedShops}
           onClose={() => setTickTarget(null)}
           onConfirm={(payload) => {
             onMarkItemBought(payload);
             setTickTarget(null);
+          }}
+        />
+      )}
+
+      {groupPayTarget && (
+        <BazarGroupPayModal
+          isOpen={Boolean(groupPayTarget)}
+          shopName={groupPayTarget.shopName}
+          items={groupPayTarget.items}
+          preselectedIds={groupPayTarget.preselectedIds}
+          budget={data.bazarBudget}
+          balances={balances}
+          bazarItemMeta={data.bazarItemMeta || {}}
+          defaultAccount={data.settings.lastUsedAccount || 'cash'}
+          rememberedShops={rememberedShops}
+          lang={lang}
+          onClose={() => setGroupPayTarget(null)}
+          onConfirm={(payload) => {
+            onGroupPayShop(payload);
+            setSelectedByShop((prev) => ({
+              ...prev,
+              [groupPayTarget.shopKey]: [],
+            }));
+            setGroupPayTarget(null);
           }}
         />
       )}

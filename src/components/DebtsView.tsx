@@ -29,6 +29,7 @@ import {
   formatDigits,
   formatTaka,
   getAccountLabel,
+  getBazarExtraDebtSummary,
   getCategoryLabel,
   getDebtTxExpensePortion,
   getDebtTxExtraCash,
@@ -61,6 +62,15 @@ interface DebtsViewProps {
     params: { amount: number; account: CashAccountId; date: string }
   ) => void;
   onUndoDebtSettlement: (debtTxId: string, settlementId: string) => void;
+  onReceiveBazarExtraDebt: (
+    debtTxId: string,
+    params: { amount: number; account: CashAccountId; date: string; note?: string }
+  ) => void;
+  onWriteOffBazarExtraDebt: (
+    debtTxId: string,
+    params: { amount: number; date: string; note?: string }
+  ) => void;
+  onUndoBazarDebtResolution: (debtTxId: string, resolutionId: string) => void;
   onSplitExpense: (params: {
     totalAmount: number;
     totalPeople: number;
@@ -87,6 +97,9 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
   onDeleteDebtTransaction,
   onSettleLoanDebt,
   onUndoDebtSettlement,
+  onReceiveBazarExtraDebt,
+  onWriteOffBazarExtraDebt,
+  onUndoBazarDebtResolution,
   onSplitExpense,
   onCreateCustomCategory,
   onNotify,
@@ -133,6 +146,18 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
 
   const [copiedFriendId, setCopiedFriendId] = useState<string | null>(null);
 
+  // Bazar Extra receivable resolution modals ("পেলাম" & "ছেড়ে দিলাম")
+  const [receiveModalTxId, setReceiveModalTxId] = useState<string | null>(null);
+  const [receiveAmtStr, setReceiveAmtStr] = useState('');
+  const [receiveAcc, setReceiveAcc] = useState<CashAccountId>(data.settings.lastUsedAccount || 'cash');
+  const [receiveDate, setReceiveDate] = useState(today);
+  const [receiveErr, setReceiveErr] = useState('');
+
+  const [writeOffModalTxId, setWriteOffModalTxId] = useState<string | null>(null);
+  const [writeOffAmtStr, setWriteOffAmtStr] = useState('');
+  const [writeOffDate, setWriteOffDate] = useState(today);
+  const [writeOffErr, setWriteOffErr] = useState('');
+
   const friendSummaries = useMemo(() => {
     return data.friends.map((friend) => {
       const txs = data.debtTransactions
@@ -143,6 +168,8 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
       for (const tx of txs) {
         if (tx.isLoanExpense) {
           net -= getDebtTxRemaining(tx);
+        } else if (tx.isBazarExtra) {
+          net += getBazarExtraDebtSummary(tx).remaining;
         } else if (tx.type === 'gave' || tx.type === 'repayment_paid') {
           net += tx.amount;
         } else {
@@ -158,9 +185,11 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
           const tx = txs[i];
           const delta = tx.isLoanExpense
             ? -getDebtTxRemaining(tx)
-            : tx.type === 'gave' || tx.type === 'repayment_paid'
-              ? tx.amount
-              : -tx.amount;
+            : tx.isBazarExtra
+              ? getBazarExtraDebtSummary(tx).remaining
+              : tx.type === 'gave' || tx.type === 'repayment_paid'
+                ? tx.amount
+                : -tx.amount;
           if (delta === 0) continue;
           running += delta;
           oldestRelevantDate = tx.date;
@@ -172,10 +201,18 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
       }
 
       const activeTxs = [...txs]
-        .filter((tx) => !tx.isLoanExpense || getDebtTxRemaining(tx) > 0)
+        .filter((tx) => {
+          if (tx.isLoanExpense) return getDebtTxRemaining(tx) > 0;
+          if (tx.isBazarExtra) return getBazarExtraDebtSummary(tx).remaining > 0;
+          return true;
+        })
         .reverse();
       const settledLoanTxs = [...txs]
-        .filter((tx) => Boolean(tx.isLoanExpense) && getDebtTxRemaining(tx) === 0)
+        .filter(
+          (tx) =>
+            (Boolean(tx.isLoanExpense) && getDebtTxRemaining(tx) === 0) ||
+            (Boolean(tx.isBazarExtra) && getBazarExtraDebtSummary(tx).remaining === 0)
+        )
         .reverse();
 
       const unsettledLoanTotal = txs
@@ -201,6 +238,18 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
         tx,
         friendName: friendMap.get(tx.friendId) || (isEn ? 'Friend' : 'বন্ধু'),
         remaining: getDebtTxRemaining(tx),
+      }))
+      .sort((a, b) => b.tx.date.localeCompare(a.tx.date) || b.tx.createdAt - a.tx.createdAt);
+  }, [data.debtTransactions, data.friends, isEn]);
+
+  const unsettledBazarDebtsAll = useMemo(() => {
+    const friendMap = new Map(data.friends.map((f) => [f.id, f.name]));
+    return data.debtTransactions
+      .filter((tx) => tx.isBazarExtra && getBazarExtraDebtSummary(tx).remaining > 0)
+      .map((tx) => ({
+        tx,
+        friendName: friendMap.get(tx.friendId) || (isEn ? 'Home' : 'বাড়ি'),
+        summary: getBazarExtraDebtSummary(tx),
       }))
       .sort((a, b) => b.tx.date.localeCompare(a.tx.date) || b.tx.createdAt - a.tx.createdAt);
   }, [data.debtTransactions, data.friends, isEn]);
@@ -623,6 +672,190 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
     );
   };
 
+  const openReceiveBazarModal = (tx: DebtTransaction) => {
+    const rem = getBazarExtraDebtSummary(tx).remaining;
+    if (rem <= 0) return;
+    setReceiveModalTxId(tx.id);
+    setReceiveAmtStr(String(rem));
+    setReceiveAcc(data.settings.lastUsedAccount || 'cash');
+    setReceiveDate(today);
+    setReceiveErr('');
+  };
+
+  const openWriteOffBazarModal = (tx: DebtTransaction) => {
+    const rem = getBazarExtraDebtSummary(tx).remaining;
+    if (rem <= 0) return;
+    setWriteOffModalTxId(tx.id);
+    setWriteOffAmtStr(String(rem));
+    setWriteOffDate(today);
+    setWriteOffErr('');
+  };
+
+  const receiveModalTx = useMemo(
+    () =>
+      receiveModalTxId
+        ? data.debtTransactions.find((t) => t.id === receiveModalTxId) || null
+        : null,
+    [data.debtTransactions, receiveModalTxId]
+  );
+
+  const writeOffModalTx = useMemo(
+    () =>
+      writeOffModalTxId
+        ? data.debtTransactions.find((t) => t.id === writeOffModalTxId) || null
+        : null,
+    [data.debtTransactions, writeOffModalTxId]
+  );
+
+  const renderBazarExtraTxRow = (tx: DebtTransaction, friendNameOverride?: string) => {
+    const summary = getBazarExtraDebtSummary(tx);
+    const isSettled = summary.remaining === 0;
+    const resolutions = tx.bazarResolutions || [];
+    const friendLabel =
+      friendNameOverride ||
+      data.friends.find((f) => f.id === tx.friendId)?.name ||
+      (isEn ? 'Home' : 'বাড়ি');
+
+    const statusBadge =
+      summary.status === 'received'
+        ? isEn
+          ? 'Received'
+          : 'পেয়েছি'
+        : summary.status === 'written_off'
+          ? isEn
+            ? 'Written Off'
+            : 'ছেড়ে দিয়েছি'
+          : summary.status === 'settled_mixed'
+            ? isEn
+              ? 'Received & Written Off'
+              : 'আংশিক আদায় ও ছেড়ে দেওয়া'
+            : summary.status === 'partial'
+              ? isEn
+                ? 'Partially Received'
+                : 'আংশিক পেয়েছি'
+              : isEn
+                ? 'Pending'
+                : 'বাকি';
+
+    const statusCls =
+      summary.status === 'received' || summary.status === 'settled_mixed'
+        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+        : summary.status === 'written_off'
+          ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+          : summary.status === 'partial'
+            ? 'bg-teal-500/15 text-teal-700 dark:text-teal-300'
+            : 'bg-amber-500/15 text-amber-800 dark:text-amber-300';
+
+    return (
+      <div key={tx.id} className="py-3 space-y-2">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                {isEn ? 'Extra Bazar Expense' : 'বাজারের বাড়তি খরচ'}
+              </span>
+              {friendNameOverride && (
+                <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                  {friendNameOverride}
+                </span>
+              )}
+              <span className={`text-[10px] font-bold px-2 py-0.5 rounded ${statusCls}`}>
+                {statusBadge}
+              </span>
+            </div>
+
+            <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 break-words">
+              {tx.note || (isEn ? `Bazar extra (${friendLabel})` : `${friendLabel} — বাজারের বাড়তি খরচ`)}
+            </p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {formatBengaliDate(tx.date, true, lang)} ·{' '}
+              {isEn ? 'Paid from' : 'দিয়েছি:'} {getAccountLabel(tx.account || 'cash', lang)}
+            </p>
+
+            {(summary.received > 0 || summary.writtenOff > 0) && (
+              <p className="text-[11px] text-slate-600 dark:text-slate-400 tabular-nums">
+                {isEn
+                  ? `Total ${formatTaka(tx.amount, { lang })} · Received ${formatTaka(summary.received, { lang })} · Written off ${formatTaka(summary.writtenOff, { lang })}`
+                  : `মোট ${formatTaka(tx.amount, { lang })} · আদায় ${formatTaka(summary.received, { lang })} · ছেড়ে দেওয়া ${formatTaka(summary.writtenOff, { lang })}`}
+              </p>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            <span
+              className={`text-sm font-bold tabular-nums mr-1 ${
+                isSettled
+                  ? 'text-slate-500 dark:text-slate-400 line-through'
+                  : 'text-teal-700 dark:text-teal-400'
+              }`}
+            >
+              {formatTaka(isSettled ? tx.amount : summary.remaining, { lang })}
+            </span>
+            <button
+              type="button"
+              onClick={() => onDeleteDebtTransaction(tx.id)}
+              aria-label={isEn ? 'Delete transaction' : 'লেনদেন মুছুন'}
+              className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-slate-400 hover:text-red-600"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {!isSettled && (
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => openReceiveBazarModal(tx)}
+              className="min-h-[38px] px-3 rounded-lg bg-teal-700 hover:bg-teal-800 text-xs font-semibold text-white"
+            >
+              {isEn ? 'Received Back' : 'পেলাম'}
+            </button>
+            <button
+              type="button"
+              onClick={() => openWriteOffBazarModal(tx)}
+              className="min-h-[38px] px-3 rounded-lg border border-amber-500/40 bg-amber-500/10 text-xs font-semibold text-amber-800 dark:text-amber-300"
+            >
+              {isEn ? 'Write Off (My Expense)' : 'ছেড়ে দিলাম'}
+            </button>
+          </div>
+        )}
+
+        {resolutions.length > 0 && (
+          <div className="ml-2 pl-3 border-l border-slate-200 dark:border-slate-700 space-y-1.5">
+            {resolutions.map((res) => (
+              <div
+                key={res.id}
+                className="flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-[#0B0F14] rounded-lg px-2.5 py-1.5"
+              >
+                <span className="truncate tabular-nums">
+                  {formatBengaliDate(res.date, false, lang)} ·{' '}
+                  {res.kind === 'receive'
+                    ? `${isEn ? 'Received' : 'পেয়েছি'} (${getAccountLabel(res.account || 'cash', lang)})`
+                    : isEn
+                      ? 'Written off (Bazar expense)'
+                      : 'ছেড়ে দেওয়া (বাজার খরচ)'}{' '}
+                  ·{' '}
+                  <strong className="text-slate-900 dark:text-slate-100">
+                    {formatTaka(res.amount, { lang })}
+                  </strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onUndoBazarDebtResolution(tx.id, res.id)}
+                  className="inline-flex items-center gap-1 min-h-[36px] px-2 rounded-lg text-[11px] font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 whitespace-nowrap shrink-0"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>{isEn ? 'Undo' : 'পূর্বাবস্থায় ফেরান'}</span>
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div className="space-y-4">
       {/* Totals Header */}
@@ -839,21 +1072,40 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
 
           <section className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-4 space-y-4">
             {!activeSummary ? (
-              unsettledLoanDebtsAll.length > 0 ? (
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                      {isEn ? 'Unsettled Borrowed Expenses' : 'অপরিশোধিত খরচের ধার (সেটেল বাকি)'}
-                    </h3>
-                    <span className="text-xs text-slate-500 dark:text-slate-400">
-                      {isEn ? 'Tap Settle to pay' : 'সেটেলে ট্যাপ করে পরিশোধ করুন'}
-                    </span>
-                  </div>
-                  <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {unsettledLoanDebtsAll.map(({ tx, friendName: fname }) =>
-                      renderLoanExpenseTxRow(tx, fname)
-                    )}
-                  </div>
+              unsettledLoanDebtsAll.length > 0 || unsettledBazarDebtsAll.length > 0 ? (
+                <div className="space-y-4">
+                  {unsettledBazarDebtsAll.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                          {isEn ? 'Bazar Extra Receivables' : 'বাজারের বাড়তি খরচ (পাওনা বাকি)'}
+                        </h3>
+                      </div>
+                      <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {unsettledBazarDebtsAll.map(({ tx, friendName: fname }) =>
+                          renderBazarExtraTxRow(tx, fname)
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {unsettledLoanDebtsAll.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                          {isEn ? 'Unsettled Borrowed Expenses' : 'অপরিশোধিত খরচের ধার (সেটেল বাকি)'}
+                        </h3>
+                        <span className="text-xs text-slate-500 dark:text-slate-400">
+                          {isEn ? 'Tap Settle to pay' : 'সেটেলে ট্যাপ করে পরিশোধ করুন'}
+                        </span>
+                      </div>
+                      <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {unsettledLoanDebtsAll.map(({ tx, friendName: fname }) =>
+                          renderLoanExpenseTxRow(tx, fname)
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="py-8 text-center space-y-1">
@@ -916,6 +1168,9 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
                           if (tx.isLoanExpense) {
                             return renderLoanExpenseTxRow(tx);
                           }
+                          if (tx.isBazarExtra) {
+                            return renderBazarExtraTxRow(tx);
+                          }
                           const isPositive = tx.type === 'gave' || tx.type === 'repayment_paid';
                           return (
                             <div key={tx.id} className="py-2.5 flex items-center justify-between gap-2">
@@ -961,7 +1216,7 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
                       </div>
                     )}
 
-                    {/* Settled List for Borrowed Expenses */}
+                    {/* Settled List for Borrowed Expenses & Bazar Extras */}
                     {activeSummary.settledLoanTxs.length > 0 && (
                       <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
                         <h4 className="text-xs font-bold text-slate-600 dark:text-slate-400">
@@ -970,7 +1225,11 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
                             : `সেটেল হয়েছে (${formatDigits(activeSummary.settledLoanTxs.length, lang)})`}
                         </h4>
                         <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                          {activeSummary.settledLoanTxs.map((tx) => renderLoanExpenseTxRow(tx))}
+                          {activeSummary.settledLoanTxs.map((tx) =>
+                            tx.isBazarExtra
+                              ? renderBazarExtraTxRow(tx)
+                              : renderLoanExpenseTxRow(tx)
+                          )}
                         </div>
                       </div>
                     )}
@@ -1484,6 +1743,274 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* Bazar Extra Receive Back Modal ("পেলাম") */}
+      {receiveModalTx && (() => {
+        const rem = getBazarExtraDebtSummary(receiveModalTx).remaining;
+        const parsedAmt = parseNumericInput(receiveAmtStr);
+        const exceedsRem = Number.isFinite(parsedAmt) && parsedAmt > rem;
+        const fname =
+          data.friends.find((f) => f.id === receiveModalTx.friendId)?.name ||
+          (isEn ? 'Home' : 'বাড়ি');
+        return (
+          <div
+            className="fixed modal-above-nav z-[65] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs"
+            role="dialog"
+            aria-modal="true"
+            aria-label={isEn ? 'Receive Bazar Extra Back' : 'বাজারের পাওনা গ্রহণ'}
+          >
+            <div className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#131A22] border-t sm:border border-slate-200 dark:border-slate-800 p-5 shadow-2xl space-y-3.5">
+              <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-1 sm:hidden" />
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                    {isEn ? 'Received Back' : 'পাওনা টাকা পেলাম'}
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {fname} · {isEn ? 'Remaining:' : 'বাকি:'}{' '}
+                    <strong className="tabular-nums">{formatTaka(rem, { lang })}</strong>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setReceiveModalTxId(null)}
+                  className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-slate-500"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!Number.isFinite(parsedAmt) || parsedAmt <= 0) {
+                    setReceiveErr(isEn ? 'Enter valid amount' : 'সঠিক টাকার পরিমাণ লিখুন');
+                    return;
+                  }
+                  if (parsedAmt > rem) {
+                    setReceiveErr(
+                      isEn
+                        ? `Cannot exceed remaining ${formatTaka(rem, { lang })}`
+                        : `বাকি ${formatTaka(rem, { lang })}-এর বেশি হতে পারবে না`
+                    );
+                    return;
+                  }
+                  onReceiveBazarExtraDebt(receiveModalTx.id, {
+                    amount: parsedAmt,
+                    account: receiveAcc,
+                    date: receiveDate || today,
+                  });
+                  setReceiveModalTxId(null);
+                }}
+                className="space-y-3"
+              >
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      {isEn ? 'Amount (৳)' : 'পরিমাণ (৳)'}
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      autoFocus
+                      value={receiveAmtStr}
+                      onChange={(e) => {
+                        setReceiveAmtStr(e.target.value);
+                        setReceiveErr('');
+                      }}
+                      className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-base font-bold text-slate-900 dark:text-slate-100 tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      {isEn ? 'Date' : 'তারিখ'}
+                    </label>
+                    <input
+                      type="date"
+                      value={receiveDate}
+                      onChange={(e) => setReceiveDate(e.target.value)}
+                      className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-base sm:text-sm text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+                </div>
+
+                {exceedsRem && (
+                  <p className="text-xs text-red-600 dark:text-red-400 font-medium">
+                    {isEn
+                      ? `Warning: Amount exceeds remaining ${formatTaka(rem, { lang })}.`
+                      : `সতর্কতা: পরিমাণ বাকি ${formatTaka(rem, { lang })}-এর চেয়ে বেশি।`}
+                  </p>
+                )}
+
+                <AccountSelector
+                  value={receiveAcc}
+                  onChange={(acc) => {
+                    if (acc !== 'loan') setReceiveAcc(acc);
+                  }}
+                  balances={balances}
+                  lang={lang}
+                  includeLoan={false}
+                  label={isEn ? 'Add Back to Account' : 'কোন অ্যাকাউন্টে যোগ হবে?'}
+                />
+
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2">
+                  {isEn
+                    ? 'Your own money returns to your account without being counted as new income.'
+                    : 'আপনার নিজের টাকা অ্যাকাউন্টে ফেরত আসবে — এটি নতুন আয় হিসেবে ধরা হবে না।'}
+                </p>
+
+                {receiveErr && (
+                  <p className="text-xs text-red-600 dark:text-red-400">{receiveErr}</p>
+                )}
+
+                <div className="flex gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setReceiveModalTxId(null)}
+                    className="flex-1 min-h-[46px] rounded-xl border border-slate-300 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-300"
+                  >
+                    {isEn ? 'Cancel' : 'বাতিল'}
+                  </button>
+                  <button
+                    type="submit"
+                    className="flex-[2] min-h-[46px] rounded-xl bg-teal-700 text-sm font-semibold text-white"
+                  >
+                    {isEn ? 'Confirm Received' : 'নিশ্চিত করুন'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Bazar Extra Write Off Modal ("ছেড়ে দিলাম") */}
+      {writeOffModalTx && (() => {
+        const rem = getBazarExtraDebtSummary(writeOffModalTx).remaining;
+        const parsedAmt = parseNumericInput(writeOffAmtStr);
+        const exceedsRem = Number.isFinite(parsedAmt) && parsedAmt > rem;
+        const fname =
+          data.friends.find((f) => f.id === writeOffModalTx.friendId)?.name ||
+          (isEn ? 'Home' : 'বাড়ি');
+        return (
+          <div
+            className="fixed modal-above-nav z-[65] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs"
+            role="dialog"
+            aria-modal="true"
+            aria-label={isEn ? 'Write Off Bazar Extra' : 'পাওনা ছেড়ে দিন'}
+          >
+            <div className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#131A22] border-t sm:border border-slate-200 dark:border-slate-800 p-5 shadow-2xl space-y-3.5">
+              <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-1 sm:hidden" />
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                    {isEn ? 'Write Off as My Expense' : 'ছেড়ে দিলাম (নিজের খরচ)'}
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {fname} · {isEn ? 'Remaining:' : 'বাকি:'}{' '}
+                    <strong className="tabular-nums">{formatTaka(rem, { lang })}</strong>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setWriteOffModalTxId(null)}
+                  className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-slate-500"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!Number.isFinite(parsedAmt) || parsedAmt <= 0) {
+                    setWriteOffErr(isEn ? 'Enter valid amount' : 'সঠিক টাকার পরিমাণ লিখুন');
+                    return;
+                  }
+                  if (parsedAmt > rem) {
+                    setWriteOffErr(
+                      isEn
+                        ? `Cannot exceed remaining ${formatTaka(rem, { lang })}`
+                        : `বাকি ${formatTaka(rem, { lang })}-এর বেশি হতে পারবে না`
+                    );
+                    return;
+                  }
+                  onWriteOffBazarExtraDebt(writeOffModalTx.id, {
+                    amount: parsedAmt,
+                    date: writeOffDate || today,
+                  });
+                  setWriteOffModalTxId(null);
+                }}
+                className="space-y-3"
+              >
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      {isEn ? 'Amount (৳)' : 'পরিমাণ (৳)'}
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      autoFocus
+                      value={writeOffAmtStr}
+                      onChange={(e) => {
+                        setWriteOffAmtStr(e.target.value);
+                        setWriteOffErr('');
+                      }}
+                      className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-base font-bold text-slate-900 dark:text-slate-100 tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      {isEn ? 'Expense Date' : 'খরচের তারিখ'}
+                    </label>
+                    <input
+                      type="date"
+                      value={writeOffDate}
+                      onChange={(e) => setWriteOffDate(e.target.value)}
+                      className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-base sm:text-sm text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+                </div>
+
+                {exceedsRem && (
+                  <p className="text-xs text-red-600 dark:text-red-400 font-medium">
+                    {isEn
+                      ? `Warning: Amount exceeds remaining ${formatTaka(rem, { lang })}.`
+                      : `সতর্কতা: পরিমাণ বাকি ${formatTaka(rem, { lang })}-এর চেয়ে বেশি।`}
+                  </p>
+                )}
+
+                <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 px-3 py-2.5 text-xs text-amber-900 dark:text-amber-200">
+                  {isEn
+                    ? 'Creates a Groceries / Bazar expense on this date so reports reflect it. Account balance does not change because cash was already spent.'
+                    : 'এই তারিখে “বাজার” ক্যাটাগরিতে আপনার খরচ হিসেবে যুক্ত হবে। অ্যাকাউন্ট ব্যালেন্স আর কমবে না (টাকা আগেই কাটা হয়েছে)।'}
+                </div>
+
+                {writeOffErr && (
+                  <p className="text-xs text-red-600 dark:text-red-400">{writeOffErr}</p>
+                )}
+
+                <div className="flex gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setWriteOffModalTxId(null)}
+                    className="flex-1 min-h-[46px] rounded-xl border border-slate-300 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-300"
+                  >
+                    {isEn ? 'Cancel' : 'বাতিল'}
+                  </button>
+                  <button
+                    type="submit"
+                    className="flex-[2] min-h-[46px] rounded-xl bg-amber-600 hover:bg-amber-700 text-sm font-semibold text-white"
+                  >
+                    {isEn ? 'Write Off as Expense' : 'খরচ হিসেবে যুক্ত করুন'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

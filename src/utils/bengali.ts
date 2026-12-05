@@ -210,7 +210,50 @@ export function getDebtTxRemainingExpensePortion(tx: DebtTransaction): number {
   return Math.max(0, Math.round((getDebtTxExpensePortion(tx) - getDebtTxExpensedAmount(tx)) * 100) / 100);
 }
 
+export interface BazarExtraDebtSummary {
+  totalExtra: number;
+  received: number;
+  writtenOff: number;
+  resolved: number;
+  remaining: number;
+  status: 'pending' | 'partial' | 'received' | 'written_off' | 'settled_mixed';
+}
+
+export function getBazarExtraDebtSummary(tx: DebtTransaction): BazarExtraDebtSummary {
+  const resolutions = tx.bazarResolutions || [];
+  let received = 0;
+  let writtenOff = 0;
+  for (const r of resolutions) {
+    if (r.kind === 'receive') received += r.amount;
+    else if (r.kind === 'writeoff') writtenOff += r.amount;
+  }
+  received = Math.round(received * 100) / 100;
+  writtenOff = Math.round(writtenOff * 100) / 100;
+  const resolved = Math.round((received + writtenOff) * 100) / 100;
+  const remaining = Math.max(0, Math.round((tx.amount - resolved) * 100) / 100);
+  let status: BazarExtraDebtSummary['status'] = 'pending';
+  if (remaining === 0) {
+    if (received > 0 && writtenOff === 0) status = 'received';
+    else if (writtenOff > 0 && received === 0) status = 'written_off';
+    else if (resolved > 0) status = 'settled_mixed';
+    else status = 'received';
+  } else if (resolved > 0) {
+    status = 'partial';
+  }
+  return {
+    totalExtra: tx.amount,
+    received,
+    writtenOff,
+    resolved,
+    remaining,
+    status,
+  };
+}
+
 export function getDebtTxRemaining(tx: DebtTransaction): number {
+  if (tx.isBazarExtra) {
+    return getBazarExtraDebtSummary(tx).remaining;
+  }
   if (!tx.isLoanExpense) return tx.amount;
   const settled = getDebtTxSettledAmount(tx);
   return Math.max(0, Math.round((tx.amount - settled) * 100) / 100);
@@ -244,6 +287,8 @@ export function computeAccountBalances(data: HisabData): Record<AccountId, numbe
   const expenseMap = new Map<string, ExpenseEntry>();
   for (const exp of data.expenses) {
     expenseMap.set(exp.id, exp);
+    // Write-off expense for a Bazar extra spending debt was already deducted from balance when extra was paid
+    if (exp.isBazarWriteoff) continue;
     const acc = exp.account || 'cash';
     if (acc !== 'loan') {
       balances[acc] -= exp.amount;
@@ -271,6 +316,19 @@ export function computeAccountBalances(data: HisabData): Record<AccountId, numbe
       }
       continue;
     }
+
+    if (tx.isBazarExtra) {
+      // Deduct the extra amount paid out of pocket once, and restore any cash received back (without IncomeEntry)
+      const acc = tx.account || 'cash';
+      balances[acc] -= tx.amount;
+      for (const res of tx.bazarResolutions || []) {
+        if (res.kind === 'receive') {
+          balances[res.account || 'cash'] += res.amount;
+        }
+      }
+      continue;
+    }
+
     const acc = tx.account || 'cash';
     if (tx.type === 'gave') {
       balances[acc] -= tx.amount;
@@ -304,25 +362,12 @@ export function computeAccountBalances(data: HisabData): Record<AccountId, numbe
     }
   }
 
-  // Separated Bazar Wallet ("টাকা আলাদা করুন"): temporarily moves budget out of chosen cash account until Bazar trip finishes
-  if (data.bazarBudget?.walletSeparated && data.bazarBudget.tripBudget > 0) {
-    const bAcc = data.bazarBudget.account || 'cash';
-    balances[bAcc] -= data.bazarBudget.tripBudget;
-  }
-
   balances.loan =
     Math.round(
       (computeLoanTotals(data).totalOutstanding + computeUnsettledLoanDebtsTotal(data)) * 100
     ) / 100;
 
   return balances;
-}
-
-export function computeBazarWalletBalance(data: HisabData): number {
-  if (data.bazarBudget?.walletSeparated && data.bazarBudget.tripBudget > 0) {
-    return Math.round(data.bazarBudget.tripBudget * 100) / 100;
-  }
-  return 0;
 }
 
 export function computeSavingsSummary(data: HisabData): {

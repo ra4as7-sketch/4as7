@@ -41,7 +41,6 @@ import {
   ACCOUNT_DOT_BG,
   CASH_ACCOUNTS,
   computeAccountBalances,
-  computeBazarWalletBalance,
   computeLoanTotals,
   computeNoSpendStats,
   computeUnsettledLoanDebtsTotal,
@@ -52,6 +51,7 @@ import {
   formatPercent,
   formatTaka,
   getAccountLabel,
+  getBazarExtraDebtSummary,
   getCategoryLabel,
   getCurrentMonthKey,
   getDaysInMonth,
@@ -350,13 +350,23 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   const debtTotals = useMemo(() => {
     const netByFriend: Record<string, number> = {};
+    const friendNameMap = new Map(data.friends.map((f) => [f.id, f.name]));
     for (const f of data.friends) {
       netByFriend[f.id] = 0;
     }
+    let bazarExtraReceivable = 0;
+    const bazarExtraNames = new Set<string>();
     for (const tx of data.debtTransactions) {
       if (!(tx.friendId in netByFriend)) netByFriend[tx.friendId] = 0;
       if (tx.isLoanExpense) {
         netByFriend[tx.friendId] -= getDebtTxRemaining(tx);
+      } else if (tx.isBazarExtra) {
+        const rem = getBazarExtraDebtSummary(tx).remaining;
+        netByFriend[tx.friendId] += rem;
+        if (rem > 0) {
+          bazarExtraReceivable = Math.round((bazarExtraReceivable + rem) * 100) / 100;
+          bazarExtraNames.add(friendNameMap.get(tx.friendId) || (isEn ? 'Home' : 'বাড়ি'));
+        }
       } else if (tx.type === 'gave' || tx.type === 'repayment_paid') {
         netByFriend[tx.friendId] += tx.amount;
       } else {
@@ -369,8 +379,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
       if (net > 0) willReceive += net;
       else if (net < 0) willPay += Math.abs(net);
     }
-    return { willReceive, willPay };
-  }, [data.friends, data.debtTransactions]);
+    return {
+      willReceive,
+      willPay,
+      bazarExtraReceivable,
+      bazarExtraLabel: Array.from(bazarExtraNames)[0] || (isEn ? 'Home' : 'বাড়ি'),
+    };
+  }, [data.friends, data.debtTransactions, isEn]);
 
   const isBrandEmpty =
     !data.settings.onboardingDismissed &&
@@ -746,32 +761,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
             })}
           </div>
 
-          {/* Temporary Separated Bazar Wallet ("বাজারের টাকা") if active */}
-          {computeBazarWalletBalance(data) > 0 && (
-            <button
-              type="button"
-              onClick={() => onNavigateTab('bazar')}
-              className="w-full rounded-xl bg-emerald-500/10 dark:bg-emerald-950/30 border border-emerald-500/30 px-4 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-emerald-500/15 transition-colors"
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <ShoppingBasket className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
-                <div className="min-w-0">
-                  <p className="text-xs font-bold text-emerald-900 dark:text-emerald-200 truncate">
-                    {isEn ? 'Bazar Wallet' : 'বাজারের টাকা'}
-                  </p>
-                  <p className="text-[11px] text-emerald-800/80 dark:text-emerald-300/80 truncate">
-                    {isEn
-                      ? `Separated from ${getAccountLabel(data.bazarBudget.account, lang)}`
-                      : `${getAccountLabel(data.bazarBudget.account, lang)} থেকে আলাদা করা`}
-                  </p>
-                </div>
-              </div>
-              <span className="text-sm font-bold text-emerald-700 dark:text-emerald-300 tabular-nums shrink-0">
-                {formatTaka(computeBazarWalletBalance(data), { lang })}
-              </span>
-            </button>
-          )}
-
           {/* Daily Limit based on Total Available Balance (Excl. Loan) */}
           {isCurrentMonth && (
             <div className="rounded-xl bg-teal-700/8 dark:bg-teal-500/12 border border-teal-700/15 dark:border-teal-500/20 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
@@ -1075,6 +1064,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <p className="mt-1 text-lg font-bold text-teal-700 dark:text-teal-400 tabular-nums">
                   {formatTaka(debtTotals.willReceive, { lang })}
                 </p>
+                {debtTotals.bazarExtraReceivable > 0 && (
+                  <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 truncate tabular-nums">
+                    {isEn
+                      ? `incl. ${debtTotals.bazarExtraLabel} ${formatTaka(debtTotals.bazarExtraReceivable, { lang })}`
+                      : `(${debtTotals.bazarExtraLabel}-এর কাছে ${formatTaka(debtTotals.bazarExtraReceivable, { lang })})`}
+                  </p>
+                )}
               </button>
               <button
                 type="button"
