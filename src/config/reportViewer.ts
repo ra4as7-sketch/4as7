@@ -3,7 +3,7 @@
  * Update this single constant if the GitHub username or repository name changes.
  */
 export const REPORT_VIEWER_BASE_URL =
-  'https://ra4as7-sketch.github.io/4as7/report.html';
+  'https://ra4as7-sketch.github.io/daily-expense-guide-apk/report.html';
 
 /**
  * Maximum safe URL length for passing compressed report data in location.hash.
