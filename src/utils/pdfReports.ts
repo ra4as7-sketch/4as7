@@ -28,12 +28,14 @@ import {
   getCategoryLabel,
   getDaysInMonth,
   getMonthKeyFromDate,
+  getPrevMonthKey,
   getTodayISO,
   normalizeCategoryId,
 } from './bengali';
 import {
   buildBazarCsvContent,
   buildDailyCsvContent,
+  buildEstimatedCsvContent,
   buildMonthlyCsvContent,
   downloadFile,
   matchesExpenseCategoryFilter,
@@ -43,15 +45,17 @@ import {
   CompactBazarItem,
   CompactBazarTrip,
   CompactEstimatedItem,
+  CompactEstimatedReportRow,
   CompactExpenseRow,
   CompactReportPayload,
   CompactResolvedCategory,
   compressPayloadToBase64Url,
   DailyReportPayload,
+  EstimatedReportPayload,
   MonthlyReportPayload,
 } from './reportPayload';
 
-export type PdfReportKind = 'daily' | 'monthly' | 'bazar';
+export type PdfReportKind = 'daily' | 'monthly' | 'bazar' | 'estimated';
 
 export interface DailyPdfOptions {
   mode: 'single' | 'range';
@@ -83,7 +87,20 @@ export interface BazarPdfOptions {
   categoryFilter: string;
 }
 
-export type PdfReportOptions = DailyPdfOptions | MonthlyPdfOptions | BazarPdfOptions;
+export interface EstimatedPdfOptions {
+  monthKey: string;
+  lang: Language;
+  includeCharts: boolean;
+  includeNotes: boolean;
+  categoryFilter: string;
+  status: 'all' | 'pending' | 'completed';
+}
+
+export type PdfReportOptions =
+  | DailyPdfOptions
+  | MonthlyPdfOptions
+  | BazarPdfOptions
+  | EstimatedPdfOptions;
 
 export interface BuiltHtmlReport {
   hasData: boolean;
@@ -243,6 +260,7 @@ function renderDailyBarChartSvg(
   }
 
   let nodes = `<line x1="${padL}" y1="${chartBottom}" x2="${svgW - padR}" y2="${chartBottom}" stroke="#CBD5E1" stroke-width="1" />`;
+
   dailyTotals.forEach((d, idx) => {
     const x = padL + idx * slotW + (slotW - barW) / 2;
     const h = d.amount > 0 ? Math.max(4, (d.amount / maxAmt) * chartH) : 2;
@@ -258,6 +276,53 @@ function renderDailyBarChartSvg(
       const cx = x + barW / 2;
       nodes += `<text x="${cx.toFixed(1)}" y="${svgH - 8}" text-anchor="middle" font-size="10" font-weight="600" fill="#475569" font-family="Noto Sans Bengali, system-ui, sans-serif" letter-spacing="0">${escapeHtml(formatDigits(d.day, lang))}</text>`;
     }
+  });
+
+  return `<svg width="${svgW}" height="${svgH}" viewBox="0 0 ${svgW} ${svgH}" xmlns="http://www.w3.org/2000/svg" role="img" style="display:block;width:100%;max-width:100%;height:auto;">
+    ${nodes}
+  </svg>`;
+}
+
+function renderEstimatedVsActualBarChartSvg(
+  rows: { label: string; est: number; act: number; color: string }[],
+  lang: Language
+): string {
+  if (rows.length === 0) return '';
+  const visible = rows.slice(0, 10);
+  const svgW = 680;
+  const labelW = 152;
+  const valW = 110;
+  const barAreaW = svgW - labelW - valW - 12;
+  const rowH = 34;
+  const topPad = 24;
+  const svgH = topPad + visible.length * rowH + 8;
+  const maxVal = Math.max(1, ...visible.flatMap((r) => [r.est, r.act]));
+  const isEn = lang === 'en';
+
+  let nodes = `
+    <rect x="${labelW}" y="4" width="10" height="10" rx="2" fill="#94A3B8" />
+    <text x="${labelW + 14}" y="13" font-size="10.5" font-weight="600" fill="#334155" font-family="Noto Sans Bengali, system-ui, sans-serif" letter-spacing="0">${escapeHtml(isEn ? 'Estimated' : 'সম্ভাব্য')}</text>
+    <rect x="${labelW + 84}" y="4" width="10" height="10" rx="2" fill="#0F766E" />
+    <text x="${labelW + 98}" y="13" font-size="10.5" font-weight="600" fill="#0F766E" font-family="Noto Sans Bengali, system-ui, sans-serif" letter-spacing="0">${escapeHtml(isEn ? 'Actual' : 'আসল')}</text>
+    <rect x="${labelW + 150}" y="4" width="10" height="10" rx="2" fill="#DC2626" />
+    <text x="${labelW + 164}" y="13" font-size="10.5" font-weight="600" fill="#DC2626" font-family="Noto Sans Bengali, system-ui, sans-serif" letter-spacing="0">${escapeHtml(isEn ? 'Over Est.' : 'বেশি খরচ')}</text>
+  `;
+
+  visible.forEach((r, idx) => {
+    const y0 = topPad + idx * rowH;
+    const estW = r.est > 0 ? Math.max(3, (r.est / maxVal) * barAreaW) : 2;
+    const actW = r.act > 0 ? Math.max(3, (r.act / maxVal) * barAreaW) : 0;
+    const actColor = r.act > r.est && r.est > 0 ? '#DC2626' : '#0F766E';
+    const shortLabel = r.label.length > 20 ? `${r.label.slice(0, 18)}…` : r.label;
+    nodes += `
+      <line x1="0" y1="${y0 + rowH - 2}" x2="${svgW}" y2="${y0 + rowH - 2}" stroke="#F1F5F9" stroke-width="1" />
+      <circle cx="6" cy="${y0 + 14}" r="4" fill="${escapeHtml(r.color)}" />
+      <text x="15" y="${y0 + 18}" font-size="11" font-weight="600" fill="#0F172A" font-family="Noto Sans Bengali, system-ui, sans-serif" letter-spacing="0">${escapeHtml(shortLabel)}</text>
+      <rect x="${labelW}" y="${y0 + 4}" width="${estW.toFixed(1)}" height="9" rx="2" fill="#94A3B8" />
+      ${actW > 0 ? `<rect x="${labelW}" y="${y0 + 16}" width="${actW.toFixed(1)}" height="9" rx="2" fill="${actColor}" />` : ''}
+      <text x="${svgW - 2}" y="${y0 + 12}" text-anchor="end" font-size="10" font-weight="600" fill="#475569" font-family="Noto Sans Bengali, system-ui, sans-serif" letter-spacing="0">${escapeHtml(formatTaka(r.est, { lang }))}</text>
+      <text x="${svgW - 2}" y="${y0 + 24}" text-anchor="end" font-size="10" font-weight="700" fill="${actColor}" font-family="Noto Sans Bengali, system-ui, sans-serif" letter-spacing="0">${escapeHtml(formatTaka(r.act, { lang }))}</text>
+    `;
   });
 
   return `<svg width="${svgW}" height="${svgH}" viewBox="0 0 ${svgW} ${svgH}" xmlns="http://www.w3.org/2000/svg" role="img" style="display:block;width:100%;max-width:100%;height:auto;">
@@ -298,13 +363,7 @@ function renderFooterHtml(generatedLabel: string, lang: Language): string {
 }
 
 function renderSummaryCardsHtml(
-  cards: {
-    label: string;
-    value: string;
-    sub?: string;
-    color?: string;
-    highlight?: boolean;
-  }[]
+  cards: { label: string; value: string; color?: string; highlight?: boolean; sub?: string }[]
 ): string {
   const cls =
     cards.length === 2
@@ -316,9 +375,9 @@ function renderSummaryCardsHtml(
     ${cards
       .map(
         (c) => `
-      <div class="card${c.highlight ? ' highlight' : ''}">
+      <div class="card ${c.highlight ? 'highlight' : ''}">
         <div class="report-card-label">${escapeHtml(c.label)}</div>
-        <div class="report-card-value"${c.color ? ` style="color:${escapeHtml(c.color)}"` : ''}>${escapeHtml(c.value)}</div>
+        <div class="report-card-value" style="color:${c.color || '#0F172A'};">${escapeHtml(c.value)}</div>
         ${c.sub ? `<div class="report-card-sub">${escapeHtml(c.sub)}</div>` : ''}
       </div>
     `
@@ -346,7 +405,6 @@ function renderCategoryBreakdownHtml(
       </div>
     `;
   }
-
   const svgHtml = includeCharts ? renderPieChartSvg(items.slice(0, 9)) : '';
   const legendCls = includeCharts ? 'report-legend-grid' : 'report-legend-grid two-col';
   return `
@@ -501,7 +559,6 @@ function buildMonthlyPayload(
     monthIncomes.length > 0 ||
     monthEstItems.length > 0 ||
     budgetProg.budget > 0;
-
   if (!hasAny) return null;
 
   const title = isEn ? 'Monthly Expense Report' : 'মাসিক খরচের রিপোর্ট';
@@ -576,8 +633,8 @@ function toCompactBazarTrip(
     ? data.debtTransactions.find((d) => d.id === trip.linkedDebtTxId)
     : undefined;
   const debtSummary = linkedDebt ? getBazarExtraDebtSummary(linkedDebt) : null;
-
   const extraAmt = trip.extraAmount || debtSummary?.totalExtra || 0;
+
   const compactItems: CompactBazarItem[] = items.map((it) => {
     const qty = it.actualQty ?? it.plannedQty;
     const unit = it.actualUnit || it.unit;
@@ -648,6 +705,7 @@ function buildBazarPayload(
   const lang = opts.lang;
   const isEn = lang === 'en';
   const catalog: ResolvedBazarCatalog = resolveBazarCatalog(data.bazarCustomNodes);
+
   const history = [...(data.bazarHistory || [])].sort(
     (a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt
   );
@@ -695,6 +753,7 @@ function buildBazarPayload(
     opts.mode === 'month' && opts.monthKey
       ? opts.monthKey
       : getMonthKeyFromDate(filteredByTrip[0].trip.date);
+
   const monthlyBazarTotal = history
     .filter((t) => getMonthKeyFromDate(t.date) === refMonthKey)
     .reduce((s, t) => s + t.totalSpent, 0);
@@ -736,6 +795,133 @@ function buildBazarPayload(
   };
 }
 
+function buildEstimatedPayload(
+  data: HisabData,
+  opts: EstimatedPdfOptions
+): EstimatedReportPayload | null {
+  const lang = opts.lang;
+  const isEn = lang === 'en';
+  const monthKey = opts.monthKey;
+  const todayIso = getTodayISO();
+  const currentMonthKey = todayIso.slice(0, 7);
+  const status = opts.status || 'all';
+
+  const catFilteredAll = (data.estimatedExpenses || [])
+    .filter(
+      (item) =>
+        item.monthKey === monthKey &&
+        matchesExpenseCategoryFilter(item.category, opts.categoryFilter, data.customCategories)
+    )
+    .sort((a, b) => Number(a.completed) - Number(b.completed) || a.createdAt - b.createdAt);
+
+  const statusFiltered = catFilteredAll.filter((item) => {
+    if (status === 'pending') return !item.completed;
+    if (status === 'completed') return item.completed;
+    return true;
+  });
+
+  const monthRecord = data.months?.[monthKey];
+  const budget = Math.max(0, monthRecord?.budget || 0);
+
+  if (statusFiltered.length === 0) return null;
+
+  let estAll = 0;
+  let actAll = 0;
+  let doneEstAll = 0;
+  let pendingEstAll = 0;
+  let doneCountAll = 0;
+  for (const item of catFilteredAll) {
+    estAll += item.estimatedAmount;
+    if (item.completed) {
+      doneCountAll += 1;
+      doneEstAll += item.estimatedAmount;
+      actAll += item.actualAmount ?? item.estimatedAmount;
+    } else {
+      pendingEstAll += item.estimatedAmount;
+    }
+  }
+  estAll = Math.round(estAll * 100) / 100;
+  actAll = Math.round(actAll * 100) / 100;
+  doneEstAll = Math.round(doneEstAll * 100) / 100;
+  pendingEstAll = Math.round(pendingEstAll * 100) / 100;
+
+  // Previous month comparison (within same category filter)
+  const prevKey = getPrevMonthKey(monthKey);
+  const prevItems = (data.estimatedExpenses || []).filter(
+    (item) =>
+      item.monthKey === prevKey &&
+      matchesExpenseCategoryFilter(item.category, opts.categoryFilter, data.customCategories)
+  );
+  let prevEst = 0;
+  let prevAct = 0;
+  for (const it of prevItems) {
+    prevEst += it.estimatedAmount;
+    if (it.completed) prevAct += it.actualAmount ?? it.estimatedAmount;
+  }
+  prevEst = Math.round(prevEst * 100) / 100;
+  prevAct = Math.round(prevAct * 100) / 100;
+
+  // Category budget limits for this month
+  const catBudgets: Record<string, number> = {};
+  for (const [rawCid, limitVal] of Object.entries(monthRecord?.categoryBudgets || {})) {
+    if (limitVal > 0 && matchesExpenseCategoryFilter(rawCid, opts.categoryFilter, data.customCategories)) {
+      const norm = normalizeCategoryId(rawCid);
+      catBudgets[norm] = limitVal;
+    }
+  }
+
+  const rows: CompactEstimatedReportRow[] = statusFiltered.map((it) => ({
+    name: it.name,
+    c: normalizeCategoryId(it.category),
+    est: it.estimatedAmount,
+    ...(it.completed ? { act: it.actualAmount ?? it.estimatedAmount } : {}),
+    done: Boolean(it.completed),
+    ...(it.completed && it.paidDate ? { d: it.paidDate } : {}),
+    ...(it.completed && it.paidAccount ? { acc: it.paidAccount } : {}),
+    ...(opts.includeNotes && it.note ? { n: it.note } : {}),
+  }));
+
+  const cats = buildCategoryDictionary(
+    [...rows.map((r) => r.c), ...Object.keys(catBudgets)],
+    data.customCategories
+  );
+
+  const title = isEn ? 'Estimated Expenses Plan Report' : 'সম্ভাব্য খরচের রিপোর্ট';
+  const periodLabel = formatBengaliMonthYear(monthKey, lang);
+
+  return {
+    v: 1,
+    k: 'estimated',
+    l: lang,
+    t: title,
+    p: periodLabel,
+    g: todayIso,
+    c: opts.includeCharts,
+    n: opts.includeNotes,
+    cf: opts.categoryFilter,
+    status,
+    m: monthKey,
+    budget,
+    ...(Object.keys(catBudgets).length > 0 ? { catBudgets } : {}),
+    summary: {
+      est: estAll,
+      act: actAll,
+      doneEst: doneEstAll,
+      pendingEst: pendingEstAll,
+      done: doneCountAll,
+      total: catFilteredAll.length,
+      isFuture: monthKey > currentMonthKey,
+    },
+    prevMonth: {
+      m: prevKey,
+      est: prevEst,
+      act: prevAct,
+    },
+    cats,
+    rows,
+  };
+}
+
 export function buildCompactReportPayload(
   data: HisabData,
   kind: PdfReportKind,
@@ -743,6 +929,7 @@ export function buildCompactReportPayload(
 ): CompactReportPayload | null {
   if (kind === 'daily') return buildDailyPayload(data, options as DailyPdfOptions);
   if (kind === 'monthly') return buildMonthlyPayload(data, options as MonthlyPdfOptions);
+  if (kind === 'estimated') return buildEstimatedPayload(data, options as EstimatedPdfOptions);
   return buildBazarPayload(data, options as BazarPdfOptions);
 }
 
@@ -760,7 +947,6 @@ function renderDailyFromPayload(
   const generatedLabel = isEn
     ? `Generated: ${formatBengaliDate(payload.g, false, 'en')}`
     : `তৈরির তারিখ: ${formatBengaliDate(payload.g, false, 'bn')}`;
-
   const partBadge = payload.part
     ? ` (${isEn ? `Part ${payload.part.i}/${payload.part.n}` : `অংশ ${formatDigits(payload.part.i, lang)}/${formatDigits(payload.part.n, lang)}`})`
     : '';
@@ -878,6 +1064,7 @@ function renderDailyFromPayload(
         'এন্ট্রি',
         lang
       );
+
       return `
         <h2 class="report-section-heading">
           <span>${escapeHtml(formatBengaliDate(dateIso, false, lang))}</span>
@@ -957,7 +1144,6 @@ function renderMonthlyFromPayload(
   const generatedLabel = isEn
     ? `Generated: ${formatBengaliDate(payload.g, false, 'en')}`
     : `তৈরির তারিখ: ${formatBengaliDate(payload.g, false, 'bn')}`;
-
   const partSuffix = payload.part
     ? ` (${isEn ? `Part ${payload.part.i}/${payload.part.n}: ${payload.part.label}` : `অংশ ${formatDigits(payload.part.i, lang)}/${formatDigits(payload.part.n, lang)}: ${payload.part.label}`})`
     : '';
@@ -973,7 +1159,6 @@ function renderMonthlyFromPayload(
   const monthEstItems = payload.estItems;
   const budgetProg = payload.budget;
   const summary = payload.summary;
-
   const filteredSpent = monthExpenses.reduce((s, e) => s + e.amt, 0);
   const balanceChange = summary.netChg;
 
@@ -1025,6 +1210,7 @@ function renderMonthlyFromPayload(
           : '#0F766E';
     const barW = Math.min(100, Math.max(0, budgetProg.aPct)).toFixed(1);
     const markerLeft = Math.min(98.5, Math.max(1.5, budgetProg.ePct)).toFixed(1);
+
     budgetHtml = `
       <div class="card" style="margin-bottom:14px;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
@@ -1206,7 +1392,6 @@ function renderMonthlyFromPayload(
            ${renderDailyBarChartSvg(dayTotals, lang)}
          </div>`
       : '';
-
     const activeDayRows = Array.from(dayMap.entries())
       .sort((a, b) => a[0].localeCompare(b[0]))
       .map(
@@ -1252,6 +1437,7 @@ function renderMonthlyFromPayload(
     acc,
     amount: accMap.get(acc) || 0,
   })).filter((x) => x.amount > 0);
+
   let accountHtml = '';
   if (accRows.length >= 2) {
     accountHtml = `
@@ -1312,7 +1498,6 @@ function renderMonthlyFromPayload(
     `
       )
       .join('');
-
     const expCountText = formatCountUnit(
       monthExpenses.length,
       'entry',
@@ -1320,6 +1505,7 @@ function renderMonthlyFromPayload(
       'এন্ট্রি',
       lang
     );
+
     expenseTableHtml = `
       <h2 class="report-section-heading">
         <span>${escapeHtml(isEn ? 'Full Expense List' : 'সকল খরচের বিস্তারিত তালিকা')}</span>
@@ -1500,7 +1686,6 @@ function renderCompactTripCardAndTableHtml(
     list.push(it);
     shopGroups.set(shop, list);
   }
-
   const singleShopNameInTrip =
     shopGroups.size === 1 ? Array.from(shopGroups.keys())[0] : null;
 
@@ -1560,7 +1745,6 @@ function renderCompactTripCardAndTableHtml(
   }
 
   const tripFilteredTotal = trip.items.reduce((s, it) => s + it.amt, 0);
-
   let groupedRowsHtml = '';
   for (const [shopName, shopItems] of shopGroups.entries()) {
     if (shopGroups.size >= 2) {
@@ -1573,7 +1757,6 @@ function renderCompactTripCardAndTableHtml(
         </tr>
       `;
     }
-
     for (const it of shopItems) {
       const fullName = `${it.name}${it.var ? ` (${it.var})` : ''}`;
       const unitPrice =
@@ -1671,18 +1854,15 @@ function renderBazarFromPayload(
   const generatedLabel = isEn
     ? `Generated: ${formatBengaliDate(payload.g, false, 'en')}`
     : `তৈরির তারিখ: ${formatBengaliDate(payload.g, false, 'bn')}`;
-
   const partSuffix = payload.part
     ? ` (${isEn ? `Part ${payload.part.i}/${payload.part.n}: ${payload.part.label}` : `অংশ ${formatDigits(payload.part.i, lang)}/${formatDigits(payload.part.n, lang)}: ${payload.part.label}`})`
     : '';
   const effectivePeriod = `${payload.p}${partSuffix}`;
-
   const docTitle = sanitizeFileSlug(
     isEn
       ? `Hisab-Bazar-Expenses-${effectivePeriod}`
       : `হিসাব-বাজারের-খরচ-${effectivePeriod}`
   );
-
   let baseFilename = 'hisab-bazar-report';
   if (payload.bMode === 'trip' && payload.trips[0]) {
     baseFilename = `hisab-bazar-${payload.trips[0].d}`;
@@ -1923,12 +2103,735 @@ function renderBazarFromPayload(
   };
 }
 
+function renderEstimatedFromPayload(
+  payload: EstimatedReportPayload,
+  csvFallback = ''
+): BuiltHtmlReport {
+  const lang = payload.l;
+  const isEn = lang === 'en';
+  const generatedLabel = isEn
+    ? `Generated: ${formatBengaliDate(payload.g, false, 'en')}`
+    : `তৈরির তারিখ: ${formatBengaliDate(payload.g, false, 'bn')}`;
+
+  const statusTag =
+    payload.status === 'pending'
+      ? isEn
+        ? 'Pending Only'
+        : 'শুধু বাকি আইটেম'
+      : payload.status === 'completed'
+        ? isEn
+          ? 'Done Only'
+          : 'শুধু হয়ে যাওয়া আইটেম'
+        : '';
+
+  const partSuffix = payload.part
+    ? ` (${isEn ? `Part ${payload.part.i}/${payload.part.n}: ${payload.part.label}` : `অংশ ${formatDigits(payload.part.i, lang)}/${formatDigits(payload.part.n, lang)}: ${payload.part.label}`})`
+    : '';
+  const effectivePeriod = `${payload.p}${statusTag ? ` · ${statusTag}` : ''}${partSuffix}`;
+
+  const docTitle = sanitizeFileSlug(
+    isEn
+      ? `Hisab-Estimated-Plan-${payload.m}${payload.part ? `-part${payload.part.i}` : ''}`
+      : `হিসাব-সম্ভাব্য-খরচ-${effectivePeriod}`
+  );
+  const filenameBase = `hisab-estimated-${payload.m}${payload.part ? `-part${payload.part.i}` : ''}`;
+
+  if (payload.rows.length === 0) {
+    return {
+      hasData: false,
+      title: payload.t,
+      periodLabel: effectivePeriod,
+      documentTitle: docTitle,
+      filenameBase,
+      bodyHtml: '',
+      csvFallback,
+      lang,
+    };
+  }
+
+  // Compute totals from payload.summary if available (keeps full month accuracy even when status-filtered or split), fallback to rows
+  let rowEst = 0;
+  let rowAct = 0;
+  let rowDoneEst = 0;
+  let rowPendingEst = 0;
+  let rowDoneCount = 0;
+  for (const r of payload.rows) {
+    rowEst += r.est;
+    if (r.done) {
+      rowDoneCount += 1;
+      rowDoneEst += r.est;
+      rowAct += r.act ?? r.est;
+    } else {
+      rowPendingEst += r.est;
+    }
+  }
+  rowEst = Math.round(rowEst * 100) / 100;
+  rowAct = Math.round(rowAct * 100) / 100;
+  rowDoneEst = Math.round(rowDoneEst * 100) / 100;
+  rowPendingEst = Math.round(rowPendingEst * 100) / 100;
+
+  const totalEst = payload.summary ? payload.summary.est : rowEst;
+  const actualSoFar = payload.summary ? payload.summary.act : rowAct;
+  const doneEst = payload.summary ? payload.summary.doneEst : rowDoneEst;
+  const pendingEst = payload.summary ? payload.summary.pendingEst : rowPendingEst;
+  const doneCount = payload.summary ? payload.summary.done : rowDoneCount;
+  const totalCount = payload.summary ? payload.summary.total : payload.rows.length;
+  const isFutureMonth =
+    payload.summary?.isFuture !== undefined
+      ? payload.summary.isFuture
+      : payload.m > payload.g.slice(0, 7);
+  const isPlanOnly = isFutureMonth || doneCount === 0;
+
+  const budget = Math.max(0, payload.budget || 0);
+  const remainingBudget = Math.round((budget - actualSoFar) * 100) / 100;
+  const expectedTotal = Math.round((actualSoFar + pendingEst) * 100) / 100;
+  const diffDone = Math.round((doneEst - actualSoFar) * 100) / 100; // + = saved, - = over
+  const projectedOverBudget = budget > 0 ? Math.round((expectedTotal - budget) * 100) / 100 : 0;
+
+  const itemsDoneLabel = isEn
+    ? `${doneCount} of ${totalCount} done`
+    : `${formatDigits(totalCount, lang)}টির মধ্যে ${formatDigits(doneCount, lang)}টি হয়েছে`;
+
+  // 2. Summary cards (2 clean grids: Row 1 = 4 core budget/plan KPIs, Row 2 = 3 progress & expected KPIs)
+  const summaryRow1Html = renderSummaryCardsHtml([
+    {
+      label: isEn ? 'Month Budget' : 'মাসিক বাজেট',
+      value: budget > 0 ? formatTaka(budget, { lang }) : isEn ? 'Not set' : 'নির্ধারিত নয়',
+      highlight: true,
+      color: '#0F766E',
+      sub:
+        budget > 0
+          ? remainingBudget >= 0
+            ? `${isEn ? 'Remaining: ' : 'বাকি বাজেট: '}${formatTaka(remainingBudget, { lang })}`
+            : `${isEn ? 'Over budget: ' : 'বাজেট অতিক্রম: '}${formatTaka(Math.abs(remainingBudget), { lang })}`
+          : undefined,
+    },
+    {
+      label: isEn ? 'Total Estimated' : 'সম্ভাব্য মোট',
+      value: formatTaka(totalEst, { lang }),
+      sub: itemsDoneLabel,
+    },
+    {
+      label: isEn ? 'Actual Spent So Far' : 'এখন পর্যন্ত আসল খরচ',
+      value: isPlanOnly && actualSoFar === 0
+        ? `${formatTaka(0, { lang })}`
+        : formatTaka(actualSoFar, { lang }),
+      color: actualSoFar > 0 ? '#0F766E' : '#475569',
+      sub: isPlanOnly
+        ? isEn
+          ? 'Plan — no actuals yet'
+          : 'পরিকল্পনা — এখনো খরচ হয়নি'
+        : isEn
+          ? 'Ticked items only'
+          : 'শুধু হয়ে যাওয়া আইটেম',
+    },
+    {
+      label:
+        doneCount === 0
+          ? isEn
+            ? 'Difference'
+            : 'পার্থক্য'
+          : diffDone >= 0
+            ? isEn
+              ? 'Saved vs Est.'
+              : 'পার্থক্য (সাশ্রয়)'
+            : isEn
+              ? 'Over vs Est.'
+              : 'পার্থক্য (বেশি)',
+      value:
+        doneCount === 0
+          ? isEn
+            ? 'Plan'
+            : 'পরিকল্পনা'
+          : `${diffDone >= 0 ? '↓ ' : '↑ '}${formatTaka(Math.abs(diffDone), { lang })}`,
+      color: doneCount === 0 ? '#0284C7' : diffDone >= 0 ? '#059669' : '#DC2626',
+      sub:
+        doneCount > 0
+          ? isEn
+            ? `Est. ${formatTaka(doneEst, { lang })} → Act. ${formatTaka(actualSoFar, { lang })}`
+            : `সম্ভাব্য ${formatTaka(doneEst, { lang })} → আসল ${formatTaka(actualSoFar, { lang })}`
+          : undefined,
+    },
+  ]);
+
+  const summaryRow2Html = renderSummaryCardsHtml([
+    {
+      label: isEn ? 'Items Done' : 'হয়ে যাওয়া আইটেম',
+      value: itemsDoneLabel,
+      sub: isEn
+        ? `${totalCount - doneCount} pending`
+        : `বাকি ${formatDigits(Math.max(0, totalCount - doneCount), lang)}টি`,
+    },
+    {
+      label: isEn ? 'Remaining Budget' : 'বাকি বাজেট (বাজেট − আসল)',
+      value:
+        budget > 0
+          ? remainingBudget >= 0
+            ? formatTaka(remainingBudget, { lang })
+            : `-${formatTaka(Math.abs(remainingBudget), { lang })}`
+          : '—',
+      color: budget <= 0 ? '#475569' : remainingBudget >= 0 ? '#059669' : '#DC2626',
+      sub: budget > 0 && remainingBudget < 0
+        ? isEn
+          ? 'Budget already exceeded'
+          : 'বাজেট ইতোমধ্যে ছাড়িয়েছে'
+        : undefined,
+    },
+    {
+      label: isEn ? 'Expected Final Total' : 'সম্ভাব্য চূড়ান্ত মোট',
+      value: formatTaka(expectedTotal, { lang }),
+      color: projectedOverBudget > 0 ? '#DC2626' : '#0F766E',
+      sub:
+        projectedOverBudget > 0
+          ? isEn
+            ? `⚠ Over budget by ${formatTaka(projectedOverBudget, { lang })}`
+            : `⚠ বাজেটের চেয়ে ${formatTaka(projectedOverBudget, { lang })} বেশি হবে`
+          : isEn
+            ? `Actual + Pending (${formatTaka(pendingEst, { lang })})`
+            : `আসল + বাকি সম্ভাব্য (${formatTaka(pendingEst, { lang })})`,
+    },
+  ]);
+
+  // Plan-only notice and Over-budget warning banner
+  const planBannerHtml = isPlanOnly
+    ? `<div class="report-inline-summary-line" style="border-left:4px solid #0284C7;background:#F0F9FF;color:#0C4A6E;">
+         ${escapeHtml(
+           isEn
+             ? 'Planning Month (পরিকল্পনা): No expenses have been ticked as spent yet. Estimated figures represent your budget plan.'
+             : 'পরিকল্পনা (Plan): এই মাসের কোনো আইটেম এখনো আসল খরচ হিসেবে টিক দেওয়া হয়নি। সব হিসাব সম্ভাব্য পরিকল্পনার ভিত্তিতে দেখানো হয়েছে।'
+         )}
+       </div>`
+    : '';
+
+  const overBudgetBannerHtml =
+    projectedOverBudget > 0
+      ? `<div class="report-my-cost-banner" style="border-left-color:#DC2626;background:#FEF2F2;border-color:#FECACA;color:#7F1D1D;">
+           <strong>${escapeHtml(isEn ? '⚠ Budget Warning: ' : '⚠ বাজেট সতর্কতা: ')}</strong>
+           ${escapeHtml(
+             isEn
+               ? `If all pending items cost their estimate, total spending (${formatTaka(expectedTotal, { lang })}) will exceed your month budget (${formatTaka(budget, { lang })}) by ${formatTaka(projectedOverBudget, { lang })}.`
+               : `বাকি সব আইটেমে সম্ভাব্য টাকা খরচ হলে মোট খরচ হবে ${formatTaka(expectedTotal, { lang })}, যা মাসিক বাজেট (${formatTaka(budget, { lang })}) থেকে ${formatTaka(projectedOverBudget, { lang })} বেশি।`
+           )}
+         </div>`
+      : '';
+
+  // Category aggregation from rows
+  const catStatsMap = new Map<
+    string,
+    {
+      cid: string;
+      est: number;
+      act: number;
+      doneEst: number;
+      pendingEst: number;
+      doneCount: number;
+      items: CompactEstimatedReportRow[];
+    }
+  >();
+
+  for (const r of payload.rows) {
+    let g = catStatsMap.get(r.c);
+    if (!g) {
+      g = {
+        cid: r.c,
+        est: 0,
+        act: 0,
+        doneEst: 0,
+        pendingEst: 0,
+        doneCount: 0,
+        items: [],
+      };
+      catStatsMap.set(r.c, g);
+    }
+    g.est += r.est;
+    if (r.done) {
+      g.doneCount += 1;
+      g.doneEst += r.est;
+      g.act += r.act ?? r.est;
+    } else {
+      g.pendingEst += r.est;
+    }
+    g.items.push(r);
+  }
+
+  // Include any category with a budget limit even if 0 items when cf === 'all' and status === 'all'
+  const catBudgets = payload.catBudgets || {};
+  if (payload.status === 'all') {
+    for (const cid of Object.keys(catBudgets)) {
+      if (!catStatsMap.has(cid) && catBudgets[cid] > 0) {
+        catStatsMap.set(cid, {
+          cid,
+          est: 0,
+          act: 0,
+          doneEst: 0,
+          pendingEst: 0,
+          doneCount: 0,
+          items: [],
+        });
+      }
+    }
+  }
+
+  const catGroups = Array.from(catStatsMap.values()).sort(
+    (a, b) => b.est - a.est || b.act - a.act
+  );
+
+  // 6. Charts (Budget Progress Bar + Estimated vs Actual Category Chart)
+  let chartsHtml = '';
+  if (payload.c) {
+    let budgetBarCard = '';
+    if (budget > 0) {
+      const actualPct = Math.min(100, Math.max(0, (actualSoFar / budget) * 100));
+      const expectedPct = Math.min(99, Math.max(1, (expectedTotal / budget) * 100));
+      const barColor =
+        actualSoFar > budget
+          ? '#DC2626'
+          : actualPct >= 80
+            ? '#D97706'
+            : '#0F766E';
+      budgetBarCard = `
+        <div class="card" style="margin-bottom:14px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <span style="font-size:13.5px;font-weight:700;color:#0F172A;">${escapeHtml(
+              isEn ? 'Monthly Budget Progress' : 'মাসিক বাজেট অগ্রগতি'
+            )}</span>
+            <span style="font-size:11.5px;font-weight:700;color:${barColor};">${escapeHtml(
+              isEn
+                ? `Actual: ${formatPercent((actualSoFar / budget) * 100, lang)} · Expected: ${formatPercent((expectedTotal / budget) * 100, lang)}`
+                : `আসল: ${formatPercent((actualSoFar / budget) * 100, lang)} · সম্ভাব্য চূড়ান্ত: ${formatPercent((expectedTotal / budget) * 100, lang)}`
+            )}</span>
+          </div>
+          <div class="report-budget-track">
+            <div class="report-budget-fill" style="width:${actualPct.toFixed(1)}%;background:${barColor};"></div>
+            <div class="report-budget-marker" style="left:${expectedPct.toFixed(1)}%;"></div>
+          </div>
+          <div style="display:flex;justify-content:space-between;font-size:10.5px;color:#475569;margin-top:5px;">
+            <span>${escapeHtml(isEn ? 'Fill = Actual spent' : 'রঙিন অংশ = আসল খরচ')}</span>
+            <span>${escapeHtml(isEn ? 'Line = Expected final total' : 'দাগ = সম্ভাব্য চূড়ান্ত মোট')}</span>
+          </div>
+        </div>
+      `;
+    }
+
+    const chartRows = catGroups
+      .filter((g) => g.est > 0 || g.act > 0)
+      .map((g) => ({
+        label: resolveCatMapLabel(g.cid, lang, payload.cats),
+        est: Math.round(g.est * 100) / 100,
+        act: Math.round(g.act * 100) / 100,
+        color: resolveCatMapColor(g.cid, payload.cats),
+      }));
+
+    const barChartCard =
+      chartRows.length > 0
+        ? `<div class="chart">
+             <div class="report-chart-title">${escapeHtml(
+               isEn ? 'Estimated vs Actual by Category' : 'ক্যাটাগরি অনুযায়ী সম্ভাব্য বনাম আসল খরচ'
+             )}</div>
+             ${renderEstimatedVsActualBarChartSvg(chartRows, lang)}
+           </div>`
+        : '';
+
+    chartsHtml = `${budgetBarCard}${barChartCard}`;
+  }
+
+  // 3. Category-wise table with budget limit status
+  let totalCatLimit = 0;
+  const catTableRowsHtml = catGroups
+    .map((g) => {
+      const limit = catBudgets[g.cid] || 0;
+      totalCatLimit += limit;
+      const gEst = Math.round(g.est * 100) / 100;
+      const gAct = Math.round(g.act * 100) / 100;
+      const gDiff = Math.round((g.doneEst - gAct) * 100) / 100;
+
+      let diffHtml = '<span style="color:#64748B;">—</span>';
+      if (g.doneCount > 0) {
+        if (gDiff > 0) {
+          diffHtml = `<span style="color:#059669;font-weight:700;">↓ ${escapeHtml(
+            `${isEn ? 'Saved ' : 'সাশ্রয় '}${formatTaka(gDiff, { lang })}`
+          )}</span>`;
+        } else if (gDiff < 0) {
+          diffHtml = `<span style="color:#DC2626;font-weight:700;">↑ ${escapeHtml(
+            `${isEn ? 'Over ' : 'বেশি '}${formatTaka(Math.abs(gDiff), { lang })}`
+          )}</span>`;
+        } else {
+          diffHtml = `<span style="color:#475569;font-weight:600;">${escapeHtml(
+            isEn ? 'Exact' : 'সমান'
+          )}</span>`;
+        }
+      }
+
+      let limitStatusHtml = '<span style="color:#64748B;">—</span>';
+      if (limit > 0) {
+        const refAmt = g.doneCount > 0 ? gAct : gEst;
+        const ratio = refAmt / limit;
+        if (refAmt > limit) {
+          limitStatusHtml = `<span style="display:inline-block;padding:1px 6px;border-radius:4px;background:#FEE2E2;color:#B91C1C;font-weight:700;font-size:11px;">${escapeHtml(
+            isEn ? 'Over Limit' : 'সীমা ছাড়িয়েছে'
+          )}</span>`;
+        } else if (ratio >= 0.8) {
+          limitStatusHtml = `<span style="display:inline-block;padding:1px 6px;border-radius:4px;background:#FEF3C7;color:#B45309;font-weight:700;font-size:11px;">${escapeHtml(
+            isEn ? 'Over 80%' : '৮০% ছাড়িয়েছে'
+          )}</span>`;
+        } else {
+          limitStatusHtml = `<span style="display:inline-block;padding:1px 6px;border-radius:4px;background:#DCFCE7;color:#15803D;font-weight:700;font-size:11px;">${escapeHtml(
+            isEn ? 'OK' : 'ঠিক আছে'
+          )}</span>`;
+        }
+      }
+
+      return `
+        <tr>
+          <td>
+            <span class="report-legend-dot" style="background:${escapeHtml(resolveCatMapColor(g.cid, payload.cats))};margin-right:6px;vertical-align:middle;"></span>
+            <span style="font-weight:600;">${escapeHtml(resolveCatMapLabel(g.cid, lang, payload.cats))}</span>
+          </td>
+          <td class="num">${limit > 0 ? escapeHtml(formatTaka(limit, { lang })) : '—'}</td>
+          <td class="num">${escapeHtml(formatTaka(gEst, { lang }))}</td>
+          <td class="num" style="font-weight:700;">${g.doneCount > 0 ? escapeHtml(formatTaka(gAct, { lang })) : escapeHtml(isPlanOnly ? (isEn ? 'Plan' : 'পরিকল্পনা') : formatTaka(0, { lang }))}</td>
+          <td class="num">${diffHtml}</td>
+          <td style="text-align:right;white-space:nowrap;">${limitStatusHtml}</td>
+        </tr>
+      `;
+    })
+    .join('');
+
+  const catTableHtml = `
+    <h2 class="report-section-heading">
+      <span>${escapeHtml(isEn ? 'Category-wise Plan & Budget Status' : 'ক্যাটাগরি অনুযায়ী সম্ভাব্য খরচ ও বাজেট সীমা')}</span>
+      <span class="report-section-sub">${escapeHtml(
+        formatCountUnit(catGroups.length, 'category', 'categories', 'টি খাত', lang, '')
+      )}</span>
+    </h2>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:26%;">${escapeHtml(isEn ? 'Category' : 'ক্যাটাগরি')}</th>
+          <th class="num" style="width:14%;">${escapeHtml(isEn ? 'Limit' : 'বাজেট সীমা')}</th>
+          <th class="num" style="width:15%;">${escapeHtml(isEn ? 'Estimated' : 'সম্ভাব্য')}</th>
+          <th class="num" style="width:15%;">${escapeHtml(isEn ? 'Actual' : 'আসল')}</th>
+          <th class="num" style="width:15%;">${escapeHtml(isEn ? 'Diff' : 'পার্থক্য')}</th>
+          <th style="width:15%;text-align:right;">${escapeHtml(isEn ? 'Status' : 'অবস্থা')}</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${catTableRowsHtml}
+        <tr class="totals">
+          <td>${escapeHtml(isEn ? 'Total' : 'সর্বমোট')}</td>
+          <td class="num">${totalCatLimit > 0 ? escapeHtml(formatTaka(totalCatLimit, { lang })) : '—'}</td>
+          <td class="num">${escapeHtml(formatTaka(rowEst, { lang }))}</td>
+          <td class="num" style="color:#0F766E;">${escapeHtml(formatTaka(rowAct, { lang }))}</td>
+          <td class="num" style="color:${rowDoneEst - rowAct >= 0 ? '#059669' : '#DC2626'};">${
+            rowDoneCount > 0
+              ? escapeHtml(
+                  rowDoneEst - rowAct >= 0
+                    ? `↓ ${formatTaka(rowDoneEst - rowAct, { lang })}`
+                    : `↑ ${formatTaka(Math.abs(rowDoneEst - rowAct), { lang })}`
+                )
+              : '—'
+          }</td>
+          <td></td>
+        </tr>
+      </tbody>
+    </table>
+  `;
+
+  // 4. Item list grouped by category with difference marks and status
+  let groupedItemsRowsHtml = '';
+  for (const g of catGroups) {
+    if (g.items.length === 0) continue;
+    const gLabel = resolveCatMapLabel(g.cid, lang, payload.cats);
+    const gDoneTxt = isEn
+      ? `${g.doneCount}/${g.items.length} done`
+      : `${formatDigits(g.items.length, lang)}টির মধ্যে ${formatDigits(g.doneCount, lang)}টি`;
+    groupedItemsRowsHtml += `
+      <tr class="shop-group-row">
+        <td colspan="2">
+          <span class="report-legend-dot" style="background:${escapeHtml(resolveCatMapColor(g.cid, payload.cats))};margin-right:6px;vertical-align:middle;"></span>
+          ${escapeHtml(gLabel)} (${escapeHtml(gDoneTxt)})
+        </td>
+        <td class="num">${escapeHtml(formatTaka(Math.round(g.est * 100) / 100, { lang }))}</td>
+        <td class="num" style="color:#0F766E;">${g.doneCount > 0 ? escapeHtml(formatTaka(Math.round(g.act * 100) / 100, { lang })) : '—'}</td>
+        <td class="num">${
+          g.doneCount > 0
+            ? g.doneEst - g.act >= 0
+              ? `<span style="color:#059669;">↓ ${escapeHtml(formatTaka(Math.abs(g.doneEst - g.act), { lang }))}</span>`
+              : `<span style="color:#DC2626;">↑ ${escapeHtml(formatTaka(Math.abs(g.doneEst - g.act), { lang }))}</span>`
+            : '—'
+        }</td>
+      </tr>
+    `;
+
+    for (const it of g.items) {
+      const act = it.done ? it.act ?? it.est : 0;
+      const diff = it.done ? Math.round((it.est - act) * 100) / 100 : 0;
+
+      const statusBadge = it.done
+        ? `<span style="display:inline-block;padding:1px 6px;border-radius:4px;background:#DCFCE7;color:#15803D;font-weight:700;font-size:10.5px;">${escapeHtml(
+            isEn ? 'Done' : 'হয়েছে'
+          )}</span>`
+        : `<span style="display:inline-block;padding:1px 6px;border-radius:4px;background:#FEF3C7;color:#B45309;font-weight:700;font-size:10.5px;">${escapeHtml(
+            isFutureMonth ? (isEn ? 'Plan' : 'পরিকল্পনা') : isEn ? 'Pending' : 'বাকি'
+          )}</span>`;
+
+      const diffMark = !it.done
+        ? '<span style="color:#64748B;">—</span>'
+        : diff > 0
+          ? `<span style="color:#059669;font-weight:700;">↓ ${escapeHtml(
+              `${isEn ? 'Saved ' : 'সাশ্রয় '}${formatTaka(diff, { lang })}`
+            )}</span>`
+          : diff < 0
+            ? `<span style="color:#DC2626;font-weight:700;">↑ ${escapeHtml(
+                `${isEn ? 'Over ' : 'বেশি '}${formatTaka(Math.abs(diff), { lang })}`
+              )}</span>`
+            : `<span style="color:#475569;font-weight:600;">${escapeHtml(
+                isEn ? 'Exact' : 'সমান'
+              )}</span>`;
+
+      const metaParts: string[] = [];
+      if (it.done && it.d) metaParts.push(formatShortBengaliDate(it.d, lang));
+      if (it.done && it.acc) metaParts.push(getAccountLabel(it.acc, lang));
+      if (payload.n && it.n) metaParts.push(it.n);
+
+      groupedItemsRowsHtml += `
+        <tr>
+          <td style="padding-left:14px;">
+            <div style="font-weight:600;color:#0F172A;">${escapeHtml(it.name)}</div>
+            ${
+              metaParts.length > 0
+                ? `<div style="font-size:10.5px;color:#64748B;">${escapeHtml(metaParts.join(' · '))}</div>`
+                : ''
+            }
+          </td>
+          <td style="white-space:nowrap;">${statusBadge}</td>
+          <td class="num">${escapeHtml(formatTaka(it.est, { lang }))}</td>
+          <td class="num" style="font-weight:700;">${it.done ? escapeHtml(formatTaka(act, { lang })) : '—'}</td>
+          <td class="num">${diffMark}</td>
+        </tr>
+      `;
+    }
+  }
+
+  const itemCountStr = formatCountUnit(payload.rows.length, 'item', 'items', 'আইটেম', lang);
+  const groupedItemsTableHtml = `
+    <h2 class="report-section-heading">
+      <span>${escapeHtml(isEn ? 'Estimated Items by Category' : 'ক্যাটাগরি অনুযায়ী সম্ভাব্য খরচের তালিকা')}</span>
+      <span class="report-section-sub">${escapeHtml(itemCountStr)}</span>
+    </h2>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:35%;">${escapeHtml(isEn ? 'Item' : 'আইটেম')}</th>
+          <th style="width:14%;">${escapeHtml(isEn ? 'Status' : 'অবস্থা')}</th>
+          <th class="num" style="width:16%;">${escapeHtml(isEn ? 'Estimated' : 'সম্ভাব্য')}</th>
+          <th class="num" style="width:16%;">${escapeHtml(isEn ? 'Actual' : 'আসল')}</th>
+          <th class="num" style="width:19%;">${escapeHtml(isEn ? 'Difference' : 'পার্থক্য')}</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${groupedItemsRowsHtml}
+        <tr class="totals">
+          <td colspan="2">${escapeHtml(isEn ? `Items Total (${itemCountStr})` : `সর্বমোট (${itemCountStr})`)}</td>
+          <td class="num">${escapeHtml(formatTaka(rowEst, { lang }))}</td>
+          <td class="num" style="color:#0F766E;">${escapeHtml(formatTaka(rowAct, { lang }))}</td>
+          <td class="num" style="color:${rowDoneEst - rowAct >= 0 ? '#059669' : '#DC2626'};">${
+            rowDoneCount > 0
+              ? escapeHtml(
+                  rowDoneEst - rowAct >= 0
+                    ? `↓ ${formatTaka(rowDoneEst - rowAct, { lang })}`
+                    : `↑ ${formatTaka(Math.abs(rowDoneEst - rowAct), { lang })}`
+                )
+              : '—'
+          }</td>
+        </tr>
+      </tbody>
+    </table>
+  `;
+
+  // 5. Pending items section
+  const pendingRows = payload.rows.filter((r) => !r.done);
+  let pendingSectionHtml = '';
+  if (pendingRows.length > 0 && payload.status !== 'completed') {
+    const pendingSum = Math.round(pendingRows.reduce((s, r) => s + r.est, 0) * 100) / 100;
+    const pendingCountTxt = formatCountUnit(pendingRows.length, 'item', 'items', 'আইটেম', lang);
+    const pendingTrs = pendingRows
+      .map(
+        (r) => `
+        <tr>
+          <td>
+            <div style="font-weight:600;color:#0F172A;">${escapeHtml(r.name)}</div>
+            ${payload.n && r.n ? `<div style="font-size:10.5px;color:#64748B;">${escapeHtml(r.n)}</div>` : ''}
+          </td>
+          <td>${escapeHtml(resolveCatMapLabel(r.c, lang, payload.cats))}</td>
+          <td class="num" style="font-weight:700;color:#B45309;">${escapeHtml(formatTaka(r.est, { lang }))}</td>
+        </tr>
+      `
+      )
+      .join('');
+
+    pendingSectionHtml = `
+      <h2 class="report-section-heading">
+        <span>${escapeHtml(isEn ? 'Pending Items' : 'বাকি আইটেম (এখনো খরচ হয়নি)')}</span>
+        <span class="report-section-sub">${escapeHtml(pendingCountTxt)} · ${escapeHtml(formatTaka(pendingSum, { lang }))}</span>
+      </h2>
+      <table>
+        <thead>
+          <tr>
+            <th style="width:48%;">${escapeHtml(isEn ? 'Pending Item' : 'বাকি আইটেম')}</th>
+            <th style="width:30%;">${escapeHtml(isEn ? 'Category' : 'ক্যাটাগরি')}</th>
+            <th class="num" style="width:22%;">${escapeHtml(isEn ? 'Estimated' : 'সম্ভাব্য খরচ')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${pendingTrs}
+          <tr class="totals">
+            <td colspan="2">${escapeHtml(isEn ? `Pending Subtotal (${pendingCountTxt})` : `বাকি আইটেমের সম্ভাব্য মোট (${pendingCountTxt})`)}</td>
+            <td class="num" style="color:#B45309;">${escapeHtml(formatTaka(pendingSum, { lang }))}</td>
+          </tr>
+        </tbody>
+      </table>
+    `;
+  }
+
+  // 8. Previous month comparison
+  let prevComparisonHtml = '';
+  if (payload.prevMonth) {
+    const prevKey = payload.prevMonth.m || getPrevMonthKey(payload.m);
+    const prevLabel = formatBengaliMonthYear(prevKey, lang);
+    const prevEst = payload.prevMonth.est;
+    const prevAct = payload.prevMonth.act;
+    if (prevEst > 0 || prevAct > 0) {
+      const estDelta = Math.round((totalEst - prevEst) * 100) / 100;
+      const actDelta = Math.round((actualSoFar - prevAct) * 100) / 100;
+      const estDeltaPct = prevEst > 0 ? Math.round((estDelta / prevEst) * 100) : null;
+      const actDeltaPct = prevAct > 0 ? Math.round((actDelta / prevAct) * 100) : null;
+
+      const formatDeltaStr = (d: number, pct: number | null) => {
+        const sign = d > 0 ? '+' : d < 0 ? '-' : '';
+        const amt = formatTaka(Math.abs(d), { lang });
+        const pctStr = pct !== null ? ` (${pct > 0 ? '+' : ''}${formatDigits(pct, lang)}%)` : '';
+        return `${sign}${amt}${pctStr}`;
+      };
+
+      prevComparisonHtml = `
+        <h2 class="report-section-heading">
+          <span>${escapeHtml(isEn ? 'Previous Month Comparison' : 'আগের মাসের সাথে তুলনা')}</span>
+          <span class="report-section-sub">${escapeHtml(prevLabel)}</span>
+        </h2>
+        <table>
+          <thead>
+            <tr>
+              <th style="width:34%;">${escapeHtml(isEn ? 'Metric' : 'হিসাব')}</th>
+              <th class="num" style="width:22%;">${escapeHtml(prevLabel)}</th>
+              <th class="num" style="width:22%;">${escapeHtml(payload.p)}</th>
+              <th class="num" style="width:22%;">${escapeHtml(isEn ? 'Change' : 'পার্থক্য')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td style="font-weight:600;">${escapeHtml(isEn ? 'Total Estimated' : 'মোট সম্ভাব্য')}</td>
+              <td class="num">${escapeHtml(formatTaka(prevEst, { lang }))}</td>
+              <td class="num" style="font-weight:700;">${escapeHtml(formatTaka(totalEst, { lang }))}</td>
+              <td class="num" style="font-weight:700;color:${estDelta <= 0 ? '#059669' : '#DC2626'};">${escapeHtml(formatDeltaStr(estDelta, estDeltaPct))}</td>
+            </tr>
+            <tr>
+              <td style="font-weight:600;">${escapeHtml(isEn ? 'Actual Spent' : 'আসল খরচ')}</td>
+              <td class="num">${escapeHtml(formatTaka(prevAct, { lang }))}</td>
+              <td class="num" style="font-weight:700;">${escapeHtml(formatTaka(actualSoFar, { lang }))}</td>
+              <td class="num" style="font-weight:700;color:${actDelta <= 0 ? '#059669' : '#DC2626'};">${escapeHtml(formatDeltaStr(actDelta, actDeltaPct))}</td>
+            </tr>
+          </tbody>
+        </table>
+      `;
+    } else {
+      prevComparisonHtml = `
+        <div class="report-inline-summary-line">
+          ${escapeHtml(
+            isEn
+              ? `Previous Month (${prevLabel}): No estimated expenses recorded for comparison.`
+              : `আগের মাসের তুলনা (${prevLabel}): কোনো সম্ভাব্য খরচের তালিকা ছিল না।`
+          )}
+        </div>
+      `;
+    }
+  }
+
+  // 9. Bottom summary / "my total" line
+  const bottomLeftParts = isEn
+    ? [
+        `Est. Total ${formatTaka(totalEst, { lang })}`,
+        `Actual ${formatTaka(actualSoFar, { lang })}`,
+        doneCount > 0
+          ? diffDone >= 0
+            ? `Saved ${formatTaka(diffDone, { lang })}`
+            : `Over ${formatTaka(Math.abs(diffDone), { lang })}`
+          : 'Plan Only',
+      ]
+    : [
+        `সম্ভাব্য মোট ${formatTaka(totalEst, { lang })}`,
+        `আসল খরচ ${formatTaka(actualSoFar, { lang })}`,
+        doneCount > 0
+          ? diffDone >= 0
+            ? `সাশ্রয় ${formatTaka(diffDone, { lang })}`
+            : `বেশি ${formatTaka(Math.abs(diffDone), { lang })}`
+          : 'পরিকল্পনা',
+      ];
+  if (budget > 0) {
+    bottomLeftParts.push(
+      remainingBudget >= 0
+        ? `${isEn ? 'Budget left ' : 'বাকি বাজেট '}${formatTaka(remainingBudget, { lang })}`
+        : `${isEn ? 'Over budget ' : 'বাজেট অতিক্রম '}${formatTaka(Math.abs(remainingBudget), { lang })}`
+    );
+  }
+
+  const bottomBannerHtml = `
+    <div class="report-grand-banner totals" ${projectedOverBudget > 0 ? 'style="background:#B91C1C;"' : ''}>
+      <span style="font-size:12.5px;">${escapeHtml(bottomLeftParts.join(' · '))}</span>
+      <span class="num" style="white-space:nowrap;margin-left:10px;">${escapeHtml(
+        isEn
+          ? `Expected Total: ${formatTaka(expectedTotal, { lang })}`
+          : `আমার সম্ভাব্য চূড়ান্ত মোট: ${formatTaka(expectedTotal, { lang })}`
+      )}</span>
+    </div>
+  `;
+
+  const bodyHtml = `
+    <div class="report-document">
+      ${renderHeaderHtml(payload.t, effectivePeriod, generatedLabel)}
+      ${planBannerHtml}
+      ${summaryRow1Html}
+      ${summaryRow2Html}
+      ${overBudgetBannerHtml}
+      ${chartsHtml}
+      ${catTableHtml}
+      ${groupedItemsTableHtml}
+      ${pendingSectionHtml}
+      ${prevComparisonHtml}
+      ${bottomBannerHtml}
+      ${renderFooterHtml(generatedLabel, lang)}
+    </div>
+  `;
+
+  return {
+    hasData: true,
+    title: payload.t,
+    periodLabel: effectivePeriod,
+    documentTitle: docTitle,
+    filenameBase,
+    bodyHtml,
+    csvFallback,
+    lang,
+  };
+}
+
 export function buildReportDocumentFromPayload(
   payload: CompactReportPayload,
   csvFallback = ''
 ): BuiltHtmlReport {
   if (payload.k === 'daily') return renderDailyFromPayload(payload, csvFallback);
   if (payload.k === 'monthly') return renderMonthlyFromPayload(payload, csvFallback);
+  if (payload.k === 'estimated') return renderEstimatedFromPayload(payload, csvFallback);
   return renderBazarFromPayload(payload, csvFallback);
 }
 
@@ -1944,7 +2847,9 @@ export function buildReportDocument(
       ? buildDailyCsvContent(data, options as DailyPdfOptions)
       : kind === 'monthly'
         ? buildMonthlyCsvContent(data, options as MonthlyPdfOptions)
-        : buildBazarCsvContent(data, options as BazarPdfOptions);
+        : kind === 'estimated'
+          ? buildEstimatedCsvContent(data, options as EstimatedPdfOptions)
+          : buildBazarCsvContent(data, options as BazarPdfOptions);
 
   const payload = buildCompactReportPayload(data, kind, options);
   if (!payload) {
@@ -1959,9 +2864,13 @@ export function buildReportDocument(
             ? isEn
               ? 'Monthly Expense Report'
               : 'মাসিক খরচের রিপোর্ট'
-            : isEn
-              ? 'Bazar Expense Report'
-              : 'বাজার খরচের রিপোর্ট',
+            : kind === 'estimated'
+              ? isEn
+                ? 'Estimated Expenses Plan Report'
+                : 'সম্ভাব্য খরচের রিপোর্ট'
+              : isEn
+                ? 'Bazar Expense Report'
+                : 'বাজার খরচের রিপোর্ট',
       periodLabel: '',
       documentTitle: 'hisab-report',
       filenameBase: 'hisab-report',
@@ -1970,7 +2879,6 @@ export function buildReportDocument(
       lang,
     };
   }
-
   return buildReportDocumentFromPayload(payload, csvFallback);
 }
 
@@ -2007,7 +2915,6 @@ async function packBucketsWithBisect<T>(
   makeLabel: (items: T[]) => string,
   baseUrl: string
 ): Promise<{ payload: CompactReportPayload; url: string; label: string }[]> {
-  // First ensure each individual bucket fits under SAFE_URL_LIMIT; bisect any oversized bucket
   const fittedBuckets: { label: string; items: T[] }[] = [];
 
   async function ensureBucketFits(items: T[], label: string): Promise<void> {
@@ -2028,7 +2935,6 @@ async function packBucketsWithBisect<T>(
     await ensureBucketFits(b.items, b.label);
   }
 
-  // Greedily merge consecutive small buckets as long as merged URL <= SAFE_URL_LIMIT
   const merged: { label: string; items: T[] }[] = [];
   for (const bucket of fittedBuckets) {
     if (merged.length === 0) {
@@ -2113,7 +3019,6 @@ export async function buildReportLinks(
       label: makeDailyLabel(items),
       items,
     }));
-
     const packed = await packBucketsWithBisect(
       initial,
       (items, idx, total, label) => ({
@@ -2124,7 +3029,6 @@ export async function buildReportLinks(
       makeDailyLabel,
       baseUrl
     );
-
     return {
       hasData: true,
       report,
@@ -2154,7 +3058,6 @@ export async function buildReportLinks(
             lang
           )
         : fullPayload.p;
-
     const initial =
       weekMap.size > 0
         ? Array.from(weekMap.values()).map((items) => ({
@@ -2174,7 +3077,43 @@ export async function buildReportLinks(
       makeMonthLabel,
       baseUrl
     );
+    return {
+      hasData: true,
+      report,
+      wasSplit: packed.length > 1,
+      parts: packed.map((p, idx) => ({
+        index: idx + 1,
+        total: packed.length,
+        label: p.label,
+        url: p.url,
+        charLength: p.url.length,
+      })),
+    };
+  }
 
+  if (fullPayload.k === 'estimated') {
+    const catMap = new Map<string, CompactEstimatedReportRow[]>();
+    for (const r of fullPayload.rows) {
+      const list = catMap.get(r.c) || [];
+      list.push(r);
+      catMap.set(r.c, list);
+    }
+    const makeEstLabel = (items: CompactEstimatedReportRow[]) =>
+      formatCountUnit(items.length, 'item', 'items', 'আইটেম', lang);
+    const initial = Array.from(catMap.values()).map((items) => ({
+      label: makeEstLabel(items),
+      items,
+    }));
+    const packed = await packBucketsWithBisect(
+      initial,
+      (items, idx, total, label) => ({
+        ...fullPayload,
+        part: { i: idx, n: total, label },
+        rows: items,
+      }),
+      makeEstLabel,
+      baseUrl
+    );
     return {
       hasData: true,
       report,
@@ -2200,7 +3139,6 @@ export async function buildReportLinks(
       expandedTrips.push(trip);
       continue;
     }
-    // Split a single giant trip into item chunks without losing any item
     const chunkCount = Math.ceil(singleProbeUrl.length / (SAFE_URL_LIMIT * 0.75));
     const chunkSize = Math.max(1, Math.ceil(trip.items.length / chunkCount));
     for (let s = 0; s < trip.items.length; s += chunkSize) {
@@ -2366,10 +3304,8 @@ export async function printReportDocument(report: BuiltHtmlReport): Promise<() =
   );
 
   document.title = report.documentTitle;
-
   const cleanup = () => cleanupPrintRoot(prevTitle);
   window.addEventListener('afterprint', cleanup, { once: true });
-
   window.print();
   return cleanup;
 }
@@ -2454,26 +3390,14 @@ function getStandaloneReportStyles(lang: Language): string {
     .standalone-sheet {
       width: 794px;
       max-width: 100%;
-      margin: 14px auto 24px auto;
+      margin: 14px auto 28px auto;
       background: #FFFFFF;
       padding: 14mm 12mm 16mm 12mm;
       border: 1px solid #CBD5E1;
-      border-radius: 10px;
+      border-radius: 6px;
     }
-    .report-document {
-      width: 100%;
-      max-width: 100%;
-      margin: 0;
-      padding: 0;
-      background: #FFFFFF;
-      color: #0F172A;
-      font-family: "Noto Sans Bengali", system-ui, -apple-system, sans-serif;
-      font-size: 13px;
-      line-height: 1.4;
-      letter-spacing: 0;
-      text-rendering: optimizeLegibility;
-    }
-    .report-document * { overflow-wrap: anywhere; word-break: break-word; }
+    .report-document { font-size: 13px; line-height: 1.4; color: #0F172A; }
+    .report-document * { overflow-wrap: anywhere; word-break: break-word; letter-spacing: 0; }
     .report-doc-header {
       display: flex; justify-content: space-between; align-items: flex-end; gap: 14px;
       padding-bottom: 12px; margin-bottom: 14px; border-bottom: 2.5px solid #0F766E;
@@ -2483,9 +3407,10 @@ function getStandaloneReportStyles(lang: Language): string {
     .hisab-logo-badge {
       display: inline-block; background: #0F766E; color: #FFFFFF; border-radius: 6px;
       padding: 5px 12px 4px 12px; font-size: 16px; font-weight: 700; line-height: 1.4;
-      white-space: nowrap; word-break: keep-all; overflow-wrap: normal; flex-shrink: 0;
+      white-space: nowrap !important; word-break: keep-all !important; overflow-wrap: normal !important;
+      flex-shrink: 0;
     }
-    .hisab-logo-text { display: inline-block; white-space: nowrap; word-break: keep-all; overflow-wrap: normal; line-height: 1.4; }
+    .hisab-logo-text { display: inline-block; white-space: nowrap !important; word-break: keep-all !important; overflow-wrap: normal !important; line-height: 1.4; }
     .report-main-title { margin: 0; font-size: 20px; font-weight: 700; line-height: 1.4; color: #0F172A; }
     .report-period-label { font-size: 13px; font-weight: 600; color: #0F766E; }
     .report-generated-meta { text-align: right; font-size: 11px; color: #475569; flex-shrink: 0; white-space: nowrap; word-break: normal; overflow-wrap: normal; }

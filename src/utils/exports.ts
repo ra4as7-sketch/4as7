@@ -44,6 +44,14 @@ export interface BazarReportFilterOptions {
   categoryFilter?: string; // 'all' | '<l1Id>'
 }
 
+export interface EstimatedReportFilterOptions {
+  monthKey: string;
+  lang?: Language;
+  includeNotes?: boolean;
+  categoryFilter?: string; // 'all' | 'group:<groupId>' | '<categoryId>'
+  status?: 'all' | 'pending' | 'completed';
+}
+
 function escapeCsvCell(val: string | number): string {
   const s = String(val ?? '');
   if (/[",\n\r]/.test(s)) {
@@ -132,6 +140,7 @@ export function buildDailyCsvContent(
   const lang: Language = opts.lang || data.settings.language;
   const isEn = lang === 'en';
   const includeNotes = opts.includeNotes !== false;
+
   const from =
     opts.mode === 'single' ? opts.fromDate : opts.fromDate <= opts.toDate ? opts.fromDate : opts.toDate;
   const to =
@@ -147,6 +156,7 @@ export function buildDailyCsvContent(
     .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt);
 
   const total = filtered.reduce((s, e) => s + e.amount, 0);
+
   const lines: string[] = [];
   lines.push(
     [
@@ -222,6 +232,7 @@ export function buildMonthlyCsvContent(
         matchesExpenseCategoryFilter(e.category, opts.categoryFilter, data.customCategories)
     )
     .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt);
+
   const monthIncomes = data.incomes
     .filter((i) => i.monthKey === monthKey || getMonthKeyFromDate(i.date) === monthKey)
     .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt);
@@ -374,7 +385,6 @@ export function buildBazarCsvContent(
       .join(',')
   );
   lines.push('');
-
   lines.push(
     [
       isEn ? 'Trip Date' : 'তারিখ',
@@ -400,7 +410,9 @@ export function buildBazarCsvContent(
       (trip.sourceType || (trip.linkedExpenseIds.length === 0 ? 'home_budget' : 'own_money')) ===
       'home_budget';
     const sourceLabel = isHome
-      ? `${isEn ? 'Home' : 'বাড়ি'}${trip.fromWhom ? ` (${trip.fromWhom})` : ''}`
+      ? isEn
+        ? `Home Budget${trip.fromWhom ? ` (${trip.fromWhom})` : ''}`
+        : `বাড়ির বাজেট${trip.fromWhom ? ` (${trip.fromWhom})` : ''}`
       : isEn
         ? 'Own Money'
         : 'নিজের টাকা';
@@ -409,7 +421,6 @@ export function buildBazarCsvContent(
       ? data.debtTransactions.find((d) => d.id === trip.linkedDebtTxId)
       : undefined;
     const debtSummary = linkedDebt ? getBazarExtraDebtSummary(linkedDebt) : null;
-
     let extraStatus = '';
     if (debtSummary) {
       if (debtSummary.status === 'received') {
@@ -442,6 +453,7 @@ export function buildBazarCsvContent(
     const filteredItems = trip.items.filter(
       (it) => !opts.categoryFilter || opts.categoryFilter === 'all' || it.l1Id === opts.categoryFilter
     );
+
     for (const item of filteredItems) {
       const l1Node = catalog.l1Map.get(item.l1Id);
       const l1Name = l1Node ? getBazarNodeName(l1Node, lang) : item.l1Id;
@@ -491,6 +503,84 @@ export async function exportBazarCsv(
   return downloadFile(blob, `hisab-bazar-${tag}.csv`, csv);
 }
 
+export function buildEstimatedCsvContent(
+  data: HisabData,
+  opts: EstimatedReportFilterOptions
+): string {
+  const lang: Language = opts.lang || data.settings.language;
+  const isEn = lang === 'en';
+  const includeNotes = opts.includeNotes !== false;
+  const monthKey = opts.monthKey;
+  const status = opts.status || 'all';
+
+  const items = (data.estimatedExpenses || [])
+    .filter((item) => {
+      if (item.monthKey !== monthKey) return false;
+      if (!matchesExpenseCategoryFilter(item.category, opts.categoryFilter, data.customCategories)) {
+        return false;
+      }
+      if (status === 'pending' && item.completed) return false;
+      if (status === 'completed' && !item.completed) return false;
+      return true;
+    })
+    .sort((a, b) => Number(a.completed) - Number(b.completed) || a.createdAt - b.createdAt);
+
+  const lines: string[] = [];
+  lines.push(
+    [
+      isEn ? 'Hisab Estimated Expenses Plan Report' : 'হিসাব সম্ভাব্য খরচের রিপোর্ট',
+      formatBengaliMonthYear(monthKey, lang),
+    ]
+      .map(escapeCsvCell)
+      .join(',')
+  );
+  lines.push('');
+
+  const headers = [
+    isEn ? 'Item Name' : 'আইটেমের নাম',
+    isEn ? 'Category' : 'ক্যাটাগরি',
+    isEn ? 'Estimated Amount (BDT)' : 'সম্ভাব্য (৳)',
+    isEn ? 'Actual Amount (BDT)' : 'আসল (৳)',
+    isEn ? 'Difference (BDT)' : 'পার্থক্য (৳)',
+    isEn ? 'Status' : 'অবস্থা',
+    isEn ? 'Paid Date' : 'পরিশোধের তারিখ',
+    isEn ? 'Account' : 'অ্যাকাউন্ট',
+    ...(includeNotes ? [isEn ? 'Note' : 'নোট'] : []),
+  ];
+  lines.push(headers.map(escapeCsvCell).join(','));
+
+  for (const it of items) {
+    const act = it.completed ? it.actualAmount ?? it.estimatedAmount : '';
+    const diff = it.completed
+      ? Math.round((it.estimatedAmount - (it.actualAmount ?? it.estimatedAmount)) * 100) / 100
+      : '';
+    const st = it.completed ? (isEn ? 'Done' : 'হয়েছে') : isEn ? 'Pending' : 'বাকি';
+    const row: (string | number)[] = [
+      it.name,
+      getCategoryLabel(it.category, lang, data.customCategories),
+      it.estimatedAmount,
+      act,
+      diff,
+      st,
+      it.paidDate || '',
+      it.paidAccount ? getAccountLabel(it.paidAccount, lang) : '',
+      ...(includeNotes ? [it.note || ''] : []),
+    ];
+    lines.push(row.map(escapeCsvCell).join(','));
+  }
+
+  return `\uFEFF${lines.join('\r\n')}`;
+}
+
+export async function exportEstimatedCsv(
+  data: HisabData,
+  opts: EstimatedReportFilterOptions
+): Promise<'downloaded' | 'shared' | 'copied' | 'failed'> {
+  const csv = buildEstimatedCsvContent(data, opts);
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  return downloadFile(blob, `hisab-estimated-${opts.monthKey}.csv`, csv);
+}
+
 export async function exportMonthSummaryImage(
   data: HisabData,
   monthKey: string
@@ -498,7 +588,6 @@ export async function exportMonthSummaryImage(
   const lang: Language = data.settings.language;
   const isEn = lang === 'en';
   const summary = computeMonthSummary(data, monthKey);
-
   const W = 1080;
   const H = 1080;
   const canvas = document.createElement('canvas');
@@ -508,7 +597,6 @@ export async function exportMonthSummaryImage(
   if (!ctx) return 'failed';
 
   const fontFamily = '"Noto Sans Bengali", system-ui, sans-serif';
-
   ctx.fillStyle = '#F6F7F5';
   ctx.fillRect(0, 0, W, H);
 
@@ -535,9 +623,11 @@ export async function exportMonthSummaryImage(
     ctx.strokeStyle = '#E2E8F0';
     ctx.lineWidth = 2;
     ctx.strokeRect(x, y, w, h);
+
     ctx.fillStyle = '#64748B';
     ctx.font = `600 24px ${fontFamily}`;
     ctx.fillText(label, x + 28, y + 48);
+
     ctx.fillStyle = accent;
     ctx.font = `700 40px ${fontFamily}`;
     ctx.fillText(val, x + 28, y + 106);
@@ -569,6 +659,7 @@ export async function exportMonthSummaryImage(
   summary.topCategories.forEach((cat, idx) => {
     ctx.fillStyle = getCategoryColor(cat.categoryId, data.customCategories);
     ctx.fillRect(92, ry - 20, 18, 18);
+
     ctx.fillStyle = '#1E293B';
     ctx.font = `600 26px ${fontFamily}`;
     ctx.fillText(

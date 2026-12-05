@@ -100,6 +100,7 @@ export default function App() {
   const [pdfReportState, setPdfReportState] = useState<{
     open: boolean;
     kind: PdfReportKind;
+    monthKey?: string;
   }>({ open: false, kind: 'monthly' });
 
   const [toast, setToast] = useState<{ msg: string; onUndo?: () => void } | null>(null);
@@ -3724,6 +3725,9 @@ export default function App() {
               onMoveEstimatedToNextMonth={handleMoveEstimatedToNextMonth}
               onCopyEstimatedFromMonth={handleCopyEstimatedFromMonth}
               onCreateCustomCategory={handleCreateCustomCategory}
+              onOpenPdfReport={(mk) =>
+                setPdfReportState({ open: true, kind: 'estimated', monthKey: mk })
+              }
             />
           )}
 
@@ -3890,9 +3894,11 @@ export default function App() {
       <PdfReportModal
         isOpen={pdfReportState.open}
         initialKind={pdfReportState.kind}
-        initialMonth={selectedMonth}
+        initialMonth={pdfReportState.monthKey || selectedMonth}
         data={data}
-        onClose={() => setPdfReportState((prev) => ({ ...prev, open: false }))}
+        onClose={() =>
+          setPdfReportState((prev) => ({ ...prev, open: false, monthKey: undefined }))
+        }
         onNotify={notify}
       />
 

@@ -150,10 +150,55 @@ export interface BazarReportPayload {
   trips: CompactBazarTrip[];
 }
 
+export interface CompactEstimatedReportRow {
+  name: string;
+  c: string; // normalized category id
+  est: number;
+  act?: number;
+  done: boolean;
+  d?: string; // paid date
+  acc?: CashAccountId; // paid account
+  n?: string; // note
+}
+
+export interface EstimatedReportPayload {
+  v: 1;
+  k: 'estimated';
+  l: Language;
+  t: string;
+  p: string; // period label (month name)
+  g: string; // generated today ISO
+  c: boolean; // include charts
+  n: boolean; // include notes
+  cf: string; // category filter
+  status: 'all' | 'pending' | 'completed';
+  m: string; // monthKey YYYY-MM
+  budget: number;
+  catBudgets?: Record<string, number>;
+  summary?: {
+    est: number;
+    act: number;
+    doneEst: number;
+    pendingEst: number;
+    done: number;
+    total: number;
+    isFuture?: boolean;
+  };
+  prevMonth?: {
+    m?: string;
+    est: number;
+    act: number;
+  };
+  cats: Record<string, CompactResolvedCategory>;
+  rows: CompactEstimatedReportRow[];
+  part?: CompactPartInfo;
+}
+
 export type CompactReportPayload =
   | DailyReportPayload
   | MonthlyReportPayload
-  | BazarReportPayload;
+  | BazarReportPayload
+  | EstimatedReportPayload;
 
 function uint8ToBase64Url(bytes: Uint8Array): string {
   let binary = '';
@@ -246,6 +291,14 @@ function isValidPayload(obj: unknown): obj is CompactReportPayload {
   }
   if (rec.k === 'bazar') {
     return Array.isArray(rec.trips) && typeof rec.l1 === 'object' && rec.l1 !== null;
+  }
+  if (rec.k === 'estimated') {
+    return (
+      Array.isArray(rec.rows) &&
+      typeof rec.m === 'string' &&
+      typeof rec.cats === 'object' &&
+      rec.cats !== null
+    );
   }
   return false;
 }

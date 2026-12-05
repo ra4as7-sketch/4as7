@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  FileText,
   Pencil,
   Plus,
   Trash2,
@@ -64,6 +65,7 @@ interface EstimatedUpcomingSectionProps {
     nameEn: string;
     groupId: CategoryGroupId;
   }) => string;
+  onOpenPdfReport?: (monthKey: string) => void;
 }
 
 export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> = ({
@@ -74,6 +76,7 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
   onMoveEstimatedToNextMonth,
   onCopyEstimatedFromMonth,
   onCreateCustomCategory,
+  onOpenPdfReport,
 }) => {
   const lang = data.settings.language;
   const isEn = lang === 'en';
@@ -447,14 +450,24 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={openAddModal}
-            className="min-h-[42px] px-3.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-xs sm:text-sm font-semibold text-white flex items-center gap-1.5 whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-4 h-4" />
-            <span>{isEn ? 'Add Estimated' : 'নতুন সম্ভাব্য খরচ'}</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onOpenPdfReport?.(selectedMonth)}
+              className="min-h-[42px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F14] text-xs sm:text-sm font-semibold text-teal-700 dark:text-teal-400 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <FileText className="w-4 h-4" />
+              <span>{isEn ? 'PDF Report' : 'PDF রিপোর্ট'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={openAddModal}
+              className="min-h-[42px] px-3.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-xs sm:text-sm font-semibold text-white flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-4 h-4" />
+              <span>{isEn ? 'Add Estimated' : 'নতুন সম্ভাব্য খরচ'}</span>
+            </button>
+          </div>
         </div>
 
         {isFutureMonth && (
