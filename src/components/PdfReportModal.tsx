@@ -33,6 +33,7 @@ import { CATEGORY_GROUPS, getAllCategories } from '../utils/categories';
 import {
   exportBazarCsv,
   exportDailyCsv,
+  exportEstimatedCsv,
   exportMonthlyCsv,
 } from '../utils/exports';
 import { isNativeCapacitor } from '../utils/notifications';
@@ -43,6 +44,7 @@ import {
   cleanupPrintRoot,
   DailyPdfOptions,
   downloadStandaloneReportHtml,
+  EstimatedPdfOptions,
   MonthlyPdfOptions,
   PdfReportKind,
   PdfReportOptions,
@@ -129,6 +131,10 @@ export const PdfReportModal: React.FC<PdfReportModalProps> = ({
   const [bazarMonthKey, setBazarMonthKey] = useState(initialMonth || currentMonth);
   const [bazarCatFilter, setBazarCatFilter] = useState('all');
 
+  // Estimated options
+  const [estimatedMonthKey, setEstimatedMonthKey] = useState(initialMonth || currentMonth);
+  const [estimatedStatus, setEstimatedStatus] = useState<'all' | 'pending' | 'completed'>('all');
+
   // Preview & link state
   const [previewReport, setPreviewReport] = useState<BuiltHtmlReport | null>(null);
   const [reportParts, setReportParts] = useState<ReportLinkPart[]>([]);
@@ -154,6 +160,8 @@ export const PdfReportModal: React.FC<PdfReportModalProps> = ({
     setReportLang(data.settings.language);
     setMonthlyKey(initialMonth || currentMonth);
     setBazarMonthKey(initialMonth || currentMonth);
+    setEstimatedMonthKey(initialMonth || currentMonth);
+    setEstimatedStatus('all');
     setBazarTripId(sortedTrips[0]?.id || '');
     setBazarMode(sortedTrips.length > 0 && initialKind === 'bazar' ? 'trip' : 'month');
     setPreviewReport(null);
@@ -215,6 +223,17 @@ export const PdfReportModal: React.FC<PdfReportModalProps> = ({
         includeCharts,
         includeNotes,
         categoryFilter: expenseCategoryFilter,
+      };
+      return opts;
+    }
+    if (kind === 'estimated') {
+      const opts: EstimatedPdfOptions = {
+        monthKey: estimatedMonthKey,
+        lang: reportLang,
+        includeCharts,
+        includeNotes,
+        categoryFilter: expenseCategoryFilter,
+        status: estimatedStatus,
       };
       return opts;
     }
@@ -370,6 +389,14 @@ export const PdfReportModal: React.FC<PdfReportModalProps> = ({
         includeNotes,
         categoryFilter: expenseCategoryFilter,
       });
+    } else if (kind === 'estimated') {
+      res = await exportEstimatedCsv(data, {
+        monthKey: estimatedMonthKey,
+        lang: reportLang,
+        includeNotes,
+        categoryFilter: expenseCategoryFilter,
+        status: estimatedStatus,
+      });
     } else {
       res = await exportBazarCsv(data, {
         mode: bazarMode,
@@ -450,12 +477,13 @@ export const PdfReportModal: React.FC<PdfReportModalProps> = ({
         {/* Report Type Switcher */}
         {!previewReport && (
           <div className="px-4 pt-3 shrink-0">
-            <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800">
               {(
                 [
                   { id: 'daily', bn: 'দৈনিক খরচ', en: 'Daily' },
                   { id: 'monthly', bn: 'মাসিক খরচ', en: 'Monthly' },
                   { id: 'bazar', bn: 'বাজারের খরচ', en: 'Bazar' },
+                  { id: 'estimated', bn: 'সম্ভাব্য খরচ', en: 'Estimated' },
                 ] as const
               ).map((tab) => (
                 <button
@@ -487,7 +515,7 @@ export const PdfReportModal: React.FC<PdfReportModalProps> = ({
                 <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800 dark:text-slate-200">
                   <Calendar className="w-4 h-4 text-teal-700 dark:text-teal-400" />
                   <span>
-                    {kind === 'monthly'
+                    {kind === 'monthly' || kind === 'estimated'
                       ? isUiEn
                         ? 'Select Month'
                         : 'মাস বেছে নিন'
@@ -765,6 +793,101 @@ export const PdfReportModal: React.FC<PdfReportModalProps> = ({
                         </div>
                       </div>
                     )}
+                  </div>
+                )}
+
+                {/* Estimated Expenses Period & Status Controls */}
+                {kind === 'estimated' && (
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEstimatedMonthKey(currentMonth);
+                          setNoDataMessage(null);
+                        }}
+                        className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold border ${
+                          estimatedMonthKey === currentMonth
+                            ? 'bg-teal-700 text-white border-teal-700'
+                            : 'bg-white dark:bg-[#131A22] border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        {isUiEn ? 'This Month' : 'চলতি মাস'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEstimatedMonthKey(getNextMonthKey(currentMonth));
+                          setNoDataMessage(null);
+                        }}
+                        className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold border ${
+                          estimatedMonthKey === getNextMonthKey(currentMonth)
+                            ? 'bg-teal-700 text-white border-teal-700'
+                            : 'bg-white dark:bg-[#131A22] border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        {isUiEn ? 'Next Month' : 'আগামী মাস'}
+                      </button>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-700 rounded-xl p-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEstimatedMonthKey(getPrevMonthKey(estimatedMonthKey));
+                          setNoDataMessage(null);
+                        }}
+                        aria-label={isUiEn ? 'Previous month' : 'আগের মাস'}
+                        className="min-h-[40px] min-w-[40px] rounded-lg flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-800"
+                      >
+                        <ChevronLeft className="w-4 h-4" />
+                      </button>
+                      <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                        {formatBengaliMonthYear(estimatedMonthKey, uiLang)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEstimatedMonthKey(getNextMonthKey(estimatedMonthKey));
+                          setNoDataMessage(null);
+                        }}
+                        aria-label={isUiEn ? 'Next month' : 'পরের মাস'}
+                        className="min-h-[40px] min-w-[40px] rounded-lg flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-800"
+                      >
+                        <ChevronRight className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-semibold text-slate-500">
+                        {isUiEn ? 'Items to Include' : 'কোন আইটেম দেখাবেন'}
+                      </label>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {(
+                          [
+                            { id: 'all', bn: 'সব আইটেম', en: 'All Items' },
+                            { id: 'pending', bn: 'শুধু বাকি আইটেম', en: 'Pending Only' },
+                            { id: 'completed', bn: 'শুধু হয়ে যাওয়া', en: 'Done Only' },
+                          ] as const
+                        ).map((st) => (
+                          <button
+                            key={st.id}
+                            type="button"
+                            onClick={() => {
+                              setEstimatedStatus(st.id);
+                              setNoDataMessage(null);
+                            }}
+                            className={`min-h-[38px] px-1.5 rounded-lg text-[11px] font-semibold border ${
+                              estimatedStatus === st.id
+                                ? 'bg-teal-700 text-white border-teal-700'
+                                : 'bg-white dark:bg-[#131A22] border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                            }`}
+                          >
+                            {isUiEn ? st.en : st.bn}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   </div>
                 )}
               </section>
