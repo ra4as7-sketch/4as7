@@ -1175,11 +1175,11 @@ export const PdfReportModal: React.FC<PdfReportModalProps> = ({
                 <p className="text-[11px] font-semibold text-teal-800 dark:text-teal-300">
                   {isNative
                     ? isUiEn
-                      ? 'Chrome will open — save each part as PDF from there.'
-                      : 'Chrome খুলবে, সেখান থেকে প্রতিটি অংশ PDF সেভ করুন।'
+                      ? 'Chrome will open — save each part as PNG image or PDF from there.'
+                      : 'Chrome খুলবে, সেখান থেকে প্রতিটি অংশ ছবি (PNG) বা PDF সেভ করুন।'
                     : isUiEn
-                      ? 'Open each part in a new tab and choose Save as PDF.'
-                      : 'প্রতিটি অংশ নতুন ট্যাবে খুলে PDF সেভ করুন।'}
+                      ? 'Open each part in a new tab to save as PNG image or PDF.'
+                      : 'প্রতিটি অংশ নতুন ট্যাবে খুলে ছবি (PNG) বা PDF সেভ করুন।'}
                 </p>
                 <button
                   type="button"
@@ -1242,8 +1242,8 @@ export const PdfReportModal: React.FC<PdfReportModalProps> = ({
               </div>
               <p className="text-[11px] font-semibold text-center text-teal-800 dark:text-teal-300">
                 {isUiEn
-                  ? 'Chrome will open — save the PDF from there.'
-                  : 'Chrome খুলবে, সেখান থেকে PDF সেভ করুন।'}
+                  ? 'Chrome will open — save as PNG image or PDF from there.'
+                  : 'Chrome খুলবে, সেখান থেকে ছবি (PNG) বা PDF সেভ করুন।'}
               </p>
             </>
           ) : (
