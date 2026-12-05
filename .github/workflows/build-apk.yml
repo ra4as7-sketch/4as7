@@ -35,7 +35,7 @@ jobs:
 
       - name: Generate Capacitor Android project and sync assets
         run: |
-          npm install --legacy-peer-deps --no-save --no-audit --no-fund @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/local-notifications@7 @capacitor/filesystem@7 @capacitor/share@7
+          npm install --legacy-peer-deps --no-save --no-audit --no-fund @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/local-notifications@7 @capacitor/filesystem@7 @capacitor/share@7 @capacitor/app-launcher@7 @capacitor/browser@7 @capacitor/clipboard@7
           npx cap add android
           npx cap sync android
           node -e '
@@ -49,6 +49,14 @@ jobs:
             }
             if (!xml.includes("android:windowSoftInputMode")) {
               xml = xml.replace(/<activity\b([^>]*)>/, "<activity$1 android:windowSoftInputMode=\"adjustResize\">");
+            }
+            if (!xml.includes("android.intent.category.BROWSABLE")) {
+              const queriesBlock = `<queries>\n        <intent>\n            <action android:name="android.intent.action.VIEW" />\n            <category android:name="android.intent.category.BROWSABLE" />\n            <data android:scheme="https" />\n        </intent>\n    </queries>\n</manifest>`;
+              if (xml.includes("</queries>")) {
+                xml = xml.replace("</queries>", `<intent><action android:name="android.intent.action.VIEW" /><category android:name="android.intent.category.BROWSABLE" /><data android:scheme="https" /></intent></queries>`);
+              } else {
+                xml = xml.replace("</manifest>", queriesBlock);
+              }
             }
             fs.writeFileSync(p, xml);
           '

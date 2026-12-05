@@ -1,7 +1,7 @@
+import { REPORT_MAX_URL_LENGTH } from '../config/reportViewer';
 import {
   AccountId,
   BazarFinishedTrip,
-  ExpenseEntry,
   HisabData,
   Language,
 } from '../types';
@@ -38,6 +38,18 @@ import {
   downloadFile,
   matchesExpenseCategoryFilter,
 } from './exports';
+import {
+  BazarReportPayload,
+  CompactBazarItem,
+  CompactBazarTrip,
+  CompactEstimatedItem,
+  CompactExpenseRow,
+  CompactReportPayload,
+  CompactResolvedCategory,
+  compressPayloadToBase64Url,
+  DailyReportPayload,
+  MonthlyReportPayload,
+} from './reportPayload';
 
 export type PdfReportKind = 'daily' | 'monthly' | 'bazar';
 
@@ -84,6 +96,21 @@ export interface BuiltHtmlReport {
   lang: Language;
 }
 
+export interface ReportLinkPart {
+  index: number;
+  total: number;
+  label: string;
+  url: string;
+  charLength: number;
+}
+
+export interface BuiltReportLinksResult {
+  hasData: boolean;
+  report: BuiltHtmlReport;
+  parts: ReportLinkPart[];
+  wasSplit: boolean;
+}
+
 const CHART_PALETTE = [
   '#0F766E',
   '#0284C7',
@@ -96,6 +123,8 @@ const CHART_PALETTE = [
   '#DB2777',
   '#475569',
 ];
+
+const SAFE_URL_LIMIT = Math.min(REPORT_MAX_URL_LENGTH, 195_000);
 
 function escapeHtml(raw: string): string {
   return String(raw ?? '')
@@ -128,6 +157,23 @@ function formatCountUnit(
     return `${numStr} ${count === 1 ? singularEn : pluralEn}`;
   }
   return bnCounterSuffix ? `${numStr}${bnCounterSuffix} ${unitBn}` : `${numStr} ${unitBn}`;
+}
+
+function resolveCatMapLabel(
+  cid: string,
+  lang: Language,
+  cats: Record<string, CompactResolvedCategory>
+): string {
+  const entry = cats[cid];
+  if (entry) return lang === 'en' ? entry.en : entry.bn;
+  return getCategoryLabel(cid, lang, []);
+}
+
+function resolveCatMapColor(
+  cid: string,
+  cats: Record<string, CompactResolvedCategory>
+): string {
+  return cats[cid]?.color || getCategoryColor(cid, []);
 }
 
 function renderPieChartSvg(
@@ -330,11 +376,32 @@ function renderCategoryBreakdownHtml(
   `;
 }
 
-function buildDailyReportHtml(
+/* ============================================================================
+   COMPACT PAYLOAD BUILDERS (HisabData -> CompactReportPayload)
+   ============================================================================ */
+
+function buildCategoryDictionary(
+  categoryIds: string[],
+  customCategories: HisabData['customCategories']
+): Record<string, CompactResolvedCategory> {
+  const map: Record<string, CompactResolvedCategory> = {};
+  for (const rawCid of categoryIds) {
+    const cid = normalizeCategoryId(rawCid);
+    if (!map[cid]) {
+      map[cid] = {
+        bn: getCategoryLabel(cid, 'bn', customCategories),
+        en: getCategoryLabel(cid, 'en', customCategories),
+        color: getCategoryColor(cid, customCategories),
+      };
+    }
+  }
+  return map;
+}
+
+function buildDailyPayload(
   data: HisabData,
-  opts: DailyPdfOptions,
-  generatedLabel: string
-): BuiltHtmlReport {
+  opts: DailyPdfOptions
+): DailyReportPayload | null {
   const lang = opts.lang;
   const isEn = lang === 'en';
   const from =
@@ -359,22 +426,361 @@ function buildDailyReportHtml(
     )
     .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt);
 
+  if (filtered.length === 0) return null;
+
   const title = isEn ? 'Daily Expense Report' : 'দৈনিক খরচের রিপোর্ট';
   const periodLabel =
     from === to
       ? formatBengaliDate(from, false, lang)
       : `${formatBengaliDate(from, false, lang)} — ${formatBengaliDate(to, false, lang)}`;
-  const docTitle = sanitizeFileSlug(
-    isEn ? `Hisab-Daily-Expenses-${from}${from === to ? '' : `-to-${to}`}` : `হিসাব-দৈনিক-খরচ-${periodLabel}`
-  );
-  const filenameBase = from === to ? `hisab-daily-${from}` : `hisab-daily-${from}_to_${to}`;
-  const csvFallback = buildDailyCsvContent(data, opts);
 
-  if (filtered.length === 0) {
+  const rows: CompactExpenseRow[] = filtered.map((e) => ({
+    d: e.date,
+    ts: e.createdAt,
+    c: normalizeCategoryId(e.category),
+    ...(opts.includeNotes && e.note ? { n: e.note } : {}),
+    a: e.account || 'cash',
+    amt: e.amount,
+  }));
+
+  const cats = buildCategoryDictionary(
+    rows.map((r) => r.c),
+    data.customCategories
+  );
+
+  return {
+    v: 1,
+    k: 'daily',
+    l: lang,
+    t: title,
+    p: periodLabel,
+    g: getTodayISO(),
+    c: opts.includeCharts,
+    n: opts.includeNotes,
+    cf: opts.categoryFilter,
+    mode: opts.mode,
+    from,
+    to,
+    cats,
+    rows,
+  };
+}
+
+function buildMonthlyPayload(
+  data: HisabData,
+  opts: MonthlyPdfOptions
+): MonthlyReportPayload | null {
+  const lang = opts.lang;
+  const isEn = lang === 'en';
+  const monthKey = opts.monthKey;
+  const summary = computeMonthSummary(data, monthKey);
+  const budgetProg = computeMonthBudgetProgress(data, monthKey);
+
+  const monthExpenses = data.expenses
+    .filter(
+      (e) =>
+        getMonthKeyFromDate(e.date) === monthKey &&
+        matchesExpenseCategoryFilter(e.category, opts.categoryFilter, data.customCategories)
+    )
+    .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt);
+
+  const monthIncomes = data.incomes.filter(
+    (i) => i.monthKey === monthKey || getMonthKeyFromDate(i.date) === monthKey
+  );
+
+  const monthEstItems = (data.estimatedExpenses || [])
+    .filter(
+      (item) =>
+        item.monthKey === monthKey &&
+        matchesExpenseCategoryFilter(item.category, opts.categoryFilter, data.customCategories)
+    )
+    .sort((a, b) => Number(a.completed) - Number(b.completed) || a.createdAt - b.createdAt);
+
+  const hasAny =
+    monthExpenses.length > 0 ||
+    monthIncomes.length > 0 ||
+    monthEstItems.length > 0 ||
+    budgetProg.budget > 0;
+
+  if (!hasAny) return null;
+
+  const title = isEn ? 'Monthly Expense Report' : 'মাসিক খরচের রিপোর্ট';
+  const periodLabel = formatBengaliMonthYear(monthKey, lang);
+
+  const rows: CompactExpenseRow[] = monthExpenses.map((e) => ({
+    d: e.date,
+    ts: e.createdAt,
+    c: normalizeCategoryId(e.category),
+    ...(opts.includeNotes && e.note ? { n: e.note } : {}),
+    a: e.account || 'cash',
+    amt: e.amount,
+  }));
+
+  const estItems: CompactEstimatedItem[] = monthEstItems.map((it) => ({
+    name: it.name,
+    c: normalizeCategoryId(it.category),
+    est: it.estimatedAmount,
+    ...(it.completed ? { act: it.actualAmount ?? it.estimatedAmount } : {}),
+    done: Boolean(it.completed),
+  }));
+
+  const cats = buildCategoryDictionary(
+    [...rows.map((r) => r.c), ...estItems.map((e) => e.c)],
+    data.customCategories
+  );
+
+  return {
+    v: 1,
+    k: 'monthly',
+    l: lang,
+    t: title,
+    p: periodLabel,
+    g: getTodayISO(),
+    c: opts.includeCharts,
+    n: opts.includeNotes,
+    cf: opts.categoryFilter,
+    m: monthKey,
+    summary: {
+      inc: summary.totalIncome,
+      exp: summary.totalExpense,
+      netChg: summary.netBalanceChange,
+      sav: summary.netSavings,
+      noSpend: summary.noSpendDaysCount,
+    },
+    budget: {
+      b: budgetProg.budget,
+      est: budgetProg.estimatedTotal,
+      act: budgetProg.actualSpent,
+      rem: budgetProg.remainingBudget,
+      over: budgetProg.actualOverBudget,
+      aPct: budgetProg.actualPercent,
+      ePct: budgetProg.estimatedPercent,
+      allExp: budgetProg.countAllExpenses,
+    },
+    estItems,
+    cats,
+    rows,
+  };
+}
+
+function toCompactBazarTrip(
+  data: HisabData,
+  trip: BazarFinishedTrip,
+  items: BazarFinishedTrip['items'],
+  opts: BazarPdfOptions
+): CompactBazarTrip {
+  const isHome =
+    (trip.sourceType || (trip.linkedExpenseIds.length === 0 ? 'home_budget' : 'own_money')) ===
+    'home_budget';
+  const linkedDebt = trip.linkedDebtTxId
+    ? data.debtTransactions.find((d) => d.id === trip.linkedDebtTxId)
+    : undefined;
+  const debtSummary = linkedDebt ? getBazarExtraDebtSummary(linkedDebt) : null;
+
+  const extraAmt = trip.extraAmount || debtSummary?.totalExtra || 0;
+  const compactItems: CompactBazarItem[] = items.map((it) => {
+    const qty = it.actualQty ?? it.plannedQty;
+    const unit = it.actualUnit || it.unit;
+    const amt = it.actualTotalPrice ?? it.estimatedPrice ?? 0;
+    const rate =
+      it.pricePerUnit ?? (qty > 0 ? Math.round((amt / qty) * 100) / 100 : amt);
+    const titleName = opts.lang === 'en' ? it.nameEn || it.name : it.nameBn || it.name;
+    return {
+      name: titleName,
+      ...(it.varietyNote ? { var: it.varietyNote } : {}),
+      l1: it.l1Id,
+      qty,
+      unit,
+      rate,
+      amt,
+      ...(it.shopName?.trim() ? { shop: it.shopName.trim() } : {}),
+      ...(opts.includeNotes && it.note ? { n: it.note } : {}),
+    };
+  });
+
+  const resolutions = [...(linkedDebt?.bazarResolutions || [])]
+    .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt)
+    .map((r) => ({
+      k: r.kind,
+      d: r.date,
+      ts: r.createdAt,
+      amt: r.amount,
+      ...(r.account ? { acc: r.account } : {}),
+      ...(opts.includeNotes && r.note ? { n: r.note } : {}),
+    }));
+
+  return {
+    id: trip.id,
+    d: trip.date,
+    ts: trip.createdAt,
+    src: isHome ? 'home_budget' : 'own_money',
+    ...(trip.fromWhom ? { fw: trip.fromWhom } : {}),
+    ...(trip.account ? { acc: trip.account } : {}),
+    b: trip.budget || 0,
+    tot: trip.totalSpent,
+    ...(trip.leftoverReturnedAmount ? { lRet: trip.leftoverReturnedAmount } : {}),
+    ...(trip.leftoverKeptAmount ? { lKept: trip.leftoverKeptAmount } : {}),
+    ...(trip.returnAccount ? { retAcc: trip.returnAccount } : {}),
+    ...(extraAmt > 0 ? { exAmt: extraAmt } : {}),
+    ...(trip.extraPaidAccount ? { exAcc: trip.extraPaidAccount } : {}),
+    ...(opts.includeNotes && trip.note ? { n: trip.note } : {}),
+    ...(debtSummary
+      ? {
+          debt: {
+            tot: debtSummary.totalExtra,
+            rec: debtSummary.received,
+            wo: debtSummary.writtenOff,
+            rem: debtSummary.remaining,
+            st: debtSummary.status,
+            ...(linkedDebt?.account ? { acc: linkedDebt.account } : {}),
+            res: resolutions,
+          },
+        }
+      : {}),
+    items: compactItems,
+  };
+}
+
+function buildBazarPayload(
+  data: HisabData,
+  opts: BazarPdfOptions
+): BazarReportPayload | null {
+  const lang = opts.lang;
+  const isEn = lang === 'en';
+  const catalog: ResolvedBazarCatalog = resolveBazarCatalog(data.bazarCustomNodes);
+  const history = [...(data.bazarHistory || [])].sort(
+    (a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt
+  );
+
+  const selectedTrips = history.filter((t) => {
+    if (opts.mode === 'trip') return opts.tripId ? t.id === opts.tripId : false;
+    if (opts.mode === 'month') {
+      return opts.monthKey ? getMonthKeyFromDate(t.date) === opts.monthKey : true;
+    }
+    const f = opts.fromDate || '0000-00-00';
+    const to = opts.toDate || '9999-12-31';
+    const lo = f <= to ? f : to;
+    const hi = f <= to ? to : f;
+    return t.date >= lo && t.date <= hi;
+  });
+
+  const filteredByTrip = selectedTrips
+    .map((trip) => ({
+      trip,
+      items: trip.items.filter(
+        (it) => !opts.categoryFilter || opts.categoryFilter === 'all' || it.l1Id === opts.categoryFilter
+      ),
+    }))
+    .filter((entry) => entry.items.length > 0);
+
+  if (filteredByTrip.length === 0) return null;
+
+  const title = isEn ? 'Bazar Expense Report' : 'বাজার খরচের রিপোর্ট';
+  let periodLabel = isEn ? 'All Bazar Trips' : 'সব বাজার ট্রিপ';
+  if (opts.mode === 'trip' && selectedTrips[0]) {
+    periodLabel = `${formatBengaliDate(selectedTrips[0].date, false, lang)}${
+      selectedTrips[0].fromWhom ? ` · ${selectedTrips[0].fromWhom}` : ''
+    }`;
+  } else if (opts.mode === 'month' && opts.monthKey) {
+    periodLabel = formatBengaliMonthYear(opts.monthKey, lang);
+  } else if (opts.mode === 'range' && opts.fromDate && opts.toDate) {
+    periodLabel = `${formatBengaliDate(opts.fromDate, false, lang)} — ${formatBengaliDate(
+      opts.toDate,
+      false,
+      lang
+    )}`;
+  }
+
+  const refMonthKey =
+    opts.mode === 'month' && opts.monthKey
+      ? opts.monthKey
+      : getMonthKeyFromDate(filteredByTrip[0].trip.date);
+  const monthlyBazarTotal = history
+    .filter((t) => getMonthKeyFromDate(t.date) === refMonthKey)
+    .reduce((s, t) => s + t.totalSpent, 0);
+
+  const l1Dict: Record<string, { bn: string; en: string }> = {};
+  for (const { items } of filteredByTrip) {
+    for (const it of items) {
+      if (!l1Dict[it.l1Id]) {
+        const node = catalog.l1Map.get(it.l1Id);
+        l1Dict[it.l1Id] = {
+          bn: node ? getBazarNodeName(node, 'bn') : it.l1Id,
+          en: node ? getBazarNodeName(node, 'en') : it.l1Id,
+        };
+      }
+    }
+  }
+
+  const trips = filteredByTrip.map(({ trip, items }) =>
+    toCompactBazarTrip(data, trip, items, opts)
+  );
+
+  return {
+    v: 1,
+    k: 'bazar',
+    l: lang,
+    t: title,
+    p: periodLabel,
+    g: getTodayISO(),
+    c: opts.includeCharts,
+    n: opts.includeNotes,
+    cf: opts.categoryFilter,
+    bMode: opts.mode,
+    ...(opts.fromDate ? { from: opts.fromDate } : {}),
+    ...(opts.toDate ? { to: opts.toDate } : {}),
+    ...(opts.monthKey ? { m: opts.monthKey } : {}),
+    monthTotal: monthlyBazarTotal,
+    l1: l1Dict,
+    trips,
+  };
+}
+
+export function buildCompactReportPayload(
+  data: HisabData,
+  kind: PdfReportKind,
+  options: PdfReportOptions
+): CompactReportPayload | null {
+  if (kind === 'daily') return buildDailyPayload(data, options as DailyPdfOptions);
+  if (kind === 'monthly') return buildMonthlyPayload(data, options as MonthlyPdfOptions);
+  return buildBazarPayload(data, options as BazarPdfOptions);
+}
+
+/* ============================================================================
+   PAYLOAD RENDERERS (CompactReportPayload -> BuiltHtmlReport)
+   Shared identically by both in-app A4 preview/print and standalone report.html
+   ============================================================================ */
+
+function renderDailyFromPayload(
+  payload: DailyReportPayload,
+  csvFallback = ''
+): BuiltHtmlReport {
+  const lang = payload.l;
+  const isEn = lang === 'en';
+  const generatedLabel = isEn
+    ? `Generated: ${formatBengaliDate(payload.g, false, 'en')}`
+    : `তৈরির তারিখ: ${formatBengaliDate(payload.g, false, 'bn')}`;
+
+  const partBadge = payload.part
+    ? ` (${isEn ? `Part ${payload.part.i}/${payload.part.n}` : `অংশ ${formatDigits(payload.part.i, lang)}/${formatDigits(payload.part.n, lang)}`})`
+    : '';
+  const effectivePeriod = `${payload.p}${partBadge}`;
+  const docTitle = sanitizeFileSlug(
+    isEn
+      ? `Hisab-Daily-Expenses-${payload.from}${payload.from === payload.to ? '' : `-to-${payload.to}`}${payload.part ? `-part${payload.part.i}` : ''}`
+      : `হিসাব-দৈনিক-খরচ-${effectivePeriod}`
+  );
+  const filenameBase = `${
+    payload.from === payload.to
+      ? `hisab-daily-${payload.from}`
+      : `hisab-daily-${payload.from}_to_${payload.to}`
+  }${payload.part ? `-part${payload.part.i}` : ''}`;
+
+  if (payload.rows.length === 0) {
     return {
       hasData: false,
-      title,
-      periodLabel,
+      title: payload.t,
+      periodLabel: effectivePeriod,
       documentTitle: docTitle,
       filenameBase,
       bodyHtml: '',
@@ -383,24 +789,23 @@ function buildDailyReportHtml(
     };
   }
 
-  const grandTotal = filtered.reduce((s, e) => s + e.amount, 0);
-  const byDay = new Map<string, ExpenseEntry[]>();
+  const grandTotal = payload.rows.reduce((s, e) => s + e.amt, 0);
+  const byDay = new Map<string, CompactExpenseRow[]>();
   const byCat = new Map<string, number>();
 
-  for (const e of filtered) {
-    const arr = byDay.get(e.date) || [];
+  for (const e of payload.rows) {
+    const arr = byDay.get(e.d) || [];
     arr.push(e);
-    byDay.set(e.date, arr);
-    const cid = normalizeCategoryId(e.category);
-    byCat.set(cid, (byCat.get(cid) || 0) + e.amount);
+    byDay.set(e.d, arr);
+    byCat.set(e.c, (byCat.get(e.c) || 0) + e.amt);
   }
 
   const catBreakdown = Array.from(byCat.entries())
     .map(([cid, amt]) => ({
-      label: getCategoryLabel(cid, lang, data.customCategories),
+      label: resolveCatMapLabel(cid, lang, payload.cats),
       amount: amt,
       percent: grandTotal > 0 ? (amt / grandTotal) * 100 : 0,
-      color: getCategoryColor(cid, data.customCategories),
+      color: resolveCatMapColor(cid, payload.cats),
     }))
     .sort((a, b) => b.amount - a.amount);
 
@@ -417,7 +822,7 @@ function buildDailyReportHtml(
     },
     {
       label: isEn ? 'Entries' : 'মোট এন্ট্রি',
-      value: formatDigits(filtered.length, lang),
+      value: formatDigits(payload.rows.length, lang),
       sub:
         activeDays > 1
           ? formatCountUnit(activeDays, 'day', 'days', 'দিন', lang, '')
@@ -437,16 +842,16 @@ function buildDailyReportHtml(
   const catCardHtml = renderCategoryBreakdownHtml(
     isEn ? 'Spending by Category' : 'ক্যাটাগরি অনুযায়ী খরচ',
     catBreakdown,
-    opts.includeCharts,
+    payload.c,
     lang
   );
 
   const daySectionsHtml = Array.from(byDay.entries())
     .map(([dateIso, dayEntries]) => {
-      const daySum = dayEntries.reduce((s, e) => s + e.amount, 0);
+      const daySum = dayEntries.reduce((s, e) => s + e.amt, 0);
       const rowsHtml = dayEntries
         .map((e) => {
-          const dt = new Date(e.createdAt);
+          const dt = new Date(e.ts);
           const hhmm = Number.isFinite(dt.getTime())
             ? `${formatDigits(String(dt.getHours()).padStart(2, '0'), lang)}:${formatDigits(
                 String(dt.getMinutes()).padStart(2, '0'),
@@ -456,16 +861,16 @@ function buildDailyReportHtml(
           return `
             <tr>
               <td style="white-space:nowrap;">${escapeHtml(hhmm)}</td>
-              <td>${escapeHtml(getCategoryLabel(e.category, lang, data.customCategories))}</td>
-              ${opts.includeNotes ? `<td>${escapeHtml(e.note || '—')}</td>` : ''}
-              <td style="white-space:nowrap;">${escapeHtml(getAccountLabel(e.account || 'cash', lang))}</td>
-              <td class="num" style="font-weight:700;">${escapeHtml(formatTaka(e.amount, { lang }))}</td>
+              <td>${escapeHtml(resolveCatMapLabel(e.c, lang, payload.cats))}</td>
+              ${payload.n ? `<td>${escapeHtml(e.n || '—')}</td>` : ''}
+              <td style="white-space:nowrap;">${escapeHtml(getAccountLabel(e.a || 'cash', lang))}</td>
+              <td class="num" style="font-weight:700;">${escapeHtml(formatTaka(e.amt, { lang }))}</td>
             </tr>
           `;
         })
         .join('');
 
-      const colspan = opts.includeNotes ? 4 : 3;
+      const colspan = payload.n ? 4 : 3;
       const entryCountText = formatCountUnit(
         dayEntries.length,
         'entry',
@@ -484,14 +889,14 @@ function buildDailyReportHtml(
           <thead>
             <tr>
               <th style="width:12%;">${escapeHtml(isEn ? 'Time' : 'সময়')}</th>
-              <th style="width:${opts.includeNotes ? '25%' : '42%'};">${escapeHtml(
+              <th style="width:${payload.n ? '25%' : '42%'};">${escapeHtml(
                 isEn ? 'Category' : 'ক্যাটাগরি'
               )}</th>
-              ${opts.includeNotes ? `<th style="width:31%;">${escapeHtml(isEn ? 'Note' : 'নোট')}</th>` : ''}
-              <th style="width:${opts.includeNotes ? '14%' : '22%'};">${escapeHtml(
+              ${payload.n ? `<th style="width:31%;">${escapeHtml(isEn ? 'Note' : 'নোট')}</th>` : ''}
+              <th style="width:${payload.n ? '14%' : '22%'};">${escapeHtml(
                 isEn ? 'Account' : 'অ্যাকাউন্ট'
               )}</th>
-              <th class="num" style="width:${opts.includeNotes ? '18%' : '24%'};">${escapeHtml(
+              <th class="num" style="width:${payload.n ? '18%' : '24%'};">${escapeHtml(
                 isEn ? 'Amount' : 'পরিমাণ'
               )}</th>
             </tr>
@@ -510,7 +915,7 @@ function buildDailyReportHtml(
     })
     .join('');
 
-  const grandCountText = formatCountUnit(filtered.length, 'entry', 'entries', 'এন্ট্রি', lang);
+  const grandCountText = formatCountUnit(payload.rows.length, 'entry', 'entries', 'এন্ট্রি', lang);
   const grandBannerHtml = `
     <div class="report-grand-banner totals">
       <span>${escapeHtml(
@@ -522,7 +927,7 @@ function buildDailyReportHtml(
 
   const bodyHtml = `
     <div class="report-document">
-      ${renderHeaderHtml(title, periodLabel, generatedLabel)}
+      ${renderHeaderHtml(payload.t, effectivePeriod, generatedLabel)}
       ${summaryHtml}
       ${catCardHtml}
       ${daySectionsHtml}
@@ -533,8 +938,8 @@ function buildDailyReportHtml(
 
   return {
     hasData: true,
-    title,
-    periodLabel,
+    title: payload.t,
+    periodLabel: effectivePeriod,
     documentTitle: docTitle,
     filenameBase,
     bodyHtml,
@@ -543,111 +948,83 @@ function buildDailyReportHtml(
   };
 }
 
-function buildMonthlyReportHtml(
-  data: HisabData,
-  opts: MonthlyPdfOptions,
-  generatedLabel: string
+function renderMonthlyFromPayload(
+  payload: MonthlyReportPayload,
+  csvFallback = ''
 ): BuiltHtmlReport {
-  const lang = opts.lang;
+  const lang = payload.l;
   const isEn = lang === 'en';
-  const monthKey = opts.monthKey;
-  const summary = computeMonthSummary(data, monthKey);
-  const budgetProg = computeMonthBudgetProgress(data, monthKey);
+  const generatedLabel = isEn
+    ? `Generated: ${formatBengaliDate(payload.g, false, 'en')}`
+    : `তৈরির তারিখ: ${formatBengaliDate(payload.g, false, 'bn')}`;
 
-  const monthExpenses = data.expenses
-    .filter(
-      (e) =>
-        getMonthKeyFromDate(e.date) === monthKey &&
-        matchesExpenseCategoryFilter(e.category, opts.categoryFilter, data.customCategories)
-    )
-    .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt);
-
-  const monthIncomes = data.incomes
-    .filter((i) => i.monthKey === monthKey || getMonthKeyFromDate(i.date) === monthKey)
-    .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt);
-
-  const monthEstItems = (data.estimatedExpenses || [])
-    .filter(
-      (item) =>
-        item.monthKey === monthKey &&
-        matchesExpenseCategoryFilter(item.category, opts.categoryFilter, data.customCategories)
-    )
-    .sort((a, b) => Number(a.completed) - Number(b.completed) || a.createdAt - b.createdAt);
-
-  const title = isEn ? 'Monthly Expense Report' : 'মাসিক খরচের রিপোর্ট';
-  const periodLabel = formatBengaliMonthYear(monthKey, lang);
+  const partSuffix = payload.part
+    ? ` (${isEn ? `Part ${payload.part.i}/${payload.part.n}: ${payload.part.label}` : `অংশ ${formatDigits(payload.part.i, lang)}/${formatDigits(payload.part.n, lang)}: ${payload.part.label}`})`
+    : '';
+  const effectivePeriod = `${payload.p}${partSuffix}`;
   const docTitle = sanitizeFileSlug(
-    isEn ? `Hisab-Monthly-Report-${periodLabel}` : `হিসাব-মাসিক-খরচ-${periodLabel}`
+    isEn
+      ? `Hisab-Monthly-Report-${payload.p}${payload.part ? `-part${payload.part.i}` : ''}`
+      : `হিসাব-মাসিক-খরচ-${effectivePeriod}`
   );
-  const filenameBase = `hisab-monthly-${monthKey}`;
-  const csvFallback = buildMonthlyCsvContent(data, opts);
+  const filenameBase = `hisab-monthly-${payload.m}${payload.part ? `-part${payload.part.i}` : ''}`;
 
-  const hasAny =
-    monthExpenses.length > 0 ||
-    monthIncomes.length > 0 ||
-    monthEstItems.length > 0 ||
-    budgetProg.budget > 0;
+  const monthExpenses = payload.rows;
+  const monthEstItems = payload.estItems;
+  const budgetProg = payload.budget;
+  const summary = payload.summary;
 
-  if (!hasAny) {
-    return {
-      hasData: false,
-      title,
-      periodLabel,
-      documentTitle: docTitle,
-      filenameBase,
-      bodyHtml: '',
-      csvFallback,
-      lang,
-    };
-  }
-
-  const filteredSpent = monthExpenses.reduce((s, e) => s + e.amount, 0);
-  const balanceChange = summary.netBalanceChange;
+  const filteredSpent = monthExpenses.reduce((s, e) => s + e.amt, 0);
+  const balanceChange = summary.netChg;
 
   const summaryHtml = renderSummaryCardsHtml([
     {
       label: isEn ? 'Total Income' : 'মোট আয়',
-      value: formatTaka(summary.totalIncome, { lang }),
+      value: formatTaka(summary.inc, { lang }),
       color: '#0F766E',
       highlight: true,
     },
     {
       label:
-        opts.categoryFilter && opts.categoryFilter !== 'all'
+        payload.cf && payload.cf !== 'all'
           ? isEn
             ? 'Filtered Expense'
             : 'ফিল্টারকৃত খরচ'
-          : isEn
-            ? 'Total Expense'
-            : 'মোট খরচ',
+          : payload.part
+            ? isEn
+              ? 'Part Expense'
+              : 'এই অংশের খরচ'
+            : isEn
+              ? 'Total Expense'
+              : 'মোট খরচ',
       value: formatTaka(filteredSpent, { lang }),
       sub:
-        opts.categoryFilter && opts.categoryFilter !== 'all'
-          ? `${isEn ? 'Month Total: ' : 'মাসের মোট: '}${formatTaka(summary.totalExpense, { lang })}`
+        (payload.cf && payload.cf !== 'all') || payload.part
+          ? `${isEn ? 'Month Total: ' : 'মাসের মোট: '}${formatTaka(summary.exp, { lang })}`
           : undefined,
     },
     {
       label: isEn ? 'Balance Change' : 'ব্যালেন্স পরিবর্তন',
       value: formatTaka(balanceChange, { showSign: true, lang }),
       color: balanceChange >= 0 ? '#059669' : '#DC2626',
-      sub: `${isEn ? 'Net Savings: ' : 'নিট সঞ্চয়: '}${formatTaka(summary.netSavings, { lang })}`,
+      sub: `${isEn ? 'Net Savings: ' : 'নিট সঞ্চয়: '}${formatTaka(summary.sav, { lang })}`,
     },
     {
       label: isEn ? 'No-Spend Days' : 'খরচ ছাড়া দিন',
-      value: formatDigits(summary.noSpendDaysCount, lang),
+      value: formatDigits(summary.noSpend, lang),
     },
   ]);
 
   let budgetHtml = '';
-  if (budgetProg.budget > 0 || budgetProg.estimatedTotal > 0 || budgetProg.actualSpent > 0) {
+  if (budgetProg.b > 0 || budgetProg.est > 0 || budgetProg.act > 0) {
     const barColor =
-      budgetProg.actualPercent >= 100
+      budgetProg.aPct >= 100
         ? '#DC2626'
-        : budgetProg.actualPercent >= 80
+        : budgetProg.aPct >= 80
           ? '#D97706'
           : '#0F766E';
-    const barW = Math.min(100, Math.max(0, budgetProg.actualPercent)).toFixed(1);
-    const markerLeft = Math.min(98.5, Math.max(1.5, budgetProg.estimatedPercent)).toFixed(1);
+    const barW = Math.min(100, Math.max(0, budgetProg.aPct)).toFixed(1);
+    const markerLeft = Math.min(98.5, Math.max(1.5, budgetProg.ePct)).toFixed(1);
     budgetHtml = `
       <div class="card" style="margin-bottom:14px;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
@@ -655,7 +1032,7 @@ function buildMonthlyReportHtml(
             isEn ? 'Monthly Budget · Estimated vs Actual' : 'মাসিক বাজেট · সম্ভাব্য বনাম আসল'
           )}</span>
           <span style="font-size:11px;font-weight:600;color:#475569;">${escapeHtml(
-            budgetProg.countAllExpenses
+            budgetProg.allExp
               ? isEn
                 ? 'Mode: All daily expenses'
                 : 'হিসাব: সব দৈনিক খরচ'
@@ -667,23 +1044,23 @@ function buildMonthlyReportHtml(
         <div class="report-summary-grid" style="margin-bottom:4px;">
           <div class="card" style="background:#FFFFFF;">
             <div class="report-card-label">${escapeHtml(isEn ? 'Monthly Budget' : 'বাজেট')}</div>
-            <div class="report-card-value">${escapeHtml(formatTaka(budgetProg.budget, { lang }))}</div>
+            <div class="report-card-value">${escapeHtml(formatTaka(budgetProg.b, { lang }))}</div>
           </div>
           <div class="card" style="background:#FFFFFF;">
             <div class="report-card-label">${escapeHtml(isEn ? 'Estimated Total' : 'মোট সম্ভাব্য')}</div>
             <div class="report-card-value" style="color:#D97706;">${escapeHtml(
-              formatTaka(budgetProg.estimatedTotal, { lang })
+              formatTaka(budgetProg.est, { lang })
             )}</div>
           </div>
           <div class="card" style="background:#FFFFFF;">
             <div class="report-card-label">${escapeHtml(isEn ? 'Actual Spent' : 'আসল খরচ')}</div>
             <div class="report-card-value" style="color:${
-              budgetProg.actualOverBudget > 0 ? '#DC2626' : '#0F766E'
-            };">${escapeHtml(formatTaka(budgetProg.actualSpent, { lang }))}</div>
+              budgetProg.over > 0 ? '#DC2626' : '#0F766E'
+            };">${escapeHtml(formatTaka(budgetProg.act, { lang }))}</div>
           </div>
           <div class="card" style="background:#FFFFFF;">
             <div class="report-card-label">${escapeHtml(
-              budgetProg.remainingBudget >= 0
+              budgetProg.rem >= 0
                 ? isEn
                   ? 'Remaining'
                   : 'বাকি বাজেট'
@@ -692,16 +1069,16 @@ function buildMonthlyReportHtml(
                   : 'বাজেট অতিক্রম'
             )}</div>
             <div class="report-card-value" style="color:${
-              budgetProg.remainingBudget >= 0 ? '#059669' : '#DC2626'
-            };">${escapeHtml(formatTaka(Math.abs(budgetProg.remainingBudget), { lang }))}</div>
+              budgetProg.rem >= 0 ? '#059669' : '#DC2626'
+            };">${escapeHtml(formatTaka(Math.abs(budgetProg.rem), { lang }))}</div>
           </div>
         </div>
         ${
-          budgetProg.budget > 0
+          budgetProg.b > 0
             ? `<div class="report-budget-track">
                  <div class="report-budget-fill" style="width:${barW}%;background:${barColor};"></div>
                  ${
-                   budgetProg.estimatedTotal > 0
+                   budgetProg.est > 0
                      ? `<div class="report-budget-marker" style="left:${markerLeft}%;"></div>`
                      : ''
                  }
@@ -718,11 +1095,11 @@ function buildMonthlyReportHtml(
     let actSum = 0;
     const estRowsHtml = monthEstItems
       .map((it) => {
-        estSum += it.estimatedAmount;
-        const act = it.completed ? it.actualAmount ?? it.estimatedAmount : 0;
+        estSum += it.est;
+        const act = it.done ? it.act ?? it.est : 0;
         actSum += act;
-        const diff = it.completed ? it.estimatedAmount - act : 0;
-        const diffHtml = !it.completed
+        const diff = it.done ? it.est - act : 0;
+        const diffHtml = !it.done
           ? '—'
           : diff >= 0
             ? `<span style="color:#059669;font-weight:700;">${escapeHtml(
@@ -734,10 +1111,10 @@ function buildMonthlyReportHtml(
         return `
           <tr>
             <td>${escapeHtml(it.name)}</td>
-            <td>${escapeHtml(getCategoryLabel(it.category, lang, data.customCategories))}</td>
-            <td class="num">${escapeHtml(formatTaka(it.estimatedAmount, { lang }))}</td>
+            <td>${escapeHtml(resolveCatMapLabel(it.c, lang, payload.cats))}</td>
+            <td class="num">${escapeHtml(formatTaka(it.est, { lang }))}</td>
             <td class="num">${escapeHtml(
-              it.completed ? formatTaka(act, { lang }) : isEn ? 'Pending' : 'বাকি'
+              it.done ? formatTaka(act, { lang }) : isEn ? 'Pending' : 'বাকি'
             )}</td>
             <td class="num">${diffHtml}</td>
           </tr>
@@ -749,7 +1126,7 @@ function buildMonthlyReportHtml(
       <h2 class="report-section-heading">
         <span>${escapeHtml(isEn ? 'Estimated vs Actual Items' : 'সম্ভাব্য বনাম আসল খরচের তালিকা')}</span>
         <span class="report-section-sub">${escapeHtml(
-          `${formatDigits(monthEstItems.filter((i) => i.completed).length, lang)}/${formatDigits(
+          `${formatDigits(monthEstItems.filter((i) => i.done).length, lang)}/${formatDigits(
             monthEstItems.length,
             lang
           )} ${isEn ? 'completed' : 'সম্পন্ন'}`
@@ -787,42 +1164,41 @@ function buildMonthlyReportHtml(
   const dayMap = new Map<string, { count: number; total: number }>();
 
   for (const e of monthExpenses) {
-    const cid = normalizeCategoryId(e.category);
-    catMap.set(cid, (catMap.get(cid) || 0) + e.amount);
-    const acc = e.account || 'cash';
-    accMap.set(acc, (accMap.get(acc) || 0) + e.amount);
-    const curD = dayMap.get(e.date) || { count: 0, total: 0 };
+    catMap.set(e.c, (catMap.get(e.c) || 0) + e.amt);
+    const acc = e.a || 'cash';
+    accMap.set(acc, (accMap.get(acc) || 0) + e.amt);
+    const curD = dayMap.get(e.d) || { count: 0, total: 0 };
     curD.count += 1;
-    curD.total += e.amount;
-    dayMap.set(e.date, curD);
+    curD.total += e.amt;
+    dayMap.set(e.d, curD);
   }
 
   const catItems = Array.from(catMap.entries())
     .map(([cid, amount]) => ({
-      label: getCategoryLabel(cid, lang, data.customCategories),
+      label: resolveCatMapLabel(cid, lang, payload.cats),
       amount,
       percent: filteredSpent > 0 ? (amount / filteredSpent) * 100 : 0,
-      color: getCategoryColor(cid, data.customCategories),
+      color: resolveCatMapColor(cid, payload.cats),
     }))
     .sort((a, b) => b.amount - a.amount);
 
   const catSectionHtml = renderCategoryBreakdownHtml(
     isEn ? 'Category Totals' : 'ক্যাটাগরি অনুযায়ী মোট খরচ',
     catItems,
-    opts.includeCharts,
+    payload.c,
     lang
   );
 
-  const days = getDaysInMonth(monthKey);
+  const days = getDaysInMonth(payload.m);
   const dayTotals = Array.from({ length: days }, (_, idx) => ({ day: idx + 1, amount: 0 }));
   for (const e of monthExpenses) {
-    const dNum = Number(e.date.slice(8, 10));
-    if (dNum >= 1 && dNum <= days) dayTotals[dNum - 1].amount += e.amount;
+    const dNum = Number(e.d.slice(8, 10));
+    if (dNum >= 1 && dNum <= days) dayTotals[dNum - 1].amount += e.amt;
   }
 
   let dayWiseHtml = '';
   if (monthExpenses.length > 0) {
-    const barChartCard = opts.includeCharts
+    const barChartCard = payload.c
       ? `<div class="chart">
            <div class="report-chart-title">${escapeHtml(
              isEn ? 'Day-wise Spending Bar Chart' : 'দৈনিক খরচের বার চার্ট'
@@ -922,16 +1298,16 @@ function buildMonthlyReportHtml(
 
   let expenseTableHtml = '';
   if (monthExpenses.length > 0) {
-    const colspan = opts.includeNotes ? 4 : 3;
+    const colspan = payload.n ? 4 : 3;
     const rowsHtml = monthExpenses
       .map(
         (e) => `
       <tr>
-        <td style="white-space:nowrap;">${escapeHtml(formatBengaliDate(e.date, false, lang))}</td>
-        <td>${escapeHtml(getCategoryLabel(e.category, lang, data.customCategories))}</td>
-        ${opts.includeNotes ? `<td>${escapeHtml(e.note || '—')}</td>` : ''}
-        <td style="white-space:nowrap;">${escapeHtml(getAccountLabel(e.account || 'cash', lang))}</td>
-        <td class="num" style="font-weight:700;">${escapeHtml(formatTaka(e.amount, { lang }))}</td>
+        <td style="white-space:nowrap;">${escapeHtml(formatBengaliDate(e.d, false, lang))}</td>
+        <td>${escapeHtml(resolveCatMapLabel(e.c, lang, payload.cats))}</td>
+        ${payload.n ? `<td>${escapeHtml(e.n || '—')}</td>` : ''}
+        <td style="white-space:nowrap;">${escapeHtml(getAccountLabel(e.a || 'cash', lang))}</td>
+        <td class="num" style="font-weight:700;">${escapeHtml(formatTaka(e.amt, { lang }))}</td>
       </tr>
     `
       )
@@ -952,17 +1328,17 @@ function buildMonthlyReportHtml(
       <table>
         <thead>
           <tr>
-            <th style="width:${opts.includeNotes ? '18%' : '24%'};">${escapeHtml(
+            <th style="width:${payload.n ? '18%' : '24%'};">${escapeHtml(
               isEn ? 'Date' : 'তারিখ'
             )}</th>
-            <th style="width:${opts.includeNotes ? '21%' : '36%'};">${escapeHtml(
+            <th style="width:${payload.n ? '21%' : '36%'};">${escapeHtml(
               isEn ? 'Category' : 'ক্যাটাগরি'
             )}</th>
-            ${opts.includeNotes ? `<th style="width:30%;">${escapeHtml(isEn ? 'Note' : 'নোট')}</th>` : ''}
-            <th style="width:${opts.includeNotes ? '14%' : '18%'};">${escapeHtml(
+            ${payload.n ? `<th style="width:30%;">${escapeHtml(isEn ? 'Note' : 'নোট')}</th>` : ''}
+            <th style="width:${payload.n ? '14%' : '18%'};">${escapeHtml(
               isEn ? 'Account' : 'অ্যাকাউন্ট'
             )}</th>
-            <th class="num" style="width:${opts.includeNotes ? '17%' : '22%'};">${escapeHtml(
+            <th class="num" style="width:${payload.n ? '17%' : '22%'};">${escapeHtml(
               isEn ? 'Amount' : 'পরিমাণ'
             )}</th>
           </tr>
@@ -982,7 +1358,7 @@ function buildMonthlyReportHtml(
 
   const bodyHtml = `
     <div class="report-document">
-      ${renderHeaderHtml(title, periodLabel, generatedLabel)}
+      ${renderHeaderHtml(payload.t, effectivePeriod, generatedLabel)}
       ${summaryHtml}
       ${budgetHtml}
       ${estTableHtml}
@@ -996,8 +1372,8 @@ function buildMonthlyReportHtml(
 
   return {
     hasData: true,
-    title,
-    periodLabel,
+    title: payload.t,
+    periodLabel: effectivePeriod,
     documentTitle: docTitle,
     filenameBase,
     bodyHtml,
@@ -1007,7 +1383,7 @@ function buildMonthlyReportHtml(
 }
 
 function getBazarDebtStatusMeta(
-  status: ReturnType<typeof getBazarExtraDebtSummary>['status'],
+  status: 'pending' | 'partial' | 'received' | 'written_off' | 'settled_mixed',
   lang: Language
 ): { text: string; color: string } {
   const isEn = lang === 'en';
@@ -1018,29 +1394,20 @@ function getBazarDebtStatusMeta(
   return { text: isEn ? 'Pending Receivable' : 'পাওনা বাকি', color: '#DC2626' };
 }
 
-function getTripHomeCostStats(data: HisabData, trip: BazarFinishedTrip) {
-  const isHome =
-    (trip.sourceType || (trip.linkedExpenseIds.length === 0 ? 'home_budget' : 'own_money')) ===
-    'home_budget';
-  const linkedDebt = trip.linkedDebtTxId
-    ? data.debtTransactions.find((d) => d.id === trip.linkedDebtTxId)
-    : undefined;
-  const debtSummary = linkedDebt ? getBazarExtraDebtSummary(linkedDebt) : null;
-
-  const extraAmt = trip.extraAmount || debtSummary?.totalExtra || 0;
+function getCompactTripHomeCostStats(trip: CompactBazarTrip) {
+  const isHome = trip.src === 'home_budget';
+  const extraAmt = trip.exAmt || trip.debt?.tot || 0;
   const homeBudgetSpent = isHome
-    ? trip.budget > 0
-      ? Math.min(trip.totalSpent, trip.budget)
-      : Math.max(0, trip.totalSpent - extraAmt)
+    ? trip.b > 0
+      ? Math.min(trip.tot, trip.b)
+      : Math.max(0, trip.tot - extraAmt)
     : 0;
-  const receivedBack = debtSummary ? debtSummary.received : 0;
-  const writtenOff = debtSummary ? debtSummary.writtenOff : 0;
-  const pendingDue = debtSummary ? debtSummary.remaining : 0;
+  const receivedBack = trip.debt ? trip.debt.rec : 0;
+  const writtenOff = trip.debt ? trip.debt.wo : 0;
+  const pendingDue = trip.debt ? trip.debt.rem : 0;
 
   return {
     isHome,
-    linkedDebt,
-    debtSummary,
     extraAmt,
     homeBudgetSpent,
     receivedBack,
@@ -1090,25 +1457,23 @@ function renderMyCostLineHtml(
   return parts.join(' · ');
 }
 
-function renderTripCardAndTableHtml(
-  data: HisabData,
-  trip: BazarFinishedTrip,
-  items: BazarFinishedTrip['items'],
+function renderCompactTripCardAndTableHtml(
+  trip: CompactBazarTrip,
   includeNotes: boolean,
   lang: Language
 ): string {
   const isEn = lang === 'en';
-  const stats = getTripHomeCostStats(data, trip);
+  const stats = getCompactTripHomeCostStats(trip);
   const noShopLabel = isEn ? 'No shop entered' : 'দোকান লেখা নেই';
 
   const sourceLabel = stats.isHome
-    ? `${isEn ? 'Home Budget' : 'বাড়ির বাজেট'}${trip.fromWhom ? ` (${trip.fromWhom})` : ''}`
-    : `${isEn ? 'Own Money' : 'নিজের টাকা'} (${getAccountLabel(trip.account || 'cash', lang)})`;
+    ? `${isEn ? 'Home Budget' : 'বাড়ির বাজেট'}${trip.fw ? ` (${trip.fw})` : ''}`
+    : `${isEn ? 'Own Money' : 'নিজের টাকা'} (${getAccountLabel(trip.acc || 'cash', lang)})`;
 
   const infoParts: string[] = [];
-  if (trip.budget > 0) {
-    infoParts.push(`${isEn ? 'Budget: ' : 'বাজেট: '}${formatTaka(trip.budget, { lang })}`);
-    const diff = trip.budget - trip.totalSpent;
+  if (trip.b > 0) {
+    infoParts.push(`${isEn ? 'Budget: ' : 'বাজেট: '}${formatTaka(trip.b, { lang })}`);
+    const diff = trip.b - trip.tot;
     if (diff > 0) {
       infoParts.push(`${isEn ? 'Leftover: ' : 'বাঁচা টাকা: '}${formatTaka(diff, { lang })}`);
     } else if (diff < 0) {
@@ -1117,27 +1482,20 @@ function renderTripCardAndTableHtml(
       );
     }
   }
-  if ((trip.leftoverReturnedAmount || 0) > 0) {
+  if ((trip.lRet || 0) > 0) {
     infoParts.push(
-      `${isEn ? 'Returned Home: ' : 'বাড়িতে ফেরত: '}${formatTaka(
-        trip.leftoverReturnedAmount || 0,
-        { lang }
-      )}`
+      `${isEn ? 'Returned Home: ' : 'বাড়িতে ফেরত: '}${formatTaka(trip.lRet || 0, { lang })}`
     );
   }
-  if ((trip.leftoverKeptAmount || 0) > 0) {
+  if ((trip.lKept || 0) > 0) {
     infoParts.push(
-      `${isEn ? 'Added to Balance: ' : 'ব্যালেন্সে যোগ: '}${formatTaka(
-        trip.leftoverKeptAmount || 0,
-        { lang }
-      )}`
+      `${isEn ? 'Added to Balance: ' : 'ব্যালেন্সে যোগ: '}${formatTaka(trip.lKept || 0, { lang })}`
     );
   }
 
-  // Group items by shop within the trip
-  const shopGroups = new Map<string, typeof items>();
-  for (const it of items) {
-    const shop = it.shopName?.trim() || noShopLabel;
+  const shopGroups = new Map<string, CompactBazarItem[]>();
+  for (const it of trip.items) {
+    const shop = it.shop?.trim() || noShopLabel;
     const list = shopGroups.get(shop) || [];
     list.push(it);
     shopGroups.set(shop, list);
@@ -1146,41 +1504,35 @@ function renderTripCardAndTableHtml(
   const singleShopNameInTrip =
     shopGroups.size === 1 ? Array.from(shopGroups.keys())[0] : null;
 
-  // Home budget "my cost" line inside trip card
   const homeCostHtml = stats.isHome
     ? `<div class="report-trip-summary-line" style="margin-top:6px;font-size:12px;color:#0F172A;line-height:1.5;">
          ${renderMyCostLineHtml(stats, lang)}
        </div>`
     : '';
 
-  // Extra spending details (which account + chronological list of receive/write-off actions)
   let extraDetailsHtml = '';
-  if (stats.extraAmt > 0 || stats.linkedDebt) {
-    const extraAcc =
-      trip.extraPaidAccount || stats.linkedDebt?.account || trip.account || 'cash';
+  if (stats.extraAmt > 0 || trip.debt) {
+    const extraAcc = trip.exAcc || trip.debt?.acc || trip.acc || 'cash';
     const extraAccName = getAccountLabel(extraAcc, lang);
-    const st = stats.debtSummary
-      ? getBazarDebtStatusMeta(stats.debtSummary.status, lang)
-      : null;
-
-    const resolutions = [...(stats.linkedDebt?.bazarResolutions || [])].sort(
-      (a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt
+    const st = trip.debt ? getBazarDebtStatusMeta(trip.debt.st, lang) : null;
+    const resolutions = [...(trip.debt?.res || [])].sort(
+      (a, b) => a.d.localeCompare(b.d) || a.ts - b.ts
     );
 
     const resolutionLis = resolutions
       .map((r) => {
-        const dStr = formatShortBengaliDate(r.date, lang);
-        const noteSuffix = includeNotes && r.note ? ` — ${r.note}` : '';
-        if (r.kind === 'receive') {
-          const toAcc = getAccountLabel(r.account || 'cash', lang);
+        const dStr = formatShortBengaliDate(r.d, lang);
+        const noteSuffix = includeNotes && r.n ? ` — ${r.n}` : '';
+        if (r.k === 'receive') {
+          const toAcc = getAccountLabel(r.acc || 'cash', lang);
           const line = isEn
-            ? `${dStr}: received ${formatTaka(r.amount, { lang })} → ${toAcc}${noteSuffix}`
-            : `${dStr}: ফেরত আদায় ${formatTaka(r.amount, { lang })} → ${toAcc}${noteSuffix}`;
+            ? `${dStr}: received ${formatTaka(r.amt, { lang })} → ${toAcc}${noteSuffix}`
+            : `${dStr}: ফেরত আদায় ${formatTaka(r.amt, { lang })} → ${toAcc}${noteSuffix}`;
           return `<li style="color:#065F46;">• ${escapeHtml(line)}</li>`;
         }
         const line = isEn
-          ? `${dStr}: written off ${formatTaka(r.amount, { lang })} (my cost)${noteSuffix}`
-          : `${dStr}: ছেড়ে দেওয়া হয়েছে ${formatTaka(r.amount, { lang })} (আমার খরচ)${noteSuffix}`;
+          ? `${dStr}: written off ${formatTaka(r.amt, { lang })} (my cost)${noteSuffix}`
+          : `${dStr}: ছেড়ে দেওয়া হয়েছে ${formatTaka(r.amt, { lang })} (আমার খরচ)${noteSuffix}`;
         return `<li style="color:#92400E;">• ${escapeHtml(line)}</li>`;
       })
       .join('');
@@ -1207,19 +1559,12 @@ function renderTripCardAndTableHtml(
     `;
   }
 
-  const tripFilteredTotal = items.reduce(
-    (s, it) => s + (it.actualTotalPrice ?? it.estimatedPrice ?? 0),
-    0
-  );
+  const tripFilteredTotal = trip.items.reduce((s, it) => s + it.amt, 0);
 
   let groupedRowsHtml = '';
   for (const [shopName, shopItems] of shopGroups.entries()) {
-    // Only add group header rows inside table when there are 2+ shops in this trip
     if (shopGroups.size >= 2) {
-      const shopSubtotal = shopItems.reduce(
-        (s, it) => s + (it.actualTotalPrice ?? it.estimatedPrice ?? 0),
-        0
-      );
+      const shopSubtotal = shopItems.reduce((s, it) => s + it.amt, 0);
       const shopCountTxt = formatCountUnit(shopItems.length, 'item', 'items', 'আইটেম', lang);
       groupedRowsHtml += `
         <tr class="shop-group-row">
@@ -1230,30 +1575,26 @@ function renderTripCardAndTableHtml(
     }
 
     for (const it of shopItems) {
-      const titleName = lang === 'en' ? it.nameEn || it.name : it.nameBn || it.name;
-      const fullName = `${titleName}${it.varietyNote ? ` (${it.varietyNote})` : ''}`;
-      const qty = it.actualQty ?? it.plannedQty;
-      const unit = it.actualUnit || it.unit;
-      const lineTotal = it.actualTotalPrice ?? it.estimatedPrice ?? 0;
+      const fullName = `${it.name}${it.var ? ` (${it.var})` : ''}`;
       const unitPrice =
-        it.pricePerUnit ?? (qty > 0 ? Math.round((lineTotal / qty) * 100) / 100 : lineTotal);
+        it.rate ?? (it.qty > 0 ? Math.round((it.amt / it.qty) * 100) / 100 : it.amt);
       groupedRowsHtml += `
         <tr>
           <td style="padding-left:${shopGroups.size >= 2 ? '14px' : '8px'};">${escapeHtml(fullName)}${
-            includeNotes && it.note
-              ? `<div style="font-size:10.5px;color:#64748B;">${escapeHtml(it.note)}</div>`
+            includeNotes && it.n
+              ? `<div style="font-size:10.5px;color:#64748B;">${escapeHtml(it.n)}</div>`
               : ''
           }</td>
-          <td class="num">${escapeHtml(formatDigits(qty, lang))}</td>
-          <td>${escapeHtml(getBazarUnitLabel(unit, lang, true))}</td>
+          <td class="num">${escapeHtml(formatDigits(it.qty, lang))}</td>
+          <td>${escapeHtml(getBazarUnitLabel(it.unit, lang, true))}</td>
           <td class="num">${escapeHtml(formatTaka(unitPrice, { decimals: true, lang }))}</td>
-          <td class="num" style="font-weight:700;">${escapeHtml(formatTaka(lineTotal, { lang }))}</td>
+          <td class="num" style="font-weight:700;">${escapeHtml(formatTaka(it.amt, { lang }))}</td>
         </tr>
       `;
     }
   }
 
-  const tripItemCountTxt = formatCountUnit(items.length, 'item', 'items', 'আইটেম', lang);
+  const tripItemCountTxt = formatCountUnit(trip.items.length, 'item', 'items', 'আইটেম', lang);
   const itemColHeader =
     shopGroups.size >= 2
       ? isEn
@@ -1267,10 +1608,10 @@ function renderTripCardAndTableHtml(
     <div class="report-trip-meta">
       <div class="report-trip-meta-top" style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
         <span style="font-size:13.5px;font-weight:700;color:#0F172A;">${escapeHtml(
-          `${formatBengaliDate(trip.date, false, lang)} · ${sourceLabel}`
+          `${formatBengaliDate(trip.d, false, lang)} · ${sourceLabel}`
         )}</span>
         <span class="num" style="font-size:13.5px;font-weight:700;color:#0F766E;">${escapeHtml(
-          `${isEn ? 'Spent: ' : 'মোট খরচ: '}${formatTaka(trip.totalSpent, { lang })}`
+          `${isEn ? 'Spent: ' : 'মোট খরচ: '}${formatTaka(trip.tot, { lang })}`
         )}</span>
       </div>
       ${
@@ -1290,9 +1631,9 @@ function renderTripCardAndTableHtml(
       ${homeCostHtml}
       ${extraDetailsHtml}
       ${
-        includeNotes && trip.note
+        includeNotes && trip.n
           ? `<div style="font-size:11px;color:#475569;margin-top:4px;">${escapeHtml(
-              `${isEn ? 'Note: ' : 'নোট: '}${trip.note}`
+              `${isEn ? 'Note: ' : 'নোট: '}${trip.n}`
             )}</div>`
           : ''
       }
@@ -1320,70 +1661,43 @@ function renderTripCardAndTableHtml(
   `;
 }
 
-function buildBazarReportHtml(
-  data: HisabData,
-  opts: BazarPdfOptions,
-  generatedLabel: string
+function renderBazarFromPayload(
+  payload: BazarReportPayload,
+  csvFallback = ''
 ): BuiltHtmlReport {
-  const lang = opts.lang;
+  const lang = payload.l;
   const isEn = lang === 'en';
   const noShopLabel = isEn ? 'No shop entered' : 'দোকান লেখা নেই';
-  const catalog: ResolvedBazarCatalog = resolveBazarCatalog(data.bazarCustomNodes);
-  const history = [...(data.bazarHistory || [])].sort(
-    (a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt
-  );
+  const generatedLabel = isEn
+    ? `Generated: ${formatBengaliDate(payload.g, false, 'en')}`
+    : `তৈরির তারিখ: ${formatBengaliDate(payload.g, false, 'bn')}`;
 
-  const selectedTrips = history.filter((t) => {
-    if (opts.mode === 'trip') return opts.tripId ? t.id === opts.tripId : false;
-    if (opts.mode === 'month') {
-      return opts.monthKey ? getMonthKeyFromDate(t.date) === opts.monthKey : true;
-    }
-    const f = opts.fromDate || '0000-00-00';
-    const to = opts.toDate || '9999-12-31';
-    const lo = f <= to ? f : to;
-    const hi = f <= to ? to : f;
-    return t.date >= lo && t.date <= hi;
-  });
-
-  const title = isEn ? 'Bazar Expense Report' : 'বাজার খরচের রিপোর্ট';
-  let periodLabel = isEn ? 'All Bazar Trips' : 'সব বাজার ট্রিপ';
-  let filenameBase = 'hisab-bazar-report';
-  if (opts.mode === 'trip' && selectedTrips[0]) {
-    periodLabel = `${formatBengaliDate(selectedTrips[0].date, false, lang)}${
-      selectedTrips[0].fromWhom ? ` · ${selectedTrips[0].fromWhom}` : ''
-    }`;
-    filenameBase = `hisab-bazar-${selectedTrips[0].date}`;
-  } else if (opts.mode === 'month' && opts.monthKey) {
-    periodLabel = formatBengaliMonthYear(opts.monthKey, lang);
-    filenameBase = `hisab-bazar-${opts.monthKey}`;
-  } else if (opts.mode === 'range' && opts.fromDate && opts.toDate) {
-    periodLabel = `${formatBengaliDate(opts.fromDate, false, lang)} — ${formatBengaliDate(
-      opts.toDate,
-      false,
-      lang
-    )}`;
-    filenameBase = `hisab-bazar-${opts.fromDate}_to_${opts.toDate}`;
-  }
+  const partSuffix = payload.part
+    ? ` (${isEn ? `Part ${payload.part.i}/${payload.part.n}: ${payload.part.label}` : `অংশ ${formatDigits(payload.part.i, lang)}/${formatDigits(payload.part.n, lang)}: ${payload.part.label}`})`
+    : '';
+  const effectivePeriod = `${payload.p}${partSuffix}`;
 
   const docTitle = sanitizeFileSlug(
-    isEn ? `Hisab-Bazar-Expenses-${periodLabel}` : `হিসাব-বাজারের-খরচ-${periodLabel}`
+    isEn
+      ? `Hisab-Bazar-Expenses-${effectivePeriod}`
+      : `হিসাব-বাজারের-খরচ-${effectivePeriod}`
   );
-  const csvFallback = buildBazarCsvContent(data, opts);
 
-  const filteredByTrip = selectedTrips
-    .map((trip) => ({
-      trip,
-      items: trip.items.filter(
-        (it) => !opts.categoryFilter || opts.categoryFilter === 'all' || it.l1Id === opts.categoryFilter
-      ),
-    }))
-    .filter((entry) => entry.items.length > 0);
+  let baseFilename = 'hisab-bazar-report';
+  if (payload.bMode === 'trip' && payload.trips[0]) {
+    baseFilename = `hisab-bazar-${payload.trips[0].d}`;
+  } else if (payload.bMode === 'month' && payload.m) {
+    baseFilename = `hisab-bazar-${payload.m}`;
+  } else if (payload.bMode === 'range' && payload.from && payload.to) {
+    baseFilename = `hisab-bazar-${payload.from}_to_${payload.to}`;
+  }
+  const filenameBase = `${baseFilename}${payload.part ? `-part${payload.part.i}` : ''}`;
 
-  if (filteredByTrip.length === 0) {
+  if (payload.trips.length === 0) {
     return {
       hasData: false,
-      title,
-      periodLabel,
+      title: payload.t,
+      periodLabel: effectivePeriod,
       documentTitle: docTitle,
       filenameBase,
       bodyHtml: '',
@@ -1393,12 +1707,9 @@ function buildBazarReportHtml(
   }
 
   const refMonthKey =
-    opts.mode === 'month' && opts.monthKey
-      ? opts.monthKey
-      : getMonthKeyFromDate(filteredByTrip[0].trip.date);
-  const monthlyBazarTotal = history
-    .filter((t) => getMonthKeyFromDate(t.date) === refMonthKey)
-    .reduce((s, t) => s + t.totalSpent, 0);
+    payload.bMode === 'month' && payload.m
+      ? payload.m
+      : getMonthKeyFromDate(payload.trips[0].d);
 
   let totalBudget = 0;
   let totalSpent = 0;
@@ -1411,17 +1722,13 @@ function buildBazarReportHtml(
   const shopMap = new Map<string, { items: number; total: number }>();
   const l1Map = new Map<string, { name: string; total: number }>();
 
-  for (const { trip, items } of filteredByTrip) {
-    totalBudget += trip.budget || 0;
-    const tripFilteredSum = items.reduce(
-      (s, it) => s + (it.actualTotalPrice ?? it.estimatedPrice ?? 0),
-      0
-    );
-    totalSpent +=
-      opts.categoryFilter && opts.categoryFilter !== 'all' ? tripFilteredSum : trip.totalSpent;
-    totalItemsCount += items.length;
+  for (const trip of payload.trips) {
+    totalBudget += trip.b || 0;
+    const tripFilteredSum = trip.items.reduce((s, it) => s + it.amt, 0);
+    totalSpent += payload.cf && payload.cf !== 'all' ? tripFilteredSum : trip.tot;
+    totalItemsCount += trip.items.length;
 
-    const stats = getTripHomeCostStats(data, trip);
+    const stats = getCompactTripHomeCostStats(trip);
     if (stats.isHome) {
       homeTripsCount += 1;
       totalHomeBudgetSpent += stats.homeBudgetSpent;
@@ -1430,25 +1737,24 @@ function buildBazarReportHtml(
     }
     pendingReceivable += stats.pendingDue;
 
-    for (const it of items) {
-      const amt = it.actualTotalPrice ?? it.estimatedPrice ?? 0;
-      const shop = it.shopName?.trim() || noShopLabel;
+    for (const it of trip.items) {
+      const shop = it.shop?.trim() || noShopLabel;
       const curShop = shopMap.get(shop) || { items: 0, total: 0 };
       curShop.items += 1;
-      curShop.total += amt;
+      curShop.total += it.amt;
       shopMap.set(shop, curShop);
 
-      const l1Node = catalog.l1Map.get(it.l1Id);
-      const l1Name = l1Node ? getBazarNodeName(l1Node, lang) : it.l1Id;
-      const curL1 = l1Map.get(it.l1Id) || { name: l1Name, total: 0 };
-      curL1.total += amt;
-      l1Map.set(it.l1Id, curL1);
+      const l1Entry = payload.l1[it.l1];
+      const l1Name = l1Entry ? (isEn ? l1Entry.en : l1Entry.bn) : it.l1;
+      const curL1 = l1Map.get(it.l1) || { name: l1Name, total: 0 };
+      curL1.total += it.amt;
+      l1Map.set(it.l1, curL1);
     }
   }
 
   const diffNet = totalBudget > 0 ? totalBudget - totalSpent : 0;
   const tripsCountStr = formatCountUnit(
-    filteredByTrip.length,
+    payload.trips.length,
     'trip',
     'trips',
     'ট্রিপ',
@@ -1462,9 +1768,10 @@ function buildBazarReportHtml(
     lang
   );
 
-  // Avoid repeating Monthly Bazar Total when single-month report already equals totalSpent
   const showSeparateMonthlyTotal =
-    opts.mode !== 'month' || Math.abs(monthlyBazarTotal - totalSpent) > 0.01;
+    payload.bMode !== 'month' ||
+    Boolean(payload.part) ||
+    Math.abs(payload.monthTotal - totalSpent) > 0.01;
 
   const summaryCards: Parameters<typeof renderSummaryCardsHtml>[0] = [
     {
@@ -1499,7 +1806,7 @@ function buildBazarReportHtml(
       label: isEn
         ? `${formatBengaliMonthYear(refMonthKey, 'en')} Bazar Total`
         : `${formatBengaliMonthYear(refMonthKey, 'bn')} মোট বাজার`,
-      value: formatTaka(monthlyBazarTotal, { lang }),
+      value: formatTaka(payload.monthTotal, { lang }),
     });
   }
 
@@ -1539,11 +1846,10 @@ function buildBazarReportHtml(
   const catCardHtml = renderCategoryBreakdownHtml(
     isEn ? 'Spending by Category' : 'ক্যাটাগরি অনুযায়ী বাজার খরচ',
     l1Breakdown,
-    opts.includeCharts,
+    payload.c,
     lang
   );
 
-  // Only show Totals by Shop table when there are 2 or more shops
   let shopTotalsHtml = '';
   if (shopMap.size >= 2) {
     const shopTotalsRows = Array.from(shopMap.entries())
@@ -1583,15 +1889,13 @@ function buildBazarReportHtml(
     `;
   }
 
-  const tripsHtml = filteredByTrip
-    .map(({ trip, items }) =>
-      renderTripCardAndTableHtml(data, trip, items, opts.includeNotes, lang)
-    )
+  const tripsHtml = payload.trips
+    .map((trip) => renderCompactTripCardAndTableHtml(trip, payload.n, lang))
     .join('');
 
   const bodyHtml = `
     <div class="report-document">
-      ${renderHeaderHtml(title, periodLabel, generatedLabel)}
+      ${renderHeaderHtml(payload.t, effectivePeriod, generatedLabel)}
       ${summaryHtml}
       ${topMyCostHtml}
       ${catCardHtml}
@@ -1609,8 +1913,8 @@ function buildBazarReportHtml(
 
   return {
     hasData: true,
-    title,
-    periodLabel,
+    title: payload.t,
+    periodLabel: effectivePeriod,
     documentTitle: docTitle,
     filenameBase,
     bodyHtml,
@@ -1619,25 +1923,332 @@ function buildBazarReportHtml(
   };
 }
 
+export function buildReportDocumentFromPayload(
+  payload: CompactReportPayload,
+  csvFallback = ''
+): BuiltHtmlReport {
+  if (payload.k === 'daily') return renderDailyFromPayload(payload, csvFallback);
+  if (payload.k === 'monthly') return renderMonthlyFromPayload(payload, csvFallback);
+  return renderBazarFromPayload(payload, csvFallback);
+}
+
 export function buildReportDocument(
   data: HisabData,
   kind: PdfReportKind,
   options: PdfReportOptions
 ): BuiltHtmlReport {
-  const todayIso = getTodayISO();
-  const generatedLabel =
-    options.lang === 'en'
-      ? `Generated: ${formatBengaliDate(todayIso, false, 'en')}`
-      : `তৈরির তারিখ: ${formatBengaliDate(todayIso, false, 'bn')}`;
+  const lang = options.lang;
+  const isEn = lang === 'en';
+  const csvFallback =
+    kind === 'daily'
+      ? buildDailyCsvContent(data, options as DailyPdfOptions)
+      : kind === 'monthly'
+        ? buildMonthlyCsvContent(data, options as MonthlyPdfOptions)
+        : buildBazarCsvContent(data, options as BazarPdfOptions);
 
-  if (kind === 'daily') {
-    return buildDailyReportHtml(data, options as DailyPdfOptions, generatedLabel);
+  const payload = buildCompactReportPayload(data, kind, options);
+  if (!payload) {
+    return {
+      hasData: false,
+      title:
+        kind === 'daily'
+          ? isEn
+            ? 'Daily Expense Report'
+            : 'দৈনিক খরচের রিপোর্ট'
+          : kind === 'monthly'
+            ? isEn
+              ? 'Monthly Expense Report'
+              : 'মাসিক খরচের রিপোর্ট'
+            : isEn
+              ? 'Bazar Expense Report'
+              : 'বাজার খরচের রিপোর্ট',
+      periodLabel: '',
+      documentTitle: 'hisab-report',
+      filenameBase: 'hisab-report',
+      bodyHtml: '',
+      csvFallback,
+      lang,
+    };
   }
-  if (kind === 'monthly') {
-    return buildMonthlyReportHtml(data, options as MonthlyPdfOptions, generatedLabel);
-  }
-  return buildBazarReportHtml(data, options as BazarPdfOptions, generatedLabel);
+
+  return buildReportDocumentFromPayload(payload, csvFallback);
 }
+
+/* ============================================================================
+   LINK BUILDING & AUTOMATIC SPLITTING (> 200,000 chars)
+   ============================================================================ */
+
+async function encodePayloadUrl(
+  baseUrl: string,
+  payload: CompactReportPayload
+): Promise<string> {
+  const token = await compressPayloadToBase64Url(payload);
+  return `${baseUrl}#d=${token}`;
+}
+
+function getIsoWeekKey(dateIso: string): string {
+  const day = Number(dateIso.slice(8, 10)) || 1;
+  const weekIdx = Math.ceil(day / 7);
+  return `${dateIso.slice(0, 7)}-w${weekIdx}`;
+}
+
+function formatDateSpanLabel(dates: string[], lang: Language): string {
+  if (dates.length === 0) return '';
+  const first = dates[0];
+  const last = dates[dates.length - 1];
+  return first === last
+    ? formatShortBengaliDate(first, lang)
+    : `${formatShortBengaliDate(first, lang)} – ${formatShortBengaliDate(last, lang)}`;
+}
+
+async function packBucketsWithBisect<T>(
+  initialBuckets: { label: string; items: T[] }[],
+  buildPayload: (items: T[], idx: number, total: number, label: string) => CompactReportPayload,
+  makeLabel: (items: T[]) => string,
+  baseUrl: string
+): Promise<{ payload: CompactReportPayload; url: string; label: string }[]> {
+  // First ensure each individual bucket fits under SAFE_URL_LIMIT; bisect any oversized bucket
+  const fittedBuckets: { label: string; items: T[] }[] = [];
+
+  async function ensureBucketFits(items: T[], label: string): Promise<void> {
+    if (items.length === 0) return;
+    const probeUrl = await encodePayloadUrl(baseUrl, buildPayload(items, 1, 1, label));
+    if (probeUrl.length <= SAFE_URL_LIMIT || items.length === 1) {
+      fittedBuckets.push({ label, items });
+      return;
+    }
+    const mid = Math.ceil(items.length / 2);
+    const left = items.slice(0, mid);
+    const right = items.slice(mid);
+    await ensureBucketFits(left, makeLabel(left));
+    await ensureBucketFits(right, makeLabel(right));
+  }
+
+  for (const b of initialBuckets) {
+    await ensureBucketFits(b.items, b.label);
+  }
+
+  // Greedily merge consecutive small buckets as long as merged URL <= SAFE_URL_LIMIT
+  const merged: { label: string; items: T[] }[] = [];
+  for (const bucket of fittedBuckets) {
+    if (merged.length === 0) {
+      merged.push({ ...bucket, items: [...bucket.items] });
+      continue;
+    }
+    const last = merged[merged.length - 1];
+    const combinedItems = [...last.items, ...bucket.items];
+    const combinedLabel = makeLabel(combinedItems);
+    const testUrl = await encodePayloadUrl(
+      baseUrl,
+      buildPayload(combinedItems, 1, 1, combinedLabel)
+    );
+    if (testUrl.length <= SAFE_URL_LIMIT) {
+      last.items = combinedItems;
+      last.label = combinedLabel;
+    } else {
+      merged.push({ ...bucket, items: [...bucket.items] });
+    }
+  }
+
+  const total = merged.length;
+  const results: { payload: CompactReportPayload; url: string; label: string }[] = [];
+  for (let i = 0; i < total; i++) {
+    const partPayload = buildPayload(merged[i].items, i + 1, total, merged[i].label);
+    const url = await encodePayloadUrl(baseUrl, partPayload);
+    results.push({ payload: partPayload, url, label: merged[i].label });
+  }
+  return results;
+}
+
+export async function buildReportLinks(
+  data: HisabData,
+  kind: PdfReportKind,
+  options: PdfReportOptions,
+  baseUrl: string
+): Promise<BuiltReportLinksResult> {
+  const report = buildReportDocument(data, kind, options);
+  if (!report.hasData) {
+    return { hasData: false, report, parts: [], wasSplit: false };
+  }
+
+  const fullPayload = buildCompactReportPayload(data, kind, options);
+  if (!fullPayload) {
+    return { hasData: false, report, parts: [], wasSplit: false };
+  }
+
+  const fullUrl = await encodePayloadUrl(baseUrl, fullPayload);
+  if (fullUrl.length <= SAFE_URL_LIMIT) {
+    return {
+      hasData: true,
+      report,
+      parts: [
+        {
+          index: 1,
+          total: 1,
+          label: report.periodLabel,
+          url: fullUrl,
+          charLength: fullUrl.length,
+        },
+      ],
+      wasSplit: false,
+    };
+  }
+
+  const lang = options.lang;
+
+  if (fullPayload.k === 'daily') {
+    const weekMap = new Map<string, CompactExpenseRow[]>();
+    for (const r of fullPayload.rows) {
+      const wk = getIsoWeekKey(r.d);
+      const list = weekMap.get(wk) || [];
+      list.push(r);
+      weekMap.set(wk, list);
+    }
+    const makeDailyLabel = (items: CompactExpenseRow[]) =>
+      formatDateSpanLabel(
+        items.map((x) => x.d),
+        lang
+      );
+    const initial = Array.from(weekMap.values()).map((items) => ({
+      label: makeDailyLabel(items),
+      items,
+    }));
+
+    const packed = await packBucketsWithBisect(
+      initial,
+      (items, idx, total, label) => ({
+        ...fullPayload,
+        part: { i: idx, n: total, label },
+        rows: items,
+      }),
+      makeDailyLabel,
+      baseUrl
+    );
+
+    return {
+      hasData: true,
+      report,
+      wasSplit: packed.length > 1,
+      parts: packed.map((p, idx) => ({
+        index: idx + 1,
+        total: packed.length,
+        label: p.label,
+        url: p.url,
+        charLength: p.url.length,
+      })),
+    };
+  }
+
+  if (fullPayload.k === 'monthly') {
+    const weekMap = new Map<string, CompactExpenseRow[]>();
+    for (const r of fullPayload.rows) {
+      const wk = getIsoWeekKey(r.d);
+      const list = weekMap.get(wk) || [];
+      list.push(r);
+      weekMap.set(wk, list);
+    }
+    const makeMonthLabel = (items: CompactExpenseRow[]) =>
+      items.length > 0
+        ? formatDateSpanLabel(
+            items.map((x) => x.d),
+            lang
+          )
+        : fullPayload.p;
+
+    const initial =
+      weekMap.size > 0
+        ? Array.from(weekMap.values()).map((items) => ({
+            label: makeMonthLabel(items),
+            items,
+          }))
+        : [{ label: fullPayload.p, items: [] as CompactExpenseRow[] }];
+
+    const packed = await packBucketsWithBisect(
+      initial,
+      (items, idx, total, label) => ({
+        ...fullPayload,
+        part: { i: idx, n: total, label },
+        estItems: idx === 1 ? fullPayload.estItems : [],
+        rows: items,
+      }),
+      makeMonthLabel,
+      baseUrl
+    );
+
+    return {
+      hasData: true,
+      report,
+      wasSplit: packed.length > 1,
+      parts: packed.map((p, idx) => ({
+        index: idx + 1,
+        total: packed.length,
+        label: p.label,
+        url: p.url,
+        charLength: p.url.length,
+      })),
+    };
+  }
+
+  // Bazar: split by trip, and if any single trip exceeds SAFE_URL_LIMIT, split its items
+  const expandedTrips: CompactBazarTrip[] = [];
+  for (const trip of fullPayload.trips) {
+    const singleProbeUrl = await encodePayloadUrl(baseUrl, {
+      ...fullPayload,
+      trips: [trip],
+    });
+    if (singleProbeUrl.length <= SAFE_URL_LIMIT || trip.items.length <= 1) {
+      expandedTrips.push(trip);
+      continue;
+    }
+    // Split a single giant trip into item chunks without losing any item
+    const chunkCount = Math.ceil(singleProbeUrl.length / (SAFE_URL_LIMIT * 0.75));
+    const chunkSize = Math.max(1, Math.ceil(trip.items.length / chunkCount));
+    for (let s = 0; s < trip.items.length; s += chunkSize) {
+      const chunkItems = trip.items.slice(s, s + chunkSize);
+      expandedTrips.push({
+        ...trip,
+        items: chunkItems,
+      });
+    }
+  }
+
+  const makeBazarLabel = (trips: CompactBazarTrip[]) => {
+    const dateSpan = formatDateSpanLabel(
+      trips.map((t) => t.d),
+      lang
+    );
+    const countTxt = formatCountUnit(trips.length, 'trip', 'trips', 'ট্রিপ', lang);
+    return dateSpan ? `${dateSpan} (${countTxt})` : countTxt;
+  };
+
+  const packed = await packBucketsWithBisect(
+    expandedTrips.map((t) => ({ label: makeBazarLabel([t]), items: [t] })),
+    (trips, idx, total, label) => ({
+      ...fullPayload,
+      part: { i: idx, n: total, label },
+      trips,
+    }),
+    makeBazarLabel,
+    baseUrl
+  );
+
+  return {
+    hasData: true,
+    report,
+    wasSplit: packed.length > 1,
+    parts: packed.map((p, idx) => ({
+      index: idx + 1,
+      total: packed.length,
+      label: p.label,
+      url: p.url,
+      charLength: p.url.length,
+    })),
+  };
+}
+
+/* ============================================================================
+   PRINT ROOT & STANDALONE HTML FALLBACK
+   ============================================================================ */
 
 const DYNAMIC_PRINT_STYLE_ID = 'print-dynamic-page-style';
 
@@ -1657,7 +2268,7 @@ export function cleanupPrintRoot(prevTitle?: string): void {
   }
 }
 
-function buildLocalizedAtPageCss(lang: Language): string {
+export function buildLocalizedAtPageCss(lang: Language): string {
   if (lang === 'en') {
     return `@page {
       size: A4 portrait;
@@ -1991,12 +2602,12 @@ export async function downloadStandaloneReportHtml(
     <div style="font-size:13px;color:#334155;font-weight:600;">
       ${escapeHtml(
         isEn
-          ? "In the print dialog choose Margins: Default, turn off Headers and footers, and Save as PDF."
-          : "প্রিন্ট স্ক্রিনে Margins: Default, Headers and footers: বন্ধ, Save as PDF সিলেক্ট করুন।"
+          ? 'In the print dialog choose Margins: Default, turn off Headers and footers, and Save as PDF.'
+          : 'প্রিন্ট স্ক্রিনে Save as PDF / PDF হিসেবে সেভ করুন বেছে নিন। Margins: Default, Headers and footers: বন্ধ।'
       )}
     </div>
     <button type="button" class="standalone-print-btn" onclick="window.print()">
-      ${escapeHtml(isEn ? 'Print / Save as PDF' : 'প্রিন্ট / PDF সেভ করুন')}
+      ${escapeHtml(isEn ? 'Print / Save as PDF' : 'PDF সেভ করুন')}
     </button>
   </div>
   <div class="standalone-sheet">

@@ -1,8 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Calendar,
+  Check,
   ChevronLeft,
   ChevronRight,
+  Copy,
+  ExternalLink,
   FileCode2,
   FileSpreadsheet,
   FileText,
@@ -12,11 +16,13 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { resolveReportViewerBaseUrl } from '../config/reportViewer';
 import { HisabData, Language } from '../types';
 import { getBazarNodeName, resolveBazarCatalog } from '../utils/bazarCatalog';
 import {
   formatBengaliDate,
   formatBengaliMonthYear,
+  formatDigits,
   formatTaka,
   getCurrentMonthKey,
   getNextMonthKey,
@@ -29,9 +35,10 @@ import {
   exportDailyCsv,
   exportMonthlyCsv,
 } from '../utils/exports';
+import { isNativeCapacitor } from '../utils/notifications';
 import {
   BazarPdfOptions,
-  buildReportDocument,
+  buildReportLinks,
   BuiltHtmlReport,
   cleanupPrintRoot,
   DailyPdfOptions,
@@ -40,7 +47,12 @@ import {
   PdfReportKind,
   PdfReportOptions,
   printReportDocument,
+  ReportLinkPart,
 } from '../utils/pdfReports';
+import {
+  copyReportLinkToClipboard,
+  openReportLinkExternally,
+} from '../utils/reportLinkOpener';
 
 export type { PdfReportKind };
 
@@ -73,6 +85,7 @@ export const PdfReportModal: React.FC<PdfReportModalProps> = ({
 }) => {
   const uiLang = data.settings.language;
   const isUiEn = uiLang === 'en';
+  const isNative = isNativeCapacitor();
   const todayIso = getTodayISO();
   const currentMonth = getCurrentMonthKey();
 
@@ -116,11 +129,15 @@ export const PdfReportModal: React.FC<PdfReportModalProps> = ({
   const [bazarMonthKey, setBazarMonthKey] = useState(initialMonth || currentMonth);
   const [bazarCatFilter, setBazarCatFilter] = useState('all');
 
-  // Preview & export state
+  // Preview & link state
   const [previewReport, setPreviewReport] = useState<BuiltHtmlReport | null>(null);
+  const [reportParts, setReportParts] = useState<ReportLinkPart[]>([]);
+  const [wasSplit, setWasSplit] = useState(false);
+  const [openError, setOpenError] = useState<string | null>(null);
+  const [copiedPartIdx, setCopiedPartIdx] = useState<number | null>(null);
   const [noDataMessage, setNoDataMessage] = useState<string | null>(null);
   const [zoomed, setZoomed] = useState(false);
-  const [busyAction, setBusyAction] = useState<'print' | 'html' | 'csv' | null>(null);
+  const [busyAction, setBusyAction] = useState<'build' | 'open' | 'print' | 'html' | 'csv' | null>(null);
 
   // Scaled 794px A4 preview measurements
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -140,6 +157,10 @@ export const PdfReportModal: React.FC<PdfReportModalProps> = ({
     setBazarTripId(sortedTrips[0]?.id || '');
     setBazarMode(sortedTrips.length > 0 && initialKind === 'bazar' ? 'trip' : 'month');
     setPreviewReport(null);
+    setReportParts([]);
+    setWasSplit(false);
+    setOpenError(null);
+    setCopiedPartIdx(null);
     setNoDataMessage(null);
     setZoomed(false);
   }, [isOpen, initialKind, initialMonth, currentMonth, data.settings.language, sortedTrips]);
@@ -211,24 +232,90 @@ export const PdfReportModal: React.FC<PdfReportModalProps> = ({
     return opts;
   };
 
-  const handleBuildPreview = () => {
-    setNoDataMessage(null);
-    const built = buildReportDocument(data, kind, buildOptions());
-    if (!built.hasData) {
-      setNoDataMessage(
-        isUiEn
-          ? 'No matching records found for the selected period or filter.'
-          : 'নির্বাচিত সময় বা ক্যাটাগরিতে কোনো তথ্য পাওয়া যায়নি।'
-      );
-      setPreviewReport(null);
-      return;
-    }
-    setZoomed(false);
-    setPreviewReport(built);
+  const resetGeneratedView = () => {
+    setPreviewReport(null);
+    setReportParts([]);
+    setWasSplit(false);
+    setOpenError(null);
+    setCopiedPartIdx(null);
   };
 
-  const handlePrintPdf = async () => {
-    if (!previewReport || busyAction) return;
+  const handleBuildPreviewAndLinks = async () => {
+    if (busyAction) return;
+    setNoDataMessage(null);
+    setOpenError(null);
+    setCopiedPartIdx(null);
+    setBusyAction('build');
+    try {
+      const baseUrl = resolveReportViewerBaseUrl(isNative);
+      const result = await buildReportLinks(data, kind, buildOptions(), baseUrl);
+      if (!result.hasData) {
+        setNoDataMessage(
+          isUiEn
+            ? 'No matching records found for the selected period or filter.'
+            : 'নির্বাচিত সময় বা ক্যাটাগরিতে কোনো তথ্য পাওয়া যায়নি।'
+        );
+        resetGeneratedView();
+        return;
+      }
+      setZoomed(false);
+      setPreviewReport(result.report);
+      setReportParts(result.parts);
+      setWasSplit(result.wasSplit);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleOpenPartInChrome = async (part: ReportLinkPart) => {
+    if (busyAction) return;
+    setOpenError(null);
+    setBusyAction('open');
+    try {
+      await openReportLinkExternally(part.url, isNative);
+      onNotify(
+        isNative
+          ? isUiEn
+            ? 'Report opened in Chrome'
+            : 'Chrome-এ রিপোর্ট খোলা হয়েছে'
+          : isUiEn
+            ? 'Report opened in a new tab'
+            : 'নতুন ট্যাবে রিপোর্ট খোলা হয়েছে'
+      );
+    } catch {
+      const errMsg = isNative
+        ? isUiEn
+          ? 'Could not open Chrome automatically. Copy the link below and paste it into Chrome.'
+          : 'স্বয়ংক্রিয়ভাবে Chrome খোলা যায়নি। নিচের "লিংক কপি করুন" দিয়ে লিংক কপি করে Chrome-এ খুলুন।'
+        : isUiEn
+          ? 'Browser blocked the new tab. Copy the link below to open it manually.'
+          : 'নতুন ট্যাব খোলা যায়নি। নিচের "লিংক কপি করুন" দিয়ে লিংক কপি করে খুলুন।';
+      setOpenError(errMsg);
+      onNotify(errMsg);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleCopyPartLink = async (part: ReportLinkPart) => {
+    const ok = await copyReportLinkToClipboard(part.url);
+    if (ok) {
+      setCopiedPartIdx(part.index);
+      setTimeout(() => {
+        setCopiedPartIdx((curr) => (curr === part.index ? null : curr));
+      }, 2500);
+      onNotify(
+        isUiEn
+          ? 'Report link copied. Paste it in Chrome.'
+          : 'রিপোর্ট লিংক কপি হয়েছে। Chrome-এ পেস্ট করে খুলুন।'
+      );
+    } else {
+      onNotify(isUiEn ? 'Failed to copy link' : 'লিংক কপি করা যায়নি');
+    }
+  };
+
+  const handlePrintPdfInBrowser = async () => {
+    if (!previewReport || busyAction || isNative) return;
     setBusyAction('print');
     try {
       await printReportDocument(previewReport);
@@ -236,8 +323,8 @@ export const PdfReportModal: React.FC<PdfReportModalProps> = ({
       cleanupPrintRoot();
       onNotify(
         isUiEn
-          ? 'Could not open print dialog. Try HTML download instead.'
-          : 'প্রিন্ট স্ক্রিন খোলা যায়নি। HTML ফাইল ডাউনলোড করে দেখুন।'
+          ? 'Could not open print dialog. Open the report link in a new tab instead.'
+          : 'প্রিন্ট স্ক্রিন খোলা যায়নি। নতুন ট্যাবে খুলে চেষ্টা করুন।'
       );
     } finally {
       setBusyAction(null);
@@ -245,7 +332,7 @@ export const PdfReportModal: React.FC<PdfReportModalProps> = ({
   };
 
   const handleDownloadHtml = async () => {
-    if (!previewReport || busyAction) return;
+    if (!previewReport || busyAction || isNative) return;
     setBusyAction('html');
     try {
       const res = await downloadStandaloneReportHtml(previewReport);
@@ -309,7 +396,7 @@ export const PdfReportModal: React.FC<PdfReportModalProps> = ({
 
   const switchKind = (nextKind: PdfReportKind) => {
     setKind(nextKind);
-    setPreviewReport(null);
+    resetGeneratedView();
     setNoDataMessage(null);
     if (nextKind === 'bazar' && !bazarTripId && sortedTrips[0]) {
       setBazarTripId(sortedTrips[0].id);
@@ -808,21 +895,23 @@ export const PdfReportModal: React.FC<PdfReportModalProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <button
                   type="button"
-                  onClick={() => setPreviewReport(null)}
+                  onClick={resetGeneratedView}
                   className="min-h-[36px] px-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200"
                 >
                   ← {isUiEn ? 'Change Options' : 'বিকল্প বদলান'}
                 </button>
                 <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => void handleDownloadHtml()}
-                    disabled={busyAction !== null}
-                    className="min-h-[36px] px-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 disabled:opacity-50"
-                  >
-                    <FileCode2 className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400" />
-                    <span>{isUiEn ? 'Download HTML' : 'HTML ফাইল ডাউনলোড'}</span>
-                  </button>
+                  {!isNative && (
+                    <button
+                      type="button"
+                      onClick={() => void handleDownloadHtml()}
+                      disabled={busyAction !== null}
+                      className="min-h-[36px] px-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 disabled:opacity-50"
+                    >
+                      <FileCode2 className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400" />
+                      <span>{isUiEn ? 'Download HTML' : 'HTML ফাইল ডাউনলোড'}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setZoomed((z) => !z)}
@@ -833,6 +922,23 @@ export const PdfReportModal: React.FC<PdfReportModalProps> = ({
                   </button>
                 </div>
               </div>
+
+              {wasSplit && (
+                <div className="rounded-xl bg-amber-500/12 border border-amber-500/35 px-3.5 py-2.5 flex items-start gap-2 text-xs font-semibold text-amber-900 dark:text-amber-200">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <span>
+                    {isUiEn
+                      ? `Report is large, split into ${reportParts.length} parts so no data is lost.`
+                      : `রিপোর্ট বড়, কয়েকটি অংশে ভাগ করা হয়েছে (${formatDigits(reportParts.length, uiLang)}টি অংশ)`}
+                  </span>
+                </div>
+              )}
+
+              {openError && (
+                <div className="rounded-xl bg-red-500/10 border border-red-500/30 px-3.5 py-2.5 text-xs font-semibold text-red-700 dark:text-red-300">
+                  {openError}
+                </div>
+              )}
 
               <div className="rounded-xl bg-slate-200/80 dark:bg-[#0B0F14] p-2 border border-slate-300 dark:border-slate-800 overflow-x-auto">
                 <div
@@ -866,7 +972,7 @@ export const PdfReportModal: React.FC<PdfReportModalProps> = ({
         </div>
 
         {/* Sticky Footer Actions */}
-        <div className="px-4 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-[#0B0F14] shrink-0 space-y-2">
+        <div className="px-4 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-[#0B0F14] shrink-0 space-y-2 max-h-[42dvh] overflow-y-auto">
           {!previewReport ? (
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <button
@@ -880,32 +986,194 @@ export const PdfReportModal: React.FC<PdfReportModalProps> = ({
               </button>
               <button
                 type="button"
-                onClick={handleBuildPreview}
-                disabled={kind === 'bazar' && bazarMode === 'trip' && sortedTrips.length === 0}
+                onClick={() => void handleBuildPreviewAndLinks()}
+                disabled={busyAction !== null || (kind === 'bazar' && bazarMode === 'trip' && sortedTrips.length === 0)}
                 className="sm:col-span-2 min-h-[44px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-sm font-bold text-white flex items-center justify-center gap-2 disabled:opacity-50"
               >
                 <FileText className="w-4 h-4 shrink-0" />
-                <span>{isUiEn ? 'Generate PDF' : 'PDF তৈরি করুন'}</span>
+                <span>
+                  {busyAction === 'build'
+                    ? isUiEn
+                      ? 'Preparing...'
+                      : 'তৈরি হচ্ছে...'
+                    : isUiEn
+                      ? 'Generate PDF'
+                      : 'PDF তৈরি করুন'}
+                </span>
               </button>
             </div>
-          ) : (
-            <>
-              <div className="grid grid-cols-3 gap-2">
+          ) : reportParts.length > 1 ? (
+            /* Split Multi-Part Controls (Never silently cut data) */
+            <div className="space-y-2">
+              <div className="space-y-1.5">
+                {reportParts.map((part) => (
+                  <div key={part.index} className="grid grid-cols-4 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void handleOpenPartInChrome(part)}
+                      disabled={busyAction !== null}
+                      className="col-span-3 min-h-[42px] px-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-xs font-bold text-white flex items-center justify-center gap-1.5 disabled:opacity-50"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">
+                        {isNative
+                          ? isUiEn
+                            ? `Open Part ${part.index}/${part.total} in Chrome (${part.label})`
+                            : `Chrome-এ খুলুন · অংশ ${formatDigits(part.index, uiLang)} (${part.label})`
+                          : isUiEn
+                            ? `Open Part ${part.index}/${part.total} (${part.label})`
+                            : `নতুন ট্যাবে খুলুন · অংশ ${formatDigits(part.index, uiLang)} (${part.label})`}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyPartLink(part)}
+                      className="min-h-[42px] px-2 rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1"
+                    >
+                      {copiedPartIdx === part.index ? (
+                        <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      <span className="truncate">
+                        {copiedPartIdx === part.index
+                          ? isUiEn
+                            ? 'Copied'
+                            : 'কপি'
+                          : isUiEn
+                            ? 'Copy'
+                            : 'কপি'}
+                      </span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] font-semibold text-teal-800 dark:text-teal-300">
+                  {isNative
+                    ? isUiEn
+                      ? 'Chrome will open — save each part as PDF from there.'
+                      : 'Chrome খুলবে, সেখান থেকে প্রতিটি অংশ PDF সেভ করুন।'
+                    : isUiEn
+                      ? 'Open each part in a new tab and choose Save as PDF.'
+                      : 'প্রতিটি অংশ নতুন ট্যাবে খুলে PDF সেভ করুন।'}
+                </p>
                 <button
                   type="button"
                   onClick={onClose}
-                  className="min-h-[44px] px-3 rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center justify-center"
+                  className="min-h-[36px] px-3 rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 shrink-0"
                 >
                   {isUiEn ? 'Close' : 'বন্ধ করুন'}
                 </button>
+              </div>
+            </div>
+          ) : isNative ? (
+            /* Native Capacitor App: Open in Chrome + Copy Link (Never WebView print/save) */
+            <>
+              <div className="grid grid-cols-1 gap-2">
                 <button
                   type="button"
-                  onClick={() => void handlePrintPdf()}
+                  onClick={() => reportParts[0] && void handleOpenPartInChrome(reportParts[0])}
+                  disabled={busyAction !== null || !reportParts[0]}
+                  className="min-h-[46px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-sm font-bold text-white flex items-center justify-center gap-2 disabled:opacity-50"
+                >
+                  <ExternalLink className="w-4 h-4 shrink-0" />
+                  <span>
+                    {isUiEn ? 'Open Report in Chrome' : 'Chrome-এ রিপোর্ট খুলুন'}
+                  </span>
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => reportParts[0] && void handleCopyPartLink(reportParts[0])}
+                  disabled={!reportParts[0]}
+                  className={`min-h-[40px] px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 ${
+                    openError
+                      ? 'bg-amber-500/15 border-amber-500 text-amber-900 dark:text-amber-200'
+                      : 'bg-white dark:bg-[#131A22] border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  {copiedPartIdx === 1 ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span>
+                    {copiedPartIdx === 1
+                      ? isUiEn
+                        ? 'Link Copied'
+                        : 'লিংক কপি হয়েছে'
+                      : isUiEn
+                        ? 'Copy Link'
+                        : 'লিংক কপি করুন'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="min-h-[40px] px-3 rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center justify-center"
+                >
+                  {isUiEn ? 'Close' : 'বন্ধ করুন'}
+                </button>
+              </div>
+              <p className="text-[11px] font-semibold text-center text-teal-800 dark:text-teal-300">
+                {isUiEn
+                  ? 'Chrome will open — save the PDF from there.'
+                  : 'Chrome খুলবে, সেখান থেকে PDF সেভ করুন।'}
+              </p>
+            </>
+          ) : (
+            /* Normal Browser / Installed PWA: Both in-place PDF print AND open report.html in new tab + copy link */
+            <>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handlePrintPdfInBrowser()}
                   disabled={busyAction !== null}
-                  className="col-span-2 min-h-[44px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-sm font-bold text-white flex items-center justify-center gap-2 disabled:opacity-50"
+                  className="min-h-[44px] px-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-xs sm:text-sm font-bold text-white flex items-center justify-center gap-1.5 disabled:opacity-50"
                 >
                   <Printer className="w-4 h-4 shrink-0" />
                   <span>{isUiEn ? 'Save PDF' : 'PDF সেভ করুন'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => reportParts[0] && void handleOpenPartInChrome(reportParts[0])}
+                  disabled={busyAction !== null || !reportParts[0]}
+                  className="min-h-[44px] px-3 rounded-xl bg-white dark:bg-[#131A22] border border-teal-700/50 text-xs sm:text-sm font-bold text-teal-800 dark:text-teal-300 flex items-center justify-center gap-1.5 disabled:opacity-50"
+                >
+                  <ExternalLink className="w-4 h-4 shrink-0" />
+                  <span>{isUiEn ? 'Open in New Tab' : 'নতুন ট্যাবে খুলুন'}</span>
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => reportParts[0] && void handleCopyPartLink(reportParts[0])}
+                  disabled={!reportParts[0]}
+                  className="min-h-[38px] px-3 rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1.5"
+                >
+                  {copiedPartIdx === 1 ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span>
+                    {copiedPartIdx === 1
+                      ? isUiEn
+                        ? 'Link Copied'
+                        : 'লিংক কপি হয়েছে'
+                      : isUiEn
+                        ? 'Copy Link'
+                        : 'লিংক কপি করুন'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="min-h-[38px] px-3 rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center justify-center"
+                >
+                  {isUiEn ? 'Close' : 'বন্ধ করুন'}
                 </button>
               </div>
               <p className="text-[11px] font-semibold text-center text-teal-800 dark:text-teal-300">
