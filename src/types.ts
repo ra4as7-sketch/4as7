@@ -262,6 +262,7 @@ export interface AppSettings {
   lowBalanceTotal: number;
   lowBalanceByAccount: Partial<Record<CashAccountId, number>>;
   reminders: ReminderSettings;
+  reportPageUrl: string;
 }
 
 // =============================================================================

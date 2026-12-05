@@ -11,7 +11,7 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-react';
-import { resolveReportViewerBaseUrl } from '../config/reportViewer';
+import { getReportPageUrl, REPORT_PAGE_URL } from '../config/reportViewer';
 import { HisabData, Language } from '../types';
 import { getBazarNodeName, resolveBazarCatalog } from '../utils/bazarCatalog';
 import {
@@ -242,7 +242,7 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
     setCopiedPartIdx(null);
     setBusyAction('build');
     try {
-      const baseUrl = resolveReportViewerBaseUrl(isNative);
+      const baseUrl = getReportPageUrl(data.settings?.reportPageUrl || REPORT_PAGE_URL);
       const result = await buildReportLinks(data, kind, buildOptions(), baseUrl);
       if (!result.hasData || result.parts.length === 0) {
         setNoDataMessage(

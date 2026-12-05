@@ -25,6 +25,10 @@ import {
   normalizeCategoryId,
   normalizeIncomeSource,
 } from '../utils/categories';
+import {
+  normalizeReportPageUrl,
+  REPORT_PAGE_URL,
+} from '../config/reportViewer';
 
 const STORAGE_KEY = 'hisab_app_data_v1';
 const THEME_KEY = 'hisab_theme';
@@ -81,6 +85,7 @@ export function createEmptyData(): HisabData {
     lowBalanceTotal: 0,
     lowBalanceByAccount: {},
     reminders: createDefaultReminderSettings(),
+    reportPageUrl: REPORT_PAGE_URL,
   };
 
   return {
@@ -894,6 +899,7 @@ function normalizeLoadedData(raw: Partial<HisabData>): HisabData {
           : 0,
       lowBalanceByAccount,
       reminders,
+      reportPageUrl: normalizeReportPageUrl(raw.settings?.reportPageUrl),
     },
   };
 

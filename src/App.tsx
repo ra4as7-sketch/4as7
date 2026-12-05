@@ -41,6 +41,7 @@ import {
   loadInitialDataSync,
   persistData,
 } from './storage/db';
+import { normalizeReportPageUrl } from './config/reportViewer';
 import {
   computeAccountBalances,
   generateId,
@@ -266,6 +267,17 @@ export default function App() {
       settings: {
         ...prev.settings,
         reminders,
+      },
+    }));
+  };
+
+  const handleUpdateReportPageUrl = (url: string) => {
+    const cleaned = normalizeReportPageUrl(url);
+    updateData((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        reportPageUrl: cleaned,
       },
     }));
   };
@@ -3825,6 +3837,7 @@ export default function App() {
               onUpdatePin={handleUpdatePin}
               onUpdateLowBalanceSettings={handleUpdateLowBalanceSettings}
               onUpdateReminderSettings={handleUpdateReminderSettings}
+              onUpdateReportPageUrl={handleUpdateReportPageUrl}
               onCreateCustomCategory={handleCreateCustomCategory}
               onDeleteCustomCategory={handleDeleteCustomCategory}
               onRestoreData={(restored) => {
