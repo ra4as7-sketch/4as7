@@ -1,0 +1,353 @@
+import React, { useMemo, useState } from 'react';
+import { Search, X } from 'lucide-react';
+import { HisabData } from '../types';
+import {
+  formatBengaliDate,
+  formatDigits,
+  formatTaka,
+  getAccountLabel,
+  getCategoryDef,
+  getCategoryLabel,
+  parseNumericInput,
+} from '../utils/bengali';
+import { getIncomeSourceLabel, INCOME_SOURCES } from '../utils/categories';
+
+type SearchRecordType = 'all' | 'expense' | 'income' | 'transfer' | 'savings' | 'debt' | 'loan' | 'bazar';
+
+interface GlobalSearchModalProps {
+  isOpen: boolean;
+  data: HisabData;
+  onClose: () => void;
+}
+
+interface SearchHit {
+  id: string;
+  type: Exclude<SearchRecordType, 'all'>;
+  date: string;
+  createdAt: number;
+  title: string;
+  subtitle: string;
+  amount: number;
+  searchTokens: string;
+  badgeColor: string;
+  typeLabel: string;
+}
+
+export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
+  isOpen,
+  data,
+  onClose,
+}) => {
+  const lang = data.settings.language;
+  const isEn = lang === 'en';
+
+  const [query, setQuery] = useState('');
+  const [typeFilter, setTypeFilter] = useState<SearchRecordType>('all');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [minAmountStr, setMinAmountStr] = useState('');
+
+  const allHits = useMemo(() => {
+    const hits: SearchHit[] = [];
+    const friendMap = new Map(data.friends.map((f) => [f.id, f.name]));
+    const goalMap = new Map((data.savingsGoals || []).map((g) => [g.id, g.name]));
+    const loanMap = new Map((data.loans || []).map((l) => [l.id, l.lenderName]));
+
+    for (const exp of data.expenses) {
+      const catDef = getCategoryDef(exp.category, data.customCategories);
+      const catLabel = getCategoryLabel(exp.category, lang, data.customCategories);
+      const accBn = getAccountLabel(exp.account || 'cash', 'bn');
+      const accEn = getAccountLabel(exp.account || 'cash', 'en');
+      const tagText = exp.linkedEstimatedId
+        ? isEn
+          ? ' · From Estimated'
+          : ' · সম্ভাব্য খরচ থেকে'
+        : exp.linkedUpcomingId
+          ? isEn
+            ? ' · From Upcoming'
+            : ' · আপকামিং থেকে'
+          : '';
+      hits.push({
+        id: `exp-${exp.id}`,
+        type: 'expense',
+        date: exp.date,
+        createdAt: exp.createdAt,
+        title: exp.note || catLabel,
+        subtitle: `${catLabel} · ${getAccountLabel(exp.account || 'cash', lang)}${tagText}`,
+        amount: exp.amount,
+        typeLabel: isEn ? 'Expense' : 'খরচ',
+        badgeColor: 'text-slate-700 dark:text-slate-300',
+        searchTokens: `${exp.note} ${catDef.nameBn} ${catDef.nameEn} ${accBn} ${accEn} ${exp.linkedEstimatedId ? 'সম্ভাব্য খরচ থেকে estimated' : ''} ${exp.amount}`.toLowerCase(),
+      });
+    }
+
+    for (const inc of data.incomes) {
+      const srcDef = INCOME_SOURCES.find((s) => s.id === inc.source);
+      const srcLabel = getIncomeSourceLabel(inc.source, lang);
+      const accBn = getAccountLabel(inc.account || 'cash', 'bn');
+      const accEn = getAccountLabel(inc.account || 'cash', 'en');
+      hits.push({
+        id: `inc-${inc.id}`,
+        type: 'income',
+        date: inc.date,
+        createdAt: inc.createdAt,
+        title: inc.note,
+        subtitle: `${srcLabel} · ${getAccountLabel(inc.account || 'cash', lang)}`,
+        amount: inc.amount,
+        typeLabel: isEn ? 'Income' : 'আয়',
+        badgeColor: 'text-teal-700 dark:text-teal-400',
+        searchTokens: `${inc.note} ${inc.source || ''} ${srcDef?.nameBn || ''} ${srcDef?.nameEn || ''} ${accBn} ${accEn} ${inc.amount}`.toLowerCase(),
+      });
+    }
+
+    for (const tr of data.transfers || []) {
+      const fromLabel = getAccountLabel(tr.fromAccount, lang);
+      const toLabel = getAccountLabel(tr.toAccount, lang);
+      hits.push({
+        id: `tr-${tr.id}`,
+        type: 'transfer',
+        date: tr.date,
+        createdAt: tr.createdAt,
+        title: tr.note || `${fromLabel} → ${toLabel}`,
+        subtitle: `${fromLabel} → ${toLabel}`,
+        amount: tr.amount,
+        typeLabel: isEn ? 'Transfer' : 'ট্রান্সফার',
+        badgeColor: 'text-sky-700 dark:text-sky-400',
+        searchTokens: `${tr.note} ${getAccountLabel(tr.fromAccount, 'bn')} ${getAccountLabel(tr.fromAccount, 'en')} ${getAccountLabel(tr.toAccount, 'bn')} ${getAccountLabel(tr.toAccount, 'en')} ${tr.amount}`.toLowerCase(),
+      });
+    }
+
+    for (const stx of data.savingsTransactions || []) {
+      const goalName = goalMap.get(stx.goalId) || (isEn ? 'Savings' : 'সঞ্চয়');
+      hits.push({
+        id: `sav-${stx.id}`,
+        type: 'savings',
+        date: stx.date,
+        createdAt: stx.createdAt,
+        title: `${goalName}${stx.note ? ` · ${stx.note}` : ''}`,
+        subtitle: `${stx.type === 'deposit' ? (isEn ? 'Deposit' : 'জমা') : isEn ? 'Withdraw' : 'উত্তোলন'} · ${getAccountLabel(stx.account, lang)}`,
+        amount: stx.amount,
+        typeLabel: isEn ? 'Savings' : 'সঞ্চয়',
+        badgeColor: 'text-emerald-700 dark:text-emerald-400',
+        searchTokens: `${goalName} ${stx.note} savings সঞ্চয় ${getAccountLabel(stx.account, 'bn')} ${getAccountLabel(stx.account, 'en')} ${stx.amount}`.toLowerCase(),
+      });
+    }
+
+    for (const tx of data.debtTransactions) {
+      const fname = friendMap.get(tx.friendId) || '';
+      const catDef = tx.expenseCategory
+        ? getCategoryDef(tx.expenseCategory, data.customCategories)
+        : null;
+      hits.push({
+        id: `debt-${tx.id}`,
+        type: 'debt',
+        date: tx.date,
+        createdAt: tx.createdAt,
+        title: tx.note || fname,
+        subtitle: `${fname}${tx.isLoanExpense ? (isEn ? ' · Borrowed for expense' : ' · খরচের জন্য ধার') : ''}`,
+        amount: tx.amount,
+        typeLabel: isEn ? 'Debt' : 'দেনা-পাওনা',
+        badgeColor: 'text-amber-700 dark:text-amber-400',
+        searchTokens: `${fname} ${tx.note} ${catDef?.nameBn || ''} ${catDef?.nameEn || ''} ${tx.amount}`.toLowerCase(),
+      });
+    }
+
+    for (const loan of data.loans || []) {
+      hits.push({
+        id: `loan-${loan.id}`,
+        type: 'loan',
+        date: loan.date,
+        createdAt: loan.createdAt,
+        title: loan.lenderName,
+        subtitle: loan.note || (isEn ? 'Loan' : 'ঋণ'),
+        amount: loan.amount,
+        typeLabel: isEn ? 'Loan' : 'ঋণ',
+        badgeColor: 'text-red-600 dark:text-red-400',
+        searchTokens: `${loan.lenderName} ${loan.note} loan ঋণ ${loan.amount}`.toLowerCase(),
+      });
+    }
+
+    for (const rep of data.loanRepayments || []) {
+      const lender = loanMap.get(rep.loanId) || '';
+      hits.push({
+        id: `rep-${rep.id}`,
+        type: 'loan',
+        date: rep.date,
+        createdAt: rep.createdAt,
+        title: lender ? `${lender}${rep.note ? ` (${rep.note})` : ''}` : rep.note,
+        subtitle: `${isEn ? 'Repayment' : 'ঋণ পরিশোধ'} · ${getAccountLabel(rep.fromAccount, lang)}`,
+        amount: rep.amount,
+        typeLabel: isEn ? 'Repayment' : 'পরিশোধ',
+        badgeColor: 'text-red-600 dark:text-red-400',
+        searchTokens: `${lender} ${rep.note} repayment পরিশোধ ${rep.amount}`.toLowerCase(),
+      });
+    }
+
+    for (const rec of data.bazarPurchaseLog || []) {
+      const title = isEn ? rec.nameEn || rec.name : rec.nameBn || rec.name;
+      hits.push({
+        id: `bazar-${rec.id}`,
+        type: 'bazar',
+        date: rec.date,
+        createdAt: rec.createdAt,
+        title: rec.varietyNote ? `${title} (${rec.varietyNote})` : title,
+        subtitle: `${rec.quantity} ${rec.unit}${rec.shopName ? ` · ${rec.shopName}` : ''}`,
+        amount: rec.totalPrice,
+        typeLabel: isEn ? 'Bazar' : 'বাজার',
+        badgeColor: 'text-emerald-700 dark:text-emerald-400',
+        searchTokens: `${rec.name} ${rec.nameBn || ''} ${rec.nameEn || ''} ${rec.varietyNote || ''} ${rec.shopName || ''} bazar বাজার ${rec.totalPrice}`.toLowerCase(),
+      });
+    }
+
+    return hits.sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
+  }, [data, lang, isEn]);
+
+  const filteredHits = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const minAmt = minAmountStr.trim() ? parseNumericInput(minAmountStr) : NaN;
+    return allHits.filter((item) => {
+      if (typeFilter !== 'all' && item.type !== typeFilter) return false;
+      if (fromDate && item.date < fromDate) return false;
+      if (toDate && item.date > toDate) return false;
+      if (Number.isFinite(minAmt) && item.amount < minAmt) return false;
+      if (q && !item.searchTokens.includes(q)) return false;
+      return true;
+    });
+  }, [allHits, query, typeFilter, fromDate, toDate, minAmountStr]);
+
+  if (!isOpen) return null;
+
+  return (
+    <div
+      className="fixed modal-above-nav z-[60] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs"
+      role="dialog"
+      aria-modal="true"
+      aria-label={isEn ? 'Global Search' : 'সব হিসাব খুঁজুন'}
+    >
+      <div className="w-full sm:max-w-lg max-h-full flex flex-col rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#131A22] border-t sm:border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
+        <div className="p-4 pb-3 border-b border-slate-200 dark:border-slate-800 space-y-3">
+          <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto sm:hidden" />
+
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
+              {isEn ? 'Search All Records' : 'সব লেনদেন খুঁজুন'}
+            </h2>
+            <button
+              type="button"
+              onClick={onClose}
+              className="min-h-[40px] min-w-[40px] -mr-1.5 flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+              aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+
+          <div className="relative">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              autoFocus
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={
+                isEn
+                  ? 'Note, category (bn/en), friend, or amount...'
+                  : 'নোট, ক্যাটাগরি (বাংলা/ইংরেজি), বন্ধু বা টাকা...'
+              }
+              className="w-full min-h-[44px] pl-9 pr-9 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600"
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => setQuery('')}
+                className="absolute right-2 top-1/2 -translate-y-1/2 min-h-[34px] min-w-[34px] flex items-center justify-center text-slate-400"
+                aria-label={isEn ? 'Clear' : 'মুছুন'}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <select
+              value={typeFilter}
+              onChange={(e) => setTypeFilter(e.target.value as SearchRecordType)}
+              className="min-h-[38px] px-2.5 rounded-lg bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-slate-200"
+            >
+              <option value="all">{isEn ? 'All Types' : 'সব ধরন'}</option>
+              <option value="expense">{isEn ? 'Expenses' : 'খরচ'}</option>
+              <option value="income">{isEn ? 'Income' : 'আয়'}</option>
+              <option value="transfer">{isEn ? 'Transfers' : 'ট্রান্সফার'}</option>
+              <option value="savings">{isEn ? 'Savings' : 'সঞ্চয়'}</option>
+              <option value="debt">{isEn ? 'Debts' : 'দেনা-পাওনা'}</option>
+              <option value="loan">{isEn ? 'Loans' : 'ঋণ'}</option>
+              <option value="bazar">{isEn ? 'Bazar' : 'বাজার'}</option>
+            </select>
+
+            <input
+              type="text"
+              inputMode="decimal"
+              value={minAmountStr}
+              onChange={(e) => setMinAmountStr(e.target.value)}
+              placeholder={isEn ? 'Min ৳' : 'কমপক্ষে ৳'}
+              className="min-h-[38px] px-2.5 rounded-lg bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-slate-200 tabular-nums"
+            />
+
+            <input
+              type="date"
+              value={fromDate}
+              onChange={(e) => setFromDate(e.target.value)}
+              aria-label={isEn ? 'From date' : 'শুরুর তারিখ'}
+              className="min-h-[38px] px-2 rounded-lg bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-slate-200"
+            />
+
+            <input
+              type="date"
+              value={toDate}
+              onChange={(e) => setToDate(e.target.value)}
+              aria-label={isEn ? 'To date' : 'শেষ তারিখ'}
+              className="min-h-[38px] px-2 rounded-lg bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-slate-200"
+            />
+          </div>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-4">
+          <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-2 tabular-nums">
+            {isEn
+              ? `${filteredHits.length} results`
+              : `${formatDigits(filteredHits.length, lang)}টি ফলাফল`}
+          </p>
+
+          {filteredHits.length === 0 ? (
+            <p className="text-sm text-center text-slate-500 dark:text-slate-400 py-10">
+              {isEn ? 'No matching transactions found' : 'কোনো লেনদেন পাওয়া যায়নি'}
+            </p>
+          ) : (
+            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              {filteredHits.slice(0, 80).map((hit) => (
+                <div key={hit.id} className="py-2.5 flex items-center justify-between gap-2.5">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className={`text-[11px] font-bold shrink-0 ${hit.badgeColor}`}>
+                        [{hit.typeLabel}]
+                      </span>
+                      <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                        {hit.title}
+                      </p>
+                    </div>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                      {hit.subtitle} · {formatBengaliDate(hit.date, true, lang)}
+                    </p>
+                  </div>
+                  <span className="text-sm font-bold text-slate-900 dark:text-slate-100 tabular-nums shrink-0">
+                    {formatTaka(hit.amount, { lang })}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

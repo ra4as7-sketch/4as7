@@ -1,0 +1,870 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowDownLeft,
+  ArrowUpRight,
+  CalendarClock,
+  ChevronDown,
+  ChevronUp,
+  Pencil,
+  Plus,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  CashAccountId,
+  HisabData,
+  LoanEntry,
+  LoanRepayment,
+} from '../types';
+import {
+  computeLoanTotals,
+  daysBetween,
+  formatBengaliDate,
+  formatDigits,
+  formatTaka,
+  getAccountLabel,
+  getTodayISO,
+  LoanSummary,
+  parseNumericInput,
+} from '../utils/bengali';
+import { AccountSelector } from './AccountSelector';
+
+interface LoansModalProps {
+  isOpen: boolean;
+  initialMode?: 'list' | 'add_loan' | 'repay';
+  data: HisabData;
+  balances: Record<'bkash' | 'bank' | 'cash' | 'loan', number>;
+  onClose: () => void;
+  onSaveLoan: (
+    loan: Omit<LoanEntry, 'id' | 'createdAt'>,
+    editId?: string
+  ) => void;
+  onDeleteLoan: (loanId: string) => void;
+  onSaveLoanRepayment: (
+    repayment: Omit<LoanRepayment, 'id' | 'createdAt' | 'linkedExpenseId'>,
+    editId?: string
+  ) => void;
+  onDeleteLoanRepayment: (repaymentId: string) => void;
+}
+
+export const LoansModal: React.FC<LoansModalProps> = ({
+  isOpen,
+  initialMode = 'list',
+  data,
+  balances,
+  onClose,
+  onSaveLoan,
+  onDeleteLoan,
+  onSaveLoanRepayment,
+  onDeleteLoanRepayment,
+}) => {
+  const lang = data.settings.language;
+  const isEn = lang === 'en';
+  const today = getTodayISO();
+
+  const loanStats = useMemo(() => computeLoanTotals(data), [data]);
+  const sortedSummaries = useMemo(() => {
+    return [...loanStats.summaries].sort((a, b) => {
+      const aActive = a.remaining > 0 ? 0 : 1;
+      const bActive = b.remaining > 0 ? 0 : 1;
+      if (aActive !== bActive) return aActive - bActive;
+      return b.loan.date.localeCompare(a.loan.date) || b.loan.createdAt - a.loan.createdAt;
+    });
+  }, [loanStats.summaries]);
+
+  const [view, setView] = useState<'list' | 'loan_form' | 'repay_form'>('list');
+  const [expandedHistoryId, setExpandedHistoryId] = useState<string | null>(null);
+
+  // Loan add/edit state
+  const [editingLoan, setEditingLoan] = useState<LoanEntry | null>(null);
+  const [lenderName, setLenderName] = useState('');
+  const [loanAmount, setLoanAmount] = useState('');
+  const [loanDate, setLoanDate] = useState(today);
+  const [loanDueDate, setLoanDueDate] = useState('');
+  const [loanNote, setLoanNote] = useState('');
+  const [isReceivedIntoAccount, setIsReceivedIntoAccount] = useState(true);
+  const [receivedAccount, setReceivedAccount] = useState<CashAccountId>(
+    data.settings.lastUsedAccount || 'cash'
+  );
+  const [loanError, setLoanError] = useState('');
+
+  // Repayment add/edit state
+  const [repayLoanSummary, setRepayLoanSummary] = useState<LoanSummary | null>(null);
+  const [editingRepayment, setEditingRepayment] = useState<LoanRepayment | null>(null);
+  const [repayAmount, setRepayAmount] = useState('');
+  const [repayAccount, setRepayAccount] = useState<CashAccountId>(
+    data.settings.lastUsedAccount || 'cash'
+  );
+  const [repayDate, setRepayDate] = useState(today);
+  const [repayNote, setRepayNote] = useState('');
+  const [repayError, setRepayError] = useState('');
+
+  const resetLoanForm = (loan?: LoanEntry) => {
+    if (loan) {
+      setEditingLoan(loan);
+      setLenderName(loan.lenderName);
+      setLoanAmount(String(loan.amount));
+      setLoanDate(loan.date);
+      setLoanDueDate(loan.dueDate || '');
+      setLoanNote(loan.note || '');
+      setIsReceivedIntoAccount(Boolean(loan.receivedAccount));
+      setReceivedAccount(loan.receivedAccount || data.settings.lastUsedAccount || 'cash');
+    } else {
+      setEditingLoan(null);
+      setLenderName('');
+      setLoanAmount('');
+      setLoanDate(today);
+      setLoanDueDate('');
+      setLoanNote('');
+      setIsReceivedIntoAccount(true);
+      setReceivedAccount(data.settings.lastUsedAccount || 'cash');
+    }
+    setLoanError('');
+    setView('loan_form');
+  };
+
+  const openRepayForm = (summary: LoanSummary, repayment?: LoanRepayment) => {
+    setRepayLoanSummary(summary);
+    if (repayment) {
+      setEditingRepayment(repayment);
+      setRepayAmount(String(repayment.amount));
+      setRepayAccount(repayment.fromAccount);
+      setRepayDate(repayment.date);
+      setRepayNote(repayment.note || '');
+    } else {
+      setEditingRepayment(null);
+      setRepayAmount(summary.remaining > 0 ? String(summary.remaining) : '');
+      setRepayAccount(data.settings.lastUsedAccount || 'cash');
+      setRepayDate(today);
+      setRepayNote('');
+    }
+    setRepayError('');
+    setView('repay_form');
+  };
+
+  useEffect(() => {
+    if (!isOpen) return;
+    if (initialMode === 'add_loan') {
+      resetLoanForm();
+    } else if (initialMode === 'repay') {
+      const firstActive = sortedSummaries.find((s) => s.remaining > 0);
+      if (firstActive) {
+        openRepayForm(firstActive);
+      } else {
+        setView('list');
+      }
+    } else {
+      setView('list');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, initialMode]);
+
+  if (!isOpen) return null;
+
+  const handleSubmitLoan = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!lenderName.trim()) {
+      setLoanError(isEn ? "Enter lender's name" : 'পাওনাদারের নাম লিখুন');
+      return;
+    }
+    const parsed = parseNumericInput(loanAmount);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      setLoanError(isEn ? 'Enter a valid positive amount' : 'সঠিক ধনাত্মক টাকার পরিমাণ লিখুন');
+      return;
+    }
+    if (!loanDate) {
+      setLoanError(isEn ? 'Select a date' : 'তারিখ নির্বাচন করুন');
+      return;
+    }
+
+    onSaveLoan(
+      {
+        lenderName: lenderName.trim(),
+        amount: Math.round(parsed * 100) / 100,
+        date: loanDate,
+        dueDate: loanDueDate || undefined,
+        note: loanNote.trim(),
+        receivedAccount: editingLoan?.linkedExpenseId
+          ? undefined
+          : isReceivedIntoAccount
+            ? receivedAccount
+            : undefined,
+        linkedExpenseId: editingLoan?.linkedExpenseId,
+      },
+      editingLoan?.id
+    );
+    setView('list');
+    setEditingLoan(null);
+  };
+
+  const parsedRepayAmount = parseNumericInput(repayAmount);
+  const availableForRepay =
+    editingRepayment && editingRepayment.fromAccount === repayAccount
+      ? balances[repayAccount] + editingRepayment.amount
+      : balances[repayAccount];
+  const repayExceedsBalance =
+    Number.isFinite(parsedRepayAmount) &&
+    parsedRepayAmount > 0 &&
+    parsedRepayAmount > availableForRepay;
+
+  const handleSubmitRepay = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!repayLoanSummary) return;
+    if (!Number.isFinite(parsedRepayAmount) || parsedRepayAmount <= 0) {
+      setRepayError(isEn ? 'Enter a valid positive amount' : 'সঠিক ধনাত্মক টাকার পরিমাণ লিখুন');
+      return;
+    }
+    if (!repayDate) {
+      setRepayError(isEn ? 'Select a date' : 'তারিখ নির্বাচন করুন');
+      return;
+    }
+
+    onSaveLoanRepayment(
+      {
+        loanId: repayLoanSummary.loan.id,
+        amount: Math.round(parsedRepayAmount * 100) / 100,
+        fromAccount: repayAccount,
+        date: repayDate,
+        note: repayNote.trim(),
+      },
+      editingRepayment?.id
+    );
+    setView('list');
+    setEditingRepayment(null);
+  };
+
+  const renderDueBadge = (dueDate: string, remaining: number) => {
+    if (!dueDate || remaining <= 0) return null;
+    if (dueDate < today) {
+      const daysLate = daysBetween(dueDate, today);
+      return (
+        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-600 dark:text-red-400">
+          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+          <span>
+            {isEn
+              ? `Overdue by ${daysLate} day${daysLate === 1 ? '' : 's'} (${formatBengaliDate(dueDate, false, lang)})`
+              : `${formatDigits(daysLate, lang)} দিন মেয়াদ পেরিয়েছে (${formatBengaliDate(dueDate, false, lang)})`}
+          </span>
+        </span>
+      );
+    }
+    if (dueDate === today) {
+      return (
+        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-red-600 dark:text-red-400">
+          <CalendarClock className="w-3.5 h-3.5 shrink-0" />
+          <span>{isEn ? 'Due today!' : 'আজই পরিশোধের শেষ দিন!'}</span>
+        </span>
+      );
+    }
+    const daysLeft = daysBetween(today, dueDate);
+    if (daysLeft <= 7) {
+      return (
+        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 dark:text-amber-400">
+          <CalendarClock className="w-3.5 h-3.5 shrink-0" />
+          <span>
+            {isEn
+              ? `Due in ${daysLeft} day${daysLeft === 1 ? '' : 's'} (${formatBengaliDate(dueDate, false, lang)})`
+              : `পরিশোধের আর ${formatDigits(daysLeft, lang)} দিন বাকি (${formatBengaliDate(dueDate, false, lang)})`}
+          </span>
+        </span>
+      );
+    }
+    return (
+      <span className="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
+        <CalendarClock className="w-3.5 h-3.5 shrink-0" />
+        <span>
+          {isEn ? 'Due: ' : 'পরিশোধের তারিখ: '}
+          {formatBengaliDate(dueDate, false, lang)}
+        </span>
+      </span>
+    );
+  };
+
+  return (
+    <div
+      className="fixed modal-above-nav z-[60] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs"
+      role="dialog"
+      aria-modal="true"
+      aria-label={isEn ? 'Loans Management' : 'ঋণের হিসাব'}
+    >
+      <div className="w-full sm:max-w-lg max-h-full flex flex-col rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#131A22] border-t sm:border border-slate-200 dark:border-slate-800 p-5 shadow-2xl">
+        <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-3 sm:hidden shrink-0" />
+
+        <div className="flex items-center justify-between mb-3 shrink-0">
+          <div>
+            <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+              {view === 'loan_form'
+                ? editingLoan
+                  ? isEn
+                    ? 'Edit Loan'
+                    : 'ঋণ সম্পাদনা'
+                  : isEn
+                    ? 'Add Loan / Loan Received'
+                    : 'নতুন ঋণ / ঋণ গ্রহণ'
+                : view === 'repay_form'
+                  ? editingRepayment
+                    ? isEn
+                      ? 'Edit Repayment'
+                      : 'পরিশোধ সম্পাদনা'
+                    : isEn
+                      ? 'Repay Loan'
+                      : 'ঋণ পরিশোধ'
+                  : isEn
+                    ? 'Loans (ঋণ)'
+                    : 'ঋণের হিসাব'}
+            </h2>
+            {view === 'list' && (
+              <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                {isEn ? 'Total Outstanding: ' : 'মোট বাকি ঋণ: '}
+                <strong className="text-red-600 dark:text-red-400">
+                  {formatTaka(loanStats.totalOutstanding, { lang })}
+                </strong>
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+            aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* LIST VIEW */}
+        {view === 'list' && (
+          <div className="flex-1 overflow-y-auto space-y-3.5 pr-0.5">
+            <div className="grid grid-cols-3 gap-2 p-3 rounded-xl bg-red-50/70 dark:bg-red-950/20 border border-red-200 dark:border-red-900/50 text-xs">
+              <div>
+                <p className="text-slate-500 dark:text-slate-400">
+                  {isEn ? 'Outstanding' : 'বাকি ঋণ'}
+                </p>
+                <p className="mt-0.5 text-sm font-bold text-red-600 dark:text-red-400 tabular-nums">
+                  {formatTaka(loanStats.totalOutstanding, { lang })}
+                </p>
+              </div>
+              <div>
+                <p className="text-slate-500 dark:text-slate-400">
+                  {isEn ? 'Total Borrowed' : 'মোট ঋণ'}
+                </p>
+                <p className="mt-0.5 text-sm font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                  {formatTaka(loanStats.totalBorrowed, { lang })}
+                </p>
+              </div>
+              <div>
+                <p className="text-slate-500 dark:text-slate-400">
+                  {isEn ? 'Repaid' : 'পরিশোধিত'}
+                </p>
+                <p className="mt-0.5 text-sm font-bold text-teal-700 dark:text-teal-400 tabular-nums">
+                  {formatTaka(loanStats.totalRepaid, { lang })}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => resetLoanForm()}
+              className="w-full min-h-[44px] rounded-xl bg-red-600 hover:bg-red-700 text-sm font-semibold text-white flex items-center justify-center gap-1.5"
+            >
+              <Plus className="w-4 h-4" />
+              <span>{isEn ? 'New Loan / Loan Received' : 'নতুন ঋণ যোগ / ঋণ গ্রহণ'}</span>
+            </button>
+
+            {sortedSummaries.length === 0 && loanStats.unlinkedLoanExpenses.length === 0 ? (
+              <div className="py-8 text-center space-y-1.5">
+                <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+                  {isEn ? 'No loans recorded' : 'কোনো ঋণের হিসাব নেই'}
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {isEn
+                    ? 'Add borrowed money or pay an expense using Loan to track repayments and due dates.'
+                    : 'টাকা ধার নিলে বা ঋণ থেকে খরচ করলে এখানে প্রতিটি ঋণের বাকি ও পরিশোধের তারিখ দেখাবে।'}
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {sortedSummaries.map((summary) => {
+                  const { loan, totalBorrowed, totalRepaid, remaining, repayments, linkedExpenses } =
+                    summary;
+                  const pct = totalBorrowed > 0 ? Math.min(100, (totalRepaid / totalBorrowed) * 100) : 0;
+                  const isExpanded = expandedHistoryId === loan.id;
+
+                  return (
+                    <div
+                      key={loan.id}
+                      className="rounded-2xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 p-3.5 space-y-2.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <p className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+                              {loan.lenderName}
+                            </p>
+                            {remaining === 0 && (
+                              <span className="px-1.5 py-0.5 rounded bg-teal-600/15 text-teal-700 dark:text-teal-300 text-[10px] font-semibold">
+                                {isEn ? 'Settled' : 'পরিশোধিত'}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-slate-500 dark:text-slate-400">
+                            {formatBengaliDate(loan.date, false, lang)}
+                            {loan.receivedAccount &&
+                              ` · ${
+                                isEn
+                                  ? `Received in ${getAccountLabel(loan.receivedAccount, lang)}`
+                                  : `${getAccountLabel(loan.receivedAccount, lang)}-এ গৃহীত`
+                              }`}
+                            {loan.linkedExpenseId &&
+                              ` · ${isEn ? 'From loan expense' : 'ঋণ খরচ থেকে'}`}
+                          </p>
+                          {loan.note && (
+                            <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                              {loan.note}
+                            </p>
+                          )}
+                          {loan.dueDate && (
+                            <div className="mt-1">{renderDueBadge(loan.dueDate, remaining)}</div>
+                          )}
+                        </div>
+
+                        <div className="text-right shrink-0">
+                          <p
+                            className={`text-base font-bold tabular-nums ${
+                              remaining > 0
+                                ? 'text-red-600 dark:text-red-400'
+                                : 'text-teal-700 dark:text-teal-400'
+                            }`}
+                          >
+                            {formatTaka(remaining, { lang })}
+                          </p>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                            {isEn ? 'of ' : 'মোট '}
+                            {formatTaka(totalBorrowed, { lang })}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="h-1.5 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-teal-600 transition-all duration-300"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                        <div className="flex items-center gap-1.5">
+                          {remaining > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => openRepayForm(summary)}
+                              className="min-h-[36px] px-3 rounded-lg bg-teal-700 hover:bg-teal-800 text-xs font-semibold text-white"
+                            >
+                              {isEn ? 'Repay' : 'পরিশোধ করুন'}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedHistoryId(isExpanded ? null : loan.id)
+                            }
+                            className="min-h-[36px] px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300 flex items-center gap-1"
+                          >
+                            <span>{isEn ? 'History' : 'ইতিহাস'}</span>
+                            {isExpanded ? (
+                              <ChevronUp className="w-3.5 h-3.5" />
+                            ) : (
+                              <ChevronDown className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        </div>
+
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => resetLoanForm(loan)}
+                            aria-label={isEn ? 'Edit loan' : 'ঋণ সম্পাদনা'}
+                            className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-400 hover:text-teal-700 dark:hover:text-teal-400"
+                          >
+                            <Pencil className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteLoan(loan.id)}
+                            aria-label={isEn ? 'Delete loan' : 'ঋণ মুছুন'}
+                            className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-400 hover:text-red-600"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {isExpanded && (
+                        <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
+                          <div className="flex items-center justify-between text-xs py-1">
+                            <div className="flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
+                              <ArrowDownLeft className="w-3.5 h-3.5 text-red-600 dark:text-red-400 shrink-0" />
+                              <span>
+                                {isEn ? 'Initial Loan' : 'মূল ঋণ'} ·{' '}
+                                {formatBengaliDate(loan.date, false, lang)}
+                              </span>
+                            </div>
+                            <span className="font-bold text-red-600 dark:text-red-400 tabular-nums">
+                              +{formatTaka(loan.amount, { lang })}
+                            </span>
+                          </div>
+
+                          {linkedExpenses
+                            .filter((e) => e.id !== loan.linkedExpenseId)
+                            .map((exp) => (
+                              <div
+                                key={exp.id}
+                                className="flex items-center justify-between text-xs py-1"
+                              >
+                                <div className="flex items-center gap-1.5 text-slate-700 dark:text-slate-300 min-w-0">
+                                  <ArrowDownLeft className="w-3.5 h-3.5 text-red-600 dark:text-red-400 shrink-0" />
+                                  <span className="truncate">
+                                    {exp.note || (isEn ? 'Loan expense' : 'ঋণ থেকে খরচ')} ·{' '}
+                                    {formatBengaliDate(exp.date, false, lang)}
+                                  </span>
+                                </div>
+                                <span className="font-bold text-red-600 dark:text-red-400 tabular-nums shrink-0">
+                                  +{formatTaka(exp.amount, { lang })}
+                                </span>
+                              </div>
+                            ))}
+
+                          {repayments.length === 0 ? (
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400 py-1">
+                              {isEn ? 'No repayments recorded yet.' : 'এখনো কোনো পরিশোধ করা হয়নি।'}
+                            </p>
+                          ) : (
+                            repayments.map((rep) => (
+                              <div
+                                key={rep.id}
+                                className="flex items-center justify-between gap-2 text-xs py-1"
+                              >
+                                <div className="flex items-center gap-1.5 text-slate-700 dark:text-slate-300 min-w-0">
+                                  <ArrowUpRight className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400 shrink-0" />
+                                  <div className="min-w-0">
+                                    <p className="truncate font-medium">
+                                      {rep.note || (isEn ? 'Repayment' : 'পরিশোধ')} ·{' '}
+                                      {getAccountLabel(rep.fromAccount, lang)}
+                                    </p>
+                                    <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                                      {formatBengaliDate(rep.date, false, lang)}
+                                    </p>
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <span className="font-bold text-teal-700 dark:text-teal-400 tabular-nums">
+                                    -{formatTaka(rep.amount, { lang })}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => openRepayForm(summary, rep)}
+                                    aria-label={isEn ? 'Edit repayment' : 'পরিশোধ সম্পাদনা'}
+                                    className="p-1 text-slate-400 hover:text-teal-700"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => onDeleteLoanRepayment(rep.id)}
+                                    aria-label={isEn ? 'Delete repayment' : 'পরিশোধ মুছুন'}
+                                    className="p-1 text-slate-400 hover:text-red-600"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ADD / EDIT LOAN FORM */}
+        {view === 'loan_form' && (
+          <form onSubmit={handleSubmitLoan} className="flex-1 overflow-y-auto space-y-3.5 pr-0.5">
+            <div>
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                {isEn ? 'Lender Name' : 'পাওনাদার / ঋণদাতার নাম'}
+              </label>
+              <input
+                type="text"
+                autoFocus
+                placeholder={isEn ? 'e.g. Rahim Bhai' : 'যেমন: রহিম ভাই'}
+                value={lenderName}
+                onChange={(e) => {
+                  setLenderName(e.target.value);
+                  setLoanError('');
+                }}
+                className="w-full min-h-[44px] px-3.5 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                {isEn ? 'Loan Amount (৳)' : 'ঋণের পরিমাণ (৳)'}
+              </label>
+              <input
+                type="text"
+                inputMode="decimal"
+                placeholder={isEn ? 'e.g. 5000' : 'যেমন: ৫০০০'}
+                value={loanAmount}
+                onChange={(e) => {
+                  setLoanAmount(e.target.value);
+                  setLoanError('');
+                }}
+                className="w-full min-h-[48px] px-3.5 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-xl font-bold text-slate-900 dark:text-slate-100 tabular-nums"
+              />
+            </div>
+
+            {!editingLoan?.linkedExpenseId && (
+              <div className="space-y-2.5 p-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800">
+                <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  {isEn ? 'Did you receive this loan into an account?' : 'টাকা কি কোনো অ্যাকাউন্টে পেয়েছেন?'}
+                </span>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsReceivedIntoAccount(true)}
+                    className={`min-h-[38px] px-2.5 rounded-xl text-xs font-semibold border ${
+                      isReceivedIntoAccount
+                        ? 'bg-teal-700 text-white border-teal-700'
+                        : 'bg-white dark:bg-[#131A22] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                    }`}
+                  >
+                    {isEn ? 'Yes — Loan Received' : 'হ্যাঁ — অ্যাকাউন্টে এসেছে'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsReceivedIntoAccount(false)}
+                    className={`min-h-[38px] px-2.5 rounded-xl text-xs font-semibold border ${
+                      !isReceivedIntoAccount
+                        ? 'bg-teal-700 text-white border-teal-700'
+                        : 'bg-white dark:bg-[#131A22] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                    }`}
+                  >
+                    {isEn ? 'No — Liability Only' : 'না — শুধু ঋণের হিসাব'}
+                  </button>
+                </div>
+
+                {isReceivedIntoAccount && (
+                  <>
+                    <AccountSelector
+                      value={receivedAccount}
+                      onChange={(acc) => {
+                        if (acc !== 'loan') setReceivedAccount(acc);
+                      }}
+                      balances={balances}
+                      lang={lang}
+                      includeLoan={false}
+                      label={isEn ? 'Received Into Account' : 'কোন অ্যাকাউন্টে টাকা এসেছে'}
+                    />
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {isEn
+                        ? 'Increases the chosen account balance & total Loan (not counted as income).'
+                        : 'নির্বাচিত অ্যাকাউন্ট ব্যালেন্স ও মোট ঋণ বাড়বে (আয় হিসেবে গণ্য হবে না)।'}
+                    </p>
+                  </>
+                )}
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  {isEn ? 'Loan Date' : 'ঋণের তারিখ'}
+                </label>
+                <input
+                  type="date"
+                  value={loanDate}
+                  onChange={(e) => setLoanDate(e.target.value)}
+                  className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  {isEn ? 'Due Date (optional)' : 'পরিশোধের তারিখ (ঐচ্ছিক)'}
+                </label>
+                <input
+                  type="date"
+                  value={loanDueDate}
+                  onChange={(e) => setLoanDueDate(e.target.value)}
+                  className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                {isEn ? 'Note (optional)' : 'নোট (ঐচ্ছিক)'}
+              </label>
+              <input
+                type="text"
+                placeholder={isEn ? 'e.g. Medical emergency' : 'যেমন: জরুরি প্রয়োজন'}
+                value={loanNote}
+                onChange={(e) => setLoanNote(e.target.value)}
+                className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+              />
+            </div>
+
+            {loanError && <p className="text-xs text-red-600 dark:text-red-400">{loanError}</p>}
+
+            <div className="flex gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setView('list');
+                  setEditingLoan(null);
+                }}
+                className="flex-1 min-h-[46px] rounded-xl border border-slate-300 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-300"
+              >
+                {isEn ? 'Back' : 'পিছনে'}
+              </button>
+              <button
+                type="submit"
+                className="flex-[2] min-h-[46px] rounded-xl bg-red-600 hover:bg-red-700 text-sm font-semibold text-white"
+              >
+                {editingLoan
+                  ? isEn
+                    ? 'Update Loan'
+                    : 'আপডেট করুন'
+                  : isEn
+                    ? 'Save Loan'
+                    : 'ঋণ সংরক্ষণ করুন'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* REPAYMENT FORM */}
+        {view === 'repay_form' && repayLoanSummary && (
+          <form onSubmit={handleSubmitRepay} className="flex-1 overflow-y-auto space-y-3.5 pr-0.5">
+            <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 p-3 flex items-center justify-between">
+              <div>
+                <p className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                  {repayLoanSummary.loan.lenderName}
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {isEn ? 'Remaining loan balance' : 'বাকি ঋণের পরিমাণ'}
+                </p>
+              </div>
+              <span className="text-base font-bold text-red-600 dark:text-red-400 tabular-nums">
+                {formatTaka(repayLoanSummary.remaining, { lang })}
+              </span>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                {isEn ? 'Repayment Amount (৳)' : 'পরিশোধের পরিমাণ (৳)'}
+              </label>
+              <input
+                type="text"
+                inputMode="decimal"
+                autoFocus
+                placeholder={isEn ? 'e.g. 500' : 'যেমন: ৫০০'}
+                value={repayAmount}
+                onChange={(e) => {
+                  setRepayAmount(e.target.value);
+                  setRepayError('');
+                }}
+                className="w-full min-h-[48px] px-3.5 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-xl font-bold text-slate-900 dark:text-slate-100 tabular-nums"
+              />
+            </div>
+
+            <AccountSelector
+              value={repayAccount}
+              onChange={(acc) => {
+                if (acc !== 'loan') setRepayAccount(acc);
+              }}
+              balances={balances}
+              lang={lang}
+              includeLoan={false}
+              label={isEn ? 'Pay From Account' : 'কোন অ্যাকাউন্ট থেকে পরিশোধ করবেন'}
+            />
+
+            {repayExceedsBalance && (
+              <div className="rounded-xl bg-amber-500/12 border border-amber-600/30 px-3 py-2 flex items-start gap-2 text-xs text-amber-800 dark:text-amber-200">
+                <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                <span>
+                  {isEn
+                    ? `Warning: ${getAccountLabel(repayAccount, lang)} only has ${formatTaka(availableForRepay, { lang })}.`
+                    : `সতর্কতা: ${getAccountLabel(repayAccount, lang)} অ্যাকাউন্টে আছে ${formatTaka(availableForRepay, { lang })}।`}
+                </span>
+              </div>
+            )}
+
+            <p className="text-xs rounded-xl bg-slate-100 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 px-3 py-2 text-slate-600 dark:text-slate-300">
+              {isEn
+                ? 'Counted as an expense under “Loan Repayment” and deducted from the selected account.'
+                : 'এটি “ঋণ পরিশোধ” ক্যাটাগরিতে খরচ হিসেবে যুক্ত হবে এবং নির্বাচিত অ্যাকাউন্ট থেকে কমবে।'}
+            </p>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  {isEn ? 'Date' : 'তারিখ'}
+                </label>
+                <input
+                  type="date"
+                  value={repayDate}
+                  onChange={(e) => setRepayDate(e.target.value)}
+                  className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  {isEn ? 'Note (optional)' : 'নোট (ঐচ্ছিক)'}
+                </label>
+                <input
+                  type="text"
+                  placeholder={isEn ? 'e.g. Partial' : 'যেমন: আংশিক কিস্তি'}
+                  value={repayNote}
+                  onChange={(e) => setRepayNote(e.target.value)}
+                  className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+                />
+              </div>
+            </div>
+
+            {repayError && <p className="text-xs text-red-600 dark:text-red-400">{repayError}</p>}
+
+            <div className="flex gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setView('list');
+                  setEditingRepayment(null);
+                }}
+                className="flex-1 min-h-[46px] rounded-xl border border-slate-300 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-300"
+              >
+                {isEn ? 'Back' : 'পিছনে'}
+              </button>
+              <button
+                type="submit"
+                className="flex-[2] min-h-[46px] rounded-xl bg-teal-700 hover:bg-teal-800 text-sm font-semibold text-white"
+              >
+                {editingRepayment
+                  ? isEn
+                    ? 'Update Repayment'
+                    : 'আপডেট করুন'
+                  : isEn
+                    ? 'Confirm Repayment'
+                    : 'পরিশোধ নিশ্চিত করুন'}
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+    </div>
+  );
+};

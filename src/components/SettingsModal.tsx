@@ -1,0 +1,831 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Bell,
+  Database,
+  Download,
+  FolderPlus,
+  Languages,
+  Lock,
+  Moon,
+  PieChart,
+  ShieldCheck,
+  Sun,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import {
+  CashAccountId,
+  CategoryGroupId,
+  HisabData,
+  Language,
+  ReminderSettings,
+} from '../types';
+import { validateBackupJson } from '../storage/db';
+import {
+  CASH_ACCOUNTS,
+  formatDigits,
+  getAccountLabel,
+  hashPin,
+  parseNumericInput,
+  toEnglishDigits,
+} from '../utils/bengali';
+import { CATEGORY_GROUPS } from '../utils/categories';
+import { deliverFileOrFallback } from '../utils/exports';
+import {
+  requestNotificationPermission,
+  sendTestNotification,
+} from '../utils/notifications';
+import { CategoryIcon } from './CategoryIcon';
+import { PWAInstallButton } from './PWAComponents';
+
+interface SettingsContentProps {
+  data: HisabData;
+  onToggleTheme: () => void;
+  onToggleCountExpensesInBudget: () => void;
+  onChangeLanguage: (lang: Language) => void;
+  onUpdatePin: (enabled: boolean, pinHash: string) => void;
+  onUpdateLowBalanceSettings: (
+    total: number,
+    byAccount: Partial<Record<CashAccountId, number>>
+  ) => void;
+  onUpdateReminderSettings: (reminders: ReminderSettings) => void;
+  onCreateCustomCategory: (input: {
+    nameBn: string;
+    nameEn: string;
+    groupId: CategoryGroupId;
+  }) => string;
+  onDeleteCustomCategory: (id: string) => void;
+  onRestoreData: (newData: HisabData) => void;
+  onLoadSampleData: () => void;
+  onResetAllData: () => void;
+  onNotify: (msg: string) => void;
+  onClose?: () => void;
+}
+
+interface SettingsModalProps extends SettingsContentProps {
+  isOpen: boolean;
+  onClose: () => void;
+}
+
+export const SettingsView: React.FC<SettingsContentProps> = ({
+  onClose,
+  data,
+  onToggleTheme,
+  onToggleCountExpensesInBudget,
+  onChangeLanguage,
+  onUpdatePin,
+  onUpdateLowBalanceSettings,
+  onUpdateReminderSettings,
+  onCreateCustomCategory,
+  onDeleteCustomCategory,
+  onRestoreData,
+  onLoadSampleData,
+  onResetAllData,
+  onNotify,
+}) => {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [pinInput, setPinInput] = useState('');
+  const [pinMode, setPinMode] = useState<'idle' | 'setup'>('idle');
+  const [pinError, setPinError] = useState('');
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [confirmSample, setConfirmSample] = useState(false);
+
+  // Low balance alert inputs
+  const [lowTotalStr, setLowTotalStr] = useState('');
+  const [lowAccStrs, setLowAccStrs] = useState<Record<CashAccountId, string>>({
+    bkash: '',
+    bank: '',
+    cash: '',
+  });
+
+  // Custom category inline form
+  const [catNameBn, setCatNameBn] = useState('');
+  const [catNameEn, setCatNameEn] = useState('');
+  const [catGroupId, setCatGroupId] = useState<CategoryGroupId>('others');
+  const [catError, setCatError] = useState('');
+
+  useEffect(() => {
+    setLowTotalStr(data.settings.lowBalanceTotal > 0 ? String(data.settings.lowBalanceTotal) : '');
+    setLowAccStrs({
+      bkash: (data.settings.lowBalanceByAccount?.bkash || 0) > 0 ? String(data.settings.lowBalanceByAccount.bkash) : '',
+      bank: (data.settings.lowBalanceByAccount?.bank || 0) > 0 ? String(data.settings.lowBalanceByAccount.bank) : '',
+      cash: (data.settings.lowBalanceByAccount?.cash || 0) > 0 ? String(data.settings.lowBalanceByAccount.cash) : '',
+    });
+    setCatError('');
+  }, [data.settings.lowBalanceTotal, data.settings.lowBalanceByAccount]);
+
+  const isDark = data.settings.theme === 'dark';
+  const lang = data.settings.language;
+  const isEn = lang === 'en';
+  const reminders = data.settings.reminders || {
+    upcomingEnabled: true,
+    debtDueEnabled: true,
+    dailyEnabled: false,
+    dailyTime: '21:00',
+    lowBalanceEnabled: true,
+  };
+
+  const handleExport = async () => {
+    const json = JSON.stringify(data, null, 2);
+    const blob = new Blob([json], { type: 'application/json' });
+    const filename = `hisab-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    const res = await deliverFileOrFallback(blob, filename, json);
+    if (res === 'shared') {
+      onNotify(isEn ? 'Backup file shared/saved' : 'ব্যাকআপ ফাইল শেয়ার/সংরক্ষিত হয়েছে');
+    } else if (res === 'copied') {
+      onNotify(isEn ? 'Backup JSON copied to clipboard' : 'ব্যাকআপ ডাটা ক্লিপবোর্ডে কপি হয়েছে');
+    } else if (res === 'downloaded') {
+      onNotify(isEn ? 'Backup file downloaded' : 'ব্যাকআপ ফাইল ডাউনলোড হয়েছে');
+    } else {
+      onNotify(isEn ? 'Backup export failed' : 'ব্যাকআপ এক্সপোর্ট ব্যর্থ হয়েছে');
+    }
+  };
+
+  const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const content = String(reader.result || '');
+      const validated = validateBackupJson(content);
+      if (!validated) {
+        onNotify(isEn ? 'Invalid Hisab backup file' : 'সঠিক হিসাব ব্যাকআপ ফাইল নয়');
+        return;
+      }
+      onRestoreData(validated);
+      onNotify(isEn ? 'Data restored from backup' : 'ব্যাকআপ থেকে ডাটা রিস্টোর হয়েছে');
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  const handleSavePin = (e: React.FormEvent) => {
+    e.preventDefault();
+    const eng = toEnglishDigits(pinInput).replace(/\D/g, '');
+    if (eng.length !== 4) {
+      setPinError(isEn ? 'Enter a 4-digit PIN' : 'ঠিক ৪ সংখ্যার পিন দিন');
+      return;
+    }
+    onUpdatePin(true, hashPin(eng));
+    setPinInput('');
+    setPinError('');
+    setPinMode('idle');
+    onNotify(isEn ? 'PIN lock enabled' : 'পিন লক চালু হয়েছে');
+  };
+
+  const handleSaveLowBalance = (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsedTotal = lowTotalStr.trim() ? parseNumericInput(lowTotalStr) : 0;
+    const byAcc: Partial<Record<CashAccountId, number>> = {};
+    for (const acc of CASH_ACCOUNTS) {
+      const raw = lowAccStrs[acc].trim();
+      const val = raw ? parseNumericInput(raw) : 0;
+      if (Number.isFinite(val) && val > 0) {
+        byAcc[acc] = Math.round(val);
+      }
+    }
+    onUpdateLowBalanceSettings(
+      Number.isFinite(parsedTotal) && parsedTotal > 0 ? Math.round(parsedTotal) : 0,
+      byAcc
+    );
+    onNotify(isEn ? 'Low balance alert thresholds saved' : 'কম ব্যালেন্স সতর্কতার সীমা সংরক্ষিত হয়েছে');
+  };
+
+  const toggleReminder = async (key: keyof ReminderSettings) => {
+    if (key === 'dailyTime') return;
+    const nextVal = !reminders[key];
+    if (nextVal) {
+      await requestNotificationPermission();
+    }
+    onUpdateReminderSettings({
+      ...reminders,
+      [key]: nextVal,
+    });
+  };
+
+  const handleAddCustomCat = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!catNameBn.trim() && !catNameEn.trim()) {
+      setCatError(isEn ? 'Enter a category name' : 'ক্যাটাগরির নাম লিখুন');
+      return;
+    }
+    onCreateCustomCategory({
+      nameBn: catNameBn.trim() || catNameEn.trim(),
+      nameEn: catNameEn.trim() || catNameBn.trim(),
+      groupId: catGroupId,
+    });
+    setCatNameBn('');
+    setCatNameEn('');
+    setCatError('');
+    onNotify(isEn ? 'Custom category added' : 'কাস্টম ক্যাটাগরি যোগ হয়েছে');
+  };
+
+  return (
+    <div className={onClose ? 'space-y-4' : 'space-y-4 max-w-2xl mx-auto'}>
+      <div className="flex items-center justify-between">
+        <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+          {isEn ? 'Settings & Security' : 'সেটিংস ও নিরাপত্তা'}
+        </h2>
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+            aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
+          >
+            <X className="w-5 h-5" />
+          </button>
+        )}
+      </div>
+
+      <div className="space-y-4">
+          {/* Language Option */}
+          <div className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800">
+            <div className="flex items-center gap-3">
+              <Languages className="w-5 h-5 text-teal-700 dark:text-teal-400 shrink-0" />
+              <div>
+                <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  {isEn ? 'Language / ভাষা' : 'ভাষা / Language'}
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {isEn ? 'Switch between Bengali & English' : 'বাংলা ও ইংরেজি পরিবর্তন করুন'}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-1 p-1 rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-700 shrink-0">
+              <button
+                type="button"
+                onClick={() => onChangeLanguage('bn')}
+                className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold transition-colors ${
+                  lang === 'bn'
+                    ? 'bg-teal-700 text-white'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                বাং
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeLanguage('en')}
+                className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold transition-colors ${
+                  lang === 'en'
+                    ? 'bg-teal-700 text-white'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                EN
+              </button>
+            </div>
+          </div>
+
+          {/* Dark Mode */}
+          <div className="flex items-center justify-between p-3.5 rounded-2xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800">
+            <div className="flex items-center gap-3">
+              {isDark ? (
+                <Moon className="w-5 h-5 text-teal-400" />
+              ) : (
+                <Sun className="w-5 h-5 text-amber-600" />
+              )}
+              <div>
+                <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  {isEn ? 'Dark Mode' : 'ডার্ক মোড'}
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {isDark
+                    ? isEn
+                      ? 'Dark theme enabled'
+                      : 'রাতের আরামদায়ক অন্ধকার থিম চালু'
+                    : isEn
+                      ? 'Clean light theme enabled'
+                      : 'পরিষ্কার দিনের থিম চালু'}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={isDark}
+              onClick={onToggleTheme}
+              className={`min-h-[40px] px-3.5 rounded-xl text-xs font-semibold transition-colors ${
+                isDark
+                  ? 'bg-teal-600 text-white'
+                  : 'bg-slate-200 text-slate-800 hover:bg-slate-300'
+              }`}
+            >
+              {isDark ? (isEn ? 'On' : 'চালু') : isEn ? 'Off' : 'বন্ধ'}
+            </button>
+          </div>
+
+          {/* Count All Expenses in Budget Toggle */}
+          <div className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800">
+            <div className="flex items-center gap-3">
+              <PieChart className="w-5 h-5 text-teal-700 dark:text-teal-400 shrink-0" />
+              <div>
+                <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  {isEn ? 'Count all expenses in budget' : 'সব খরচ বাজেটে ধরুন'}
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {data.settings.countExpensesInBudget
+                    ? isEn
+                      ? 'On: every daily expense counts in the monthly budget'
+                      : 'চালু: এই মাসের সব দৈনিক খরচই বাজেটে ধরা হচ্ছে'
+                    : isEn
+                      ? 'Off: only ticked estimated expenses count in the monthly budget'
+                      : 'বন্ধ: শুধু টিক দেওয়া সম্ভাব্য খরচই বাজেটে ধরা হচ্ছে'}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={data.settings.countExpensesInBudget}
+              onClick={onToggleCountExpensesInBudget}
+              className={`min-h-[40px] px-3.5 rounded-xl text-xs font-semibold transition-colors shrink-0 ${
+                data.settings.countExpensesInBudget
+                  ? 'bg-teal-600 text-white'
+                  : 'bg-slate-200 dark:bg-slate-800 text-slate-800 dark:text-slate-200 hover:bg-slate-300'
+              }`}
+            >
+              {data.settings.countExpensesInBudget
+                ? isEn
+                  ? 'On'
+                  : 'চালু'
+                : isEn
+                  ? 'Off'
+                  : 'বন্ধ'}
+            </button>
+          </div>
+
+          {/* Low Balance Alert Thresholds */}
+          <form
+            onSubmit={handleSaveLowBalance}
+            className="p-3.5 rounded-2xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 space-y-2.5"
+          >
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+              <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                {isEn ? 'Low Balance Alert Thresholds' : 'কম ব্যালেন্স সতর্কতার সীমা'}
+              </p>
+            </div>
+            <div>
+              <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                {isEn ? 'Total Available Balance Alert (৳)' : 'মোট ব্যালেন্স এর নিচে নামলে সতর্কতা (৳)'}
+              </label>
+              <input
+                type="text"
+                inputMode="decimal"
+                placeholder={isEn ? 'e.g. 500 (0 = off)' : 'যেমন: ৫০০ (০ = বন্ধ)'}
+                value={lowTotalStr}
+                onChange={(e) => setLowTotalStr(e.target.value)}
+                className="w-full min-h-[40px] px-3 rounded-xl bg-white dark:bg-[#131A22] border border-slate-300 dark:border-slate-700 text-sm font-bold text-slate-900 dark:text-slate-100 tabular-nums"
+              />
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {CASH_ACCOUNTS.map((acc) => (
+                <div key={acc}>
+                  <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1 truncate">
+                    {getAccountLabel(acc, lang)}
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="০"
+                    value={lowAccStrs[acc]}
+                    onChange={(e) =>
+                      setLowAccStrs((prev) => ({ ...prev, [acc]: e.target.value }))
+                    }
+                    className="w-full min-h-[38px] px-2.5 rounded-lg bg-white dark:bg-[#131A22] border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-slate-100 tabular-nums"
+                  />
+                </div>
+              ))}
+            </div>
+            <button
+              type="submit"
+              className="w-full min-h-[40px] rounded-xl bg-teal-700 hover:bg-teal-800 text-xs font-semibold text-white"
+            >
+              {isEn ? 'Save Thresholds' : 'সতর্কতার সীমা সেভ করুন'}
+            </button>
+          </form>
+
+          {/* Notification Reminders */}
+          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Bell className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0" />
+                <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  {isEn ? 'Notification Reminders' : 'নোটিফিকেশন রিমাইন্ডার'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  const ok = await sendTestNotification(lang);
+                  onNotify(
+                    ok
+                      ? isEn
+                        ? 'Test notification sent'
+                        : 'টেস্ট নোটিফিকেশন পাঠানো হয়েছে'
+                      : isEn
+                        ? 'Notification permission not granted'
+                        : 'নোটিফিকেশন অনুমতি দেওয়া হয়নি'
+                  );
+                }}
+                className="min-h-[32px] px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131A22] text-[11px] font-semibold text-slate-700 dark:text-slate-200"
+              >
+                {isEn ? 'Test Alert' : 'টেস্ট করুন'}
+              </button>
+            </div>
+
+            {(
+              [
+                {
+                  key: 'upcomingEnabled',
+                  labelBn: 'আপকামিং খরচের তারিখ (আজ ও আগামীকাল)',
+                  labelEn: 'Upcoming expense due dates',
+                },
+                {
+                  key: 'debtDueEnabled',
+                  labelBn: 'ঋণ ও দেনা পরিশোধের তারিখ',
+                  labelEn: 'Loan & debt due date alerts',
+                },
+                {
+                  key: 'lowBalanceEnabled',
+                  labelBn: 'ব্যালেন্স সীমার নিচে নামলে নোটিফিকেশন',
+                  labelEn: 'Low balance notification alert',
+                },
+                {
+                  key: 'dailyEnabled',
+                  labelBn: 'প্রতিদিন "আজকের খরচ লিখেছেন?" রিমাইন্ডার',
+                  labelEn: 'Daily expense check-in reminder',
+                },
+              ] as const
+            ).map((item) => {
+              const checked = reminders[item.key];
+              return (
+                <div key={item.key} className="flex items-center justify-between gap-2 py-1">
+                  <span className="text-xs text-slate-700 dark:text-slate-300">
+                    {isEn ? item.labelEn : item.labelBn}
+                  </span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={checked}
+                    onClick={() => void toggleReminder(item.key)}
+                    className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold shrink-0 ${
+                      checked
+                        ? 'bg-teal-600 text-white'
+                        : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    {checked ? (isEn ? 'On' : 'চালু') : isEn ? 'Off' : 'বন্ধ'}
+                  </button>
+                </div>
+              );
+            })}
+
+            {reminders.dailyEnabled && (
+              <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200 dark:border-slate-800">
+                <label className="text-xs text-slate-600 dark:text-slate-400">
+                  {isEn ? 'Daily reminder time' : 'দৈনিক রিমাইন্ডারের সময়'}
+                </label>
+                <input
+                  type="time"
+                  value={reminders.dailyTime || '21:00'}
+                  onChange={(e) =>
+                    onUpdateReminderSettings({
+                      ...reminders,
+                      dailyTime: e.target.value || '21:00',
+                    })
+                  }
+                  className="min-h-[38px] px-2.5 rounded-lg bg-white dark:bg-[#131A22] border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-900 dark:text-slate-100"
+                />
+              </div>
+            )}
+          </div>
+
+          {/* Custom Categories Manager */}
+          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 space-y-2.5">
+            <div className="flex items-center gap-2">
+              <FolderPlus className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0" />
+              <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                {isEn ? 'Custom Categories' : 'কাস্টম ক্যাটাগরি'}
+              </p>
+            </div>
+
+            {data.customCategories.length > 0 && (
+              <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 px-3">
+                {data.customCategories.map((c) => (
+                  <div key={c.id} className="py-2 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <CategoryIcon
+                        categoryId={c.id}
+                        customCategories={data.customCategories}
+                        className="w-4 h-4 shrink-0"
+                      />
+                      <span className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">
+                        {c.nameBn}
+                        {c.nameEn && c.nameEn !== c.nameBn ? ` · ${c.nameEn}` : ''}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteCustomCategory(c.id)}
+                      aria-label={isEn ? 'Delete custom category' : 'কাস্টম ক্যাটাগরি মুছুন'}
+                      className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-slate-400 hover:text-red-600"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <form onSubmit={handleAddCustomCat} className="space-y-2">
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  placeholder={isEn ? 'Bengali name *' : 'বাংলা নাম *'}
+                  value={catNameBn}
+                  onChange={(e) => {
+                    setCatNameBn(e.target.value);
+                    setCatError('');
+                  }}
+                  className="min-h-[38px] px-2.5 rounded-lg bg-white dark:bg-[#131A22] border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100"
+                />
+                <input
+                  type="text"
+                  placeholder={isEn ? 'English (optional)' : 'ইংরেজি (ঐচ্ছিক)'}
+                  value={catNameEn}
+                  onChange={(e) => {
+                    setCatNameEn(e.target.value);
+                    setCatError('');
+                  }}
+                  className="min-h-[38px] px-2.5 rounded-lg bg-white dark:bg-[#131A22] border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <div className="flex gap-2">
+                <select
+                  value={catGroupId}
+                  onChange={(e) => setCatGroupId(e.target.value as CategoryGroupId)}
+                  className="flex-1 min-h-[38px] px-2.5 rounded-lg bg-white dark:bg-[#131A22] border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100"
+                >
+                  {CATEGORY_GROUPS.filter((g) => g.id !== 'system').map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {isEn ? g.nameEn : g.nameBn}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="submit"
+                  className="min-h-[38px] px-3 rounded-lg bg-teal-700 hover:bg-teal-800 text-xs font-semibold text-white whitespace-nowrap"
+                >
+                  {isEn ? '+ Add' : '+ যোগ করুন'}
+                </button>
+              </div>
+              {catError && <p className="text-[11px] text-red-600 dark:text-red-400">{catError}</p>}
+            </form>
+          </div>
+
+          {/* PIN Lock */}
+          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-3">
+                {data.settings.pinEnabled ? (
+                  <ShieldCheck className="w-5 h-5 text-teal-700 dark:text-teal-400 shrink-0" />
+                ) : (
+                  <Lock className="w-5 h-5 text-slate-500 dark:text-slate-400 shrink-0" />
+                )}
+                <div>
+                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    {isEn ? 'PIN Lock Security' : 'পিন লক নিরাপত্তা'}
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {data.settings.pinEnabled
+                      ? isEn
+                        ? '4-digit PIN required to open'
+                        : 'অ্যাপ খুলতে ৪ সংখ্যার পিন লাগবে'
+                      : isEn
+                        ? 'PIN lock is currently off'
+                        : 'বর্তমানে পিন লক বন্ধ আছে'}
+                  </p>
+                </div>
+              </div>
+              {data.settings.pinEnabled ? (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPinMode(pinMode === 'setup' ? 'idle' : 'setup');
+                      setPinError('');
+                    }}
+                    className="min-h-[38px] px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200"
+                  >
+                    {isEn ? 'Change' : 'বদলান'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onUpdatePin(false, '');
+                      setPinMode('idle');
+                      onNotify(isEn ? 'PIN lock disabled' : 'পিন লক বন্ধ করা হয়েছে');
+                    }}
+                    className="min-h-[38px] px-2.5 rounded-lg bg-red-600/10 text-xs font-medium text-red-700 dark:text-red-400"
+                  >
+                    {isEn ? 'Disable' : 'বন্ধ করুন'}
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPinMode(pinMode === 'setup' ? 'idle' : 'setup');
+                    setPinError('');
+                  }}
+                  className="min-h-[40px] px-3 rounded-xl bg-teal-700 text-xs font-semibold text-white hover:bg-teal-800"
+                >
+                  {isEn ? 'Set PIN' : 'সেট করুন'}
+                </button>
+              )}
+            </div>
+
+            {pinMode === 'setup' && (
+              <form onSubmit={handleSavePin} className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">
+                  {isEn
+                    ? 'Enter new 4-digit PIN (e.g. 1234)'
+                    : `নতুন ৪ সংখ্যার পিন লিখুন (যেমন: ${formatDigits('1234', lang)})`}
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={4}
+                    value={pinInput}
+                    onChange={(e) => {
+                      setPinInput(e.target.value);
+                      setPinError('');
+                    }}
+                    placeholder="••••"
+                    className="flex-1 min-h-[44px] px-3 rounded-xl bg-white dark:bg-[#131A22] border border-slate-300 dark:border-slate-700 text-base tracking-widest text-center text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600"
+                  />
+                  <button
+                    type="submit"
+                    className="min-h-[44px] px-4 rounded-xl bg-teal-700 text-sm font-semibold text-white hover:bg-teal-800"
+                  >
+                    {isEn ? 'Save' : 'সংরক্ষণ'}
+                  </button>
+                </div>
+                {pinError && <p className="text-xs text-red-600 dark:text-red-400">{pinError}</p>}
+              </form>
+            )}
+          </div>
+
+          {/* Backup & Restore */}
+          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 space-y-2.5">
+            <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              {isEn ? 'Backup & Restore (JSON)' : 'ডাটা ব্যাকআপ ও রিস্টোর (JSON)'}
+            </p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {isEn
+                ? 'All data is stored on your device. Export a JSON file to keep a safe backup.'
+                : 'সব হিসাব আপনার ডিভাইসে সংরক্ষিত। নিরাপদ রাখতে ফাইল হিসেবে ব্যাকআপ নিতে পারেন।'}
+            </p>
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={handleExport}
+                className="min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131A22] flex items-center justify-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <Download className="w-4 h-4 shrink-0" />
+                <span>{isEn ? 'Export Backup' : 'ব্যাকআপ নিন'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131A22] flex items-center justify-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <Upload className="w-4 h-4 shrink-0" />
+                <span>{isEn ? 'Restore File' : 'রিস্টোর করুন'}</span>
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="application/json,.json"
+                onChange={handleImportFile}
+                className="hidden"
+              />
+            </div>
+          </div>
+
+          {/* PWA Install */}
+          <PWAInstallButton variant="full" lang={lang} />
+
+          {/* Sample data & Reset */}
+          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 space-y-2.5">
+            <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              {isEn ? 'Sample Data & Reset' : 'নমুনা ও রিসেট'}
+            </p>
+
+            {!confirmSample ? (
+              <button
+                type="button"
+                onClick={() => setConfirmSample(true)}
+                className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131A22] flex items-center justify-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <Database className="w-4 h-4 shrink-0" />
+                <span>{isEn ? 'Load Sample Data' : 'নমুনা ডাটা লোড করুন'}</span>
+              </button>
+            ) : (
+              <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-2">
+                <p className="text-xs text-amber-800 dark:text-amber-300">
+                  {isEn
+                    ? 'Current records will be replaced with sample data. Continue?'
+                    : 'বর্তমান হিসাবের বদলে নমুনা ডাটা লোড হবে। নিশ্চিত?'}
+                </p>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmSample(false)}
+                    className="flex-1 min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300"
+                  >
+                    {isEn ? 'No' : 'না'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onLoadSampleData();
+                      setConfirmSample(false);
+                      onClose?.();
+                    }}
+                    className="flex-1 min-h-[38px] rounded-lg bg-amber-600 text-xs font-semibold text-white"
+                  >
+                    {isEn ? 'Yes, Load' : 'হ্যাঁ, লোড করুন'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {!confirmReset ? (
+              <button
+                type="button"
+                onClick={() => setConfirmReset(true)}
+                className="w-full min-h-[44px] px-3 rounded-xl bg-red-600/10 border border-red-600/25 flex items-center justify-center gap-2 text-xs font-semibold text-red-700 dark:text-red-400 hover:bg-red-600/15"
+              >
+                <Trash2 className="w-4 h-4 shrink-0" />
+                <span>{isEn ? 'Reset All Data' : 'সব ডাটা মুছে ফেলুন'}</span>
+              </button>
+            ) : (
+              <div className="p-2.5 rounded-xl bg-red-600/10 border border-red-600/30 space-y-2">
+                <p className="text-xs text-red-700 dark:text-red-300">
+                  {isEn
+                    ? 'Warning: All expenses, budgets, and debts will be permanently deleted.'
+                    : 'সতর্কতা: সব খরচ, বাজেট ও দেনা-পাওনার হিসাব স্থায়ীভাবে মুছে যাবে।'}
+                </p>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmReset(false)}
+                    className="flex-1 min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300"
+                  >
+                    {isEn ? 'Cancel' : 'বাতিল'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onResetAllData();
+                      setConfirmReset(false);
+                      onClose?.();
+                    }}
+                    className="flex-1 min-h-[38px] rounded-lg bg-red-600 text-xs font-semibold text-white"
+                  >
+                    {isEn ? 'Yes, Delete All' : 'হ্যাঁ, সব মুছুন'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+      </div>
+    </div>
+  );
+};
+
+export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, ...rest }) => {
+  if (!isOpen) return null;
+  const isEn = rest.data.settings.language === 'en';
+
+  return (
+    <div
+      className="fixed modal-above-nav z-[60] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs"
+      role="dialog"
+      aria-modal="true"
+      aria-label={isEn ? 'Settings' : 'সেটিংস'}
+    >
+      <div className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#131A22] border-t sm:border border-slate-200 dark:border-slate-800 p-5 shadow-2xl">
+        <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-3 sm:hidden" />
+        <SettingsView onClose={onClose} {...rest} />
+      </div>
+    </div>
+  );
+};

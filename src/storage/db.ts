@@ -1,0 +1,990 @@
+import {
+  AccountId,
+  AppSettings,
+  CashAccountId,
+  CustomCategory,
+  EstimatedExpenseItem,
+  ExpenseTemplate,
+  HisabData,
+  MonthlyRecord,
+  ReminderSettings,
+  SavingsGoal,
+  SavingsTransaction,
+  UpcomingItem,
+} from '../types';
+import {
+  CASH_ACCOUNTS,
+  generateId,
+  getCurrentMonthKey,
+  getDaysInMonth,
+  getNextMonthKey,
+  getTodayISO,
+} from '../utils/bengali';
+import {
+  BUILTIN_CATEGORIES,
+  normalizeCategoryId,
+  normalizeIncomeSource,
+} from '../utils/categories';
+
+const STORAGE_KEY = 'hisab_app_data_v1';
+const THEME_KEY = 'hisab_theme';
+const LANG_KEY = 'hisab_lang';
+const IDB_NAME = 'hisab_indexed_db';
+const IDB_STORE = 'state';
+const IDB_RECORD_KEY = 'hisab_main';
+
+export function createEmptyCategoryBudgets(): Record<string, number> {
+  const rec: Record<string, number> = {};
+  for (const cat of BUILTIN_CATEGORIES) {
+    rec[cat.id] = 0;
+  }
+  return rec;
+}
+
+export function createEmptyMonthRecord(): MonthlyRecord {
+  return {
+    budget: 0,
+    categoryBudgets: createEmptyCategoryBudgets(),
+  };
+}
+
+export function createDefaultReminderSettings(): ReminderSettings {
+  return {
+    upcomingEnabled: true,
+    debtDueEnabled: true,
+    dailyEnabled: false,
+    dailyTime: '21:00',
+    lowBalanceEnabled: true,
+  };
+}
+
+export function createEmptyData(): HisabData {
+  const currentMonth = getCurrentMonthKey();
+  const prefersDark =
+    typeof window !== 'undefined' &&
+    (localStorage.getItem(THEME_KEY) === 'dark' ||
+      (!localStorage.getItem(THEME_KEY) &&
+        window.matchMedia &&
+        window.matchMedia('(prefers-color-scheme: dark)').matches));
+  const savedLang =
+    typeof window !== 'undefined' && localStorage.getItem(LANG_KEY) === 'en' ? 'en' : 'bn';
+
+  const settings: AppSettings = {
+    theme: prefersDark ? 'dark' : 'light',
+    language: savedLang,
+    lastUsedAccount: 'cash',
+    countExpensesInBudget: false,
+    pinEnabled: false,
+    pinHash: '',
+    onboardingDismissed: false,
+    dailyCardExpanded: true,
+    lowBalanceTotal: 0,
+    lowBalanceByAccount: {},
+    reminders: createDefaultReminderSettings(),
+  };
+
+  return {
+    version: 2,
+    lastActiveMonth: currentMonth,
+    openingBalances: {
+      bkash: 0,
+      bank: 0,
+      cash: 0,
+    },
+    transfers: [],
+    loans: [],
+    loanRepayments: [],
+    months: {
+      [currentMonth]: createEmptyMonthRecord(),
+    },
+    incomes: [],
+    expenses: [],
+    upcoming: [],
+    estimatedExpenses: [],
+    recurringTemplates: [],
+    friends: [],
+    debtTransactions: [],
+    customCategories: [],
+    expenseTemplates: [],
+    savingsGoals: [],
+    savingsTransactions: [],
+    bazarList: [],
+    bazarBudget: {
+      tripBudget: 0,
+      note: '',
+      account: 'cash',
+      sourceType: 'home_budget',
+      fromWhom: 'বাড়ি',
+      categoryBudgets: {},
+    },
+    bazarPurchaseLog: [],
+    bazarHistory: [],
+    bazarTemplates: [],
+    bazarMonthlyBudgets: {},
+    bazarItemMeta: {},
+    bazarCustomNodes: {
+      customL1: [],
+      customL2: [],
+      customL3: [],
+      renamedNodes: {},
+      hiddenNodeIds: [],
+    },
+    settings,
+  };
+}
+
+export function createSampleData(existingSettings?: AppSettings): HisabData {
+  const today = getTodayISO();
+  const currentMonth = getCurrentMonthKey();
+  const nextMonth = getNextMonthKey(currentMonth);
+  const year = currentMonth.slice(0, 4);
+  const mon = currentMonth.slice(5, 7);
+  const dayNum = Math.max(1, Number(today.slice(8, 10)));
+  const dateAtDay = (d: number) =>
+    `${year}-${mon}-${String(Math.min(dayNum, Math.max(1, d))).padStart(2, '0')}`;
+  const futureDay = (d: number) => {
+    const maxD = getDaysInMonth(currentMonth);
+    return `${year}-${mon}-${String(Math.min(maxD, Math.max(dayNum, d))).padStart(2, '0')}`;
+  };
+
+  const base = createEmptyData();
+  base.settings = existingSettings
+    ? { ...existingSettings, onboardingDismissed: true }
+    : { ...base.settings, onboardingDismissed: true };
+
+  const isEn = base.settings.language === 'en';
+
+  base.openingBalances = {
+    bkash: 4500,
+    bank: 12000,
+    cash: 2500,
+  };
+
+  base.transfers = [
+    {
+      id: generateId(),
+      fromAccount: 'bkash',
+      toAccount: 'cash',
+      amount: 1000,
+      date: dateAtDay(Math.max(1, dayNum - 1)),
+      note: isEn ? 'Cash out for daily expenses' : 'দৈনিক খরচের জন্য ক্যাশ আউট',
+      createdAt: Date.now() - 86400000,
+    },
+  ];
+
+  base.months[currentMonth] = {
+    budget: 18000,
+    categoryBudgets: {
+      ...createEmptyCategoryBudgets(),
+      food: 6000,
+      transport: 2500,
+      bills: 4500,
+      shopping: 3000,
+      others: 2000,
+    },
+  };
+
+  base.incomes = [
+    {
+      id: generateId(),
+      amount: 3500,
+      account: 'bkash',
+      date: dateAtDay(1),
+      source: 'tuition',
+      note: isEn ? 'Month tuition' : 'মাসের টিউশনি',
+      monthKey: currentMonth,
+      createdAt: Date.now() - 86400000 * 3,
+    },
+  ];
+
+  base.expenses = [
+    {
+      id: generateId(),
+      amount: 180,
+      category: 'food',
+      account: 'cash',
+      date: today,
+      note: isEn ? 'Lunch' : 'দুপুরের খাবার',
+      createdAt: Date.now() - 3600000 * 4,
+    },
+    {
+      id: generateId(),
+      amount: 40,
+      category: 'bus_fare',
+      account: 'cash',
+      date: today,
+      note: isEn ? 'Bus fare' : 'বাস ভাড়া',
+      createdAt: Date.now() - 3600000 * 2,
+    },
+    {
+      id: generateId(),
+      amount: 420,
+      category: 'groceries',
+      account: 'bkash',
+      date: dateAtDay(Math.max(1, dayNum - 1)),
+      note: isEn ? 'Weekly groceries' : 'সাপ্তাহিক খুচরা বাজার',
+      createdAt: Date.now() - 86400000,
+    },
+    {
+      id: generateId(),
+      amount: 1200,
+      category: 'books',
+      account: 'bank',
+      date: dateAtDay(Math.max(1, dayNum - 2)),
+      note: isEn ? 'Course books & stationery' : 'কোর্সের বই ও খাতা',
+      createdAt: Date.now() - 86400000 * 2,
+    },
+  ];
+
+  base.expenseTemplates = [
+    {
+      id: generateId(),
+      name: isEn ? 'Bus Fare' : 'বাস ভাড়া',
+      amount: 20,
+      category: 'bus_fare',
+      account: 'cash',
+      createdAt: Date.now() - 86400000,
+    },
+    {
+      id: generateId(),
+      name: isEn ? 'Tea' : 'চা',
+      amount: 10,
+      category: 'tea_coffee',
+      account: 'cash',
+      createdAt: Date.now() - 86400000,
+    },
+  ];
+
+  const phoneGoalId = generateId();
+  base.savingsGoals = [
+    {
+      id: phoneGoalId,
+      name: isEn ? 'New Phone' : 'নতুন ফোন',
+      targetAmount: 15000,
+      targetDate: futureDay(Math.min(getDaysInMonth(currentMonth), dayNum + 180)),
+      createdAt: Date.now() - 86400000 * 4,
+    },
+  ];
+  base.savingsTransactions = [
+    {
+      id: generateId(),
+      goalId: phoneGoalId,
+      type: 'deposit',
+      amount: 2000,
+      account: 'bank',
+      date: dateAtDay(1),
+      note: isEn ? 'Monthly savings' : 'মাসিক সঞ্চয়',
+      createdAt: Date.now() - 86400000 * 3,
+    },
+  ];
+
+  const rentTemplateId = generateId();
+  const netTemplateId = generateId();
+
+  base.recurringTemplates = [
+    {
+      id: rentTemplateId,
+      name: isEn ? 'Mess / Rent' : 'মেস বিল',
+      amount: 5500,
+      dayOfMonth: 5,
+      category: 'mess_bill',
+    },
+    {
+      id: netTemplateId,
+      name: isEn ? 'Internet & Talktime' : 'ইন্টারনেট ও টকটাইম',
+      amount: 1100,
+      dayOfMonth: 10,
+      category: 'internet_talktime',
+    },
+  ];
+
+  base.upcoming = [
+    {
+      id: generateId(),
+      name: isEn ? 'Mess / Rent' : 'মেস বিল',
+      amount: 5500,
+      expectedDate: futureDay(5),
+      category: 'mess_bill',
+      isMonthlyRecurring: true,
+      monthKey: currentMonth,
+      completed: false,
+      createdAt: Date.now() - 86400000,
+    },
+    {
+      id: generateId(),
+      name: isEn ? 'Internet & Talktime' : 'ইন্টারনেট ও টকটাইম',
+      amount: 1100,
+      expectedDate: futureDay(10),
+      category: 'internet_talktime',
+      isMonthlyRecurring: true,
+      monthKey: currentMonth,
+      completed: false,
+      createdAt: Date.now() - 86400000,
+    },
+    {
+      id: generateId(),
+      name: isEn ? 'Exam Form Fee' : 'পরীক্ষার ফর্ম ফিলাপ',
+      amount: 1200,
+      expectedDate: `${nextMonth}-05`,
+      category: 'exam_fee',
+      note: '',
+      isMonthlyRecurring: false,
+      monthKey: nextMonth,
+      completed: false,
+      createdAt: Date.now() - 86400000,
+    },
+  ];
+
+  const estGroceriesExpId = base.expenses[2]?.id;
+  const estBooksExpId = base.expenses[3]?.id;
+  if (base.expenses[2]) base.expenses[2].linkedEstimatedId = 'est-sample-1';
+  if (base.expenses[3]) base.expenses[3].linkedEstimatedId = 'est-sample-2';
+
+  base.estimatedExpenses = [
+    {
+      id: 'est-sample-1',
+      name: isEn ? 'Weekly groceries' : 'সাপ্তাহিক বাজার',
+      category: 'groceries',
+      estimatedAmount: 500,
+      note: isEn ? 'Monthly ration' : 'মাসের নিত্যপণ্য',
+      monthKey: currentMonth,
+      completed: true,
+      actualAmount: 420,
+      paidAccount: 'bkash',
+      paidDate: dateAtDay(Math.max(1, dayNum - 1)),
+      linkedExpenseId: estGroceriesExpId,
+      createdAt: Date.now() - 86400000 * 3,
+    },
+    {
+      id: 'est-sample-2',
+      name: isEn ? 'Course books & stationery' : 'কোর্সের বই ও খাতা',
+      category: 'books',
+      estimatedAmount: 1000,
+      note: '',
+      monthKey: currentMonth,
+      completed: true,
+      actualAmount: 1200,
+      paidAccount: 'bank',
+      paidDate: dateAtDay(Math.max(1, dayNum - 2)),
+      linkedExpenseId: estBooksExpId,
+      createdAt: Date.now() - 86400000 * 3,
+    },
+    {
+      id: generateId(),
+      name: isEn ? 'Electricity & Gas' : 'বিদ্যুৎ ও গ্যাস বিল',
+      category: 'bills',
+      estimatedAmount: 1800,
+      note: '',
+      monthKey: currentMonth,
+      completed: false,
+      createdAt: Date.now() - 86400000 * 2,
+    },
+    {
+      id: generateId(),
+      name: isEn ? 'Monthly commute' : 'যাতায়াত খরচ',
+      category: 'transport',
+      estimatedAmount: 1500,
+      note: '',
+      monthKey: currentMonth,
+      completed: false,
+      createdAt: Date.now() - 86400000 * 2,
+    },
+    {
+      id: generateId(),
+      name: isEn ? 'Next month groceries' : 'আগামী মাসের বাজার',
+      category: 'groceries',
+      estimatedAmount: 5000,
+      note: '',
+      monthKey: nextMonth,
+      completed: false,
+      createdAt: Date.now() - 86400000,
+    },
+  ];
+
+  const friend1 = generateId();
+  const friend2 = generateId();
+  const friend1Name = isEn ? 'Rafi' : 'রাফি';
+  const friend2Name = isEn ? 'Sakib' : 'সাকিব';
+
+  base.friends = [
+    { id: friend1, name: friend1Name, createdAt: Date.now() - 86400000 * 10 },
+    { id: friend2, name: friend2Name, createdAt: Date.now() - 86400000 * 5 },
+  ];
+
+  const fiveDaysAgo = new Date();
+  fiveDaysAgo.setDate(fiveDaysAgo.getDate() - 5);
+  const fiveDaysIso = `${fiveDaysAgo.getFullYear()}-${String(fiveDaysAgo.getMonth() + 1).padStart(2, '0')}-${String(fiveDaysAgo.getDate()).padStart(2, '0')}`;
+
+  const sampleRepayTxId = generateId();
+  const sampleRepayIncomeId = generateId();
+
+  base.incomes.push({
+    id: sampleRepayIncomeId,
+    amount: 300,
+    account: 'bkash',
+    date: today,
+    note: friend1Name,
+    source: 'debt_return',
+    monthKey: currentMonth,
+    createdAt: Date.now() - 3600000 * 5,
+    linkedDebtTxId: sampleRepayTxId,
+  });
+
+  base.debtTransactions = [
+    {
+      id: generateId(),
+      friendId: friend1,
+      type: 'gave',
+      amount: 800,
+      account: 'bkash',
+      date: fiveDaysIso,
+      note: isEn ? 'Dinner bill' : 'রাতের খাবারের বিল',
+      createdAt: Date.now() - 86400000 * 5,
+    },
+    {
+      id: sampleRepayTxId,
+      friendId: friend1,
+      type: 'repayment_received',
+      amount: 300,
+      account: 'bkash',
+      date: today,
+      note: '',
+      createdAt: Date.now() - 3600000 * 5,
+      linkedIncomeId: sampleRepayIncomeId,
+    },
+    {
+      id: generateId(),
+      friendId: friend2,
+      type: 'took',
+      amount: 250,
+      account: 'cash',
+      date: today,
+      note: isEn ? 'Borrowed for books' : 'বই কেনার সময় নিয়েছিলাম',
+      createdAt: Date.now() - 3600000 * 3,
+    },
+    {
+      id: generateId(),
+      friendId: friend2,
+      type: 'took',
+      amount: 500,
+      account: 'cash',
+      date: today,
+      note: isEn ? 'Snacks & tea' : 'সন্ধ্যার নাস্তা',
+      createdAt: Date.now() - 3600000 * 1,
+      isLoanExpense: true,
+      expenseCategory: 'breakfast_snacks',
+      expensePortion: 350,
+      extraCashAmount: 150,
+      extraCashAccount: 'cash',
+      settlements: [],
+    },
+  ];
+
+  const sampleLoanId = generateId();
+  const sampleLoanDueDate = futureDay(Math.min(getDaysInMonth(currentMonth), dayNum + 4));
+  base.loans = [
+    {
+      id: sampleLoanId,
+      lenderName: isEn ? 'Karim Bhai' : 'করিম ভাই',
+      amount: 2000,
+      date: dateAtDay(Math.max(1, dayNum - 3)),
+      dueDate: sampleLoanDueDate,
+      note: isEn ? 'Short-term cash loan' : 'জরুরি প্রয়োজনে নেওয়া',
+      receivedAccount: 'bkash',
+      createdAt: Date.now() - 86400000 * 3,
+    },
+  ];
+
+  const sampleRepayLoanId = generateId();
+  const sampleLoanExpId = generateId();
+  base.expenses.push({
+    id: sampleLoanExpId,
+    amount: 500,
+    category: 'loan_repayment',
+    account: 'cash',
+    date: today,
+    note: isEn ? 'Karim Bhai' : 'করিম ভাই',
+    createdAt: Date.now() - 3600000 * 2,
+    linkedLoanId: sampleLoanId,
+    linkedLoanRepaymentId: sampleRepayLoanId,
+  });
+  base.loanRepayments = [
+    {
+      id: sampleRepayLoanId,
+      loanId: sampleLoanId,
+      amount: 500,
+      fromAccount: 'cash',
+      date: today,
+      note: isEn ? 'First installment' : 'প্রথম কিস্তি',
+      linkedExpenseId: sampleLoanExpId,
+      createdAt: Date.now() - 3600000 * 2,
+    },
+  ];
+
+  return base;
+}
+
+export function applyMonthRollover(data: HisabData): HisabData {
+  const currentMonth = getCurrentMonthKey();
+  if (!data.lastActiveMonth) {
+    return { ...data, lastActiveMonth: currentMonth };
+  }
+  if (data.lastActiveMonth >= currentMonth) {
+    if (!data.months[currentMonth]) {
+      return {
+        ...data,
+        months: {
+          ...data.months,
+          [currentMonth]: createEmptyMonthRecord(),
+        },
+      };
+    }
+    return data;
+  }
+
+  const updated: HisabData = {
+    ...data,
+    months: { ...data.months },
+    upcoming: [...data.upcoming],
+  };
+
+  let cursor = data.lastActiveMonth;
+  let guard = 0;
+  while (cursor < currentMonth && guard < 24) {
+    guard++;
+    const nextM = getNextMonthKey(cursor);
+    const prevRecord = updated.months[cursor] || createEmptyMonthRecord();
+
+    if (!updated.months[nextM]) {
+      updated.months[nextM] = {
+        budget: prevRecord.budget,
+        categoryBudgets: { ...prevRecord.categoryBudgets },
+      };
+    }
+
+    const existingForNext = updated.upcoming.filter((u) => u.monthKey === nextM);
+    const existingNames = new Set(existingForNext.map((u) => u.name.trim().toLowerCase()));
+    const maxDay = getDaysInMonth(nextM);
+
+    for (const tpl of updated.recurringTemplates) {
+      if (!existingNames.has(tpl.name.trim().toLowerCase())) {
+        const day = String(Math.min(maxDay, Math.max(1, tpl.dayOfMonth))).padStart(2, '0');
+        const item: UpcomingItem = {
+          id: generateId(),
+          name: tpl.name,
+          amount: tpl.amount,
+          expectedDate: `${nextM}-${day}`,
+          category: normalizeCategoryId(tpl.category),
+          isMonthlyRecurring: true,
+          monthKey: nextM,
+          completed: false,
+          createdAt: Date.now(),
+        };
+        updated.upcoming.push(item);
+        existingNames.add(tpl.name.trim().toLowerCase());
+      }
+    }
+
+    cursor = nextM;
+  }
+
+  updated.lastActiveMonth = currentMonth;
+  return updated;
+}
+
+function normalizeLoadedData(raw: Partial<HisabData>): HisabData {
+  const empty = createEmptyData();
+  const months: Record<string, MonthlyRecord> = {};
+
+  if (raw.months && typeof raw.months === 'object') {
+    for (const [k, v] of Object.entries(raw.months)) {
+      const catBudgets = createEmptyCategoryBudgets();
+      if (v && v.categoryBudgets) {
+        for (const [rawCat, rawVal] of Object.entries(v.categoryBudgets)) {
+          const val = Number(rawVal);
+          if (Number.isFinite(val) && val >= 0) {
+            const normCat = normalizeCategoryId(rawCat);
+            catBudgets[normCat] = Math.max(catBudgets[normCat] || 0, val);
+          }
+        }
+      }
+      months[k] = {
+        budget:
+          v && Number.isFinite(Number(v.budget)) && Number(v.budget) >= 0 ? Number(v.budget) : 0,
+        categoryBudgets: catBudgets,
+      };
+    }
+  }
+
+  const currentMonth = getCurrentMonthKey();
+  if (!months[currentMonth]) {
+    months[currentMonth] = createEmptyMonthRecord();
+  }
+
+  const isValidCashAccount = (a: unknown): a is CashAccountId =>
+    a === 'bkash' || a === 'bank' || a === 'cash';
+  const isValidExpenseAccount = (a: unknown): a is AccountId =>
+    isValidCashAccount(a) || a === 'loan';
+
+  const openingBalances: Record<CashAccountId, number> = {
+    bkash: 0,
+    bank: 0,
+    cash: 0,
+  };
+  if (raw.openingBalances && typeof raw.openingBalances === 'object') {
+    for (const acc of CASH_ACCOUNTS) {
+      const val = Number(raw.openingBalances[acc]);
+      openingBalances[acc] = Number.isFinite(val) && val >= 0 ? val : 0;
+    }
+  }
+
+  // Normalize Bazar trip budget
+  const rawBB = raw.bazarBudget as (HisabData['bazarBudget'] & { walletSeparated?: boolean }) | undefined;
+  const bazarCategoryBudgets: Record<string, number> = {};
+  if (rawBB?.categoryBudgets && typeof rawBB.categoryBudgets === 'object') {
+    for (const [k, v] of Object.entries(rawBB.categoryBudgets)) {
+      const n = Number(v);
+      if (Number.isFinite(n) && n >= 0) bazarCategoryBudgets[k] = n;
+    }
+  }
+  const bazarBudget: HisabData['bazarBudget'] = {
+    tripBudget:
+      rawBB && Number.isFinite(Number(rawBB.tripBudget)) && Number(rawBB.tripBudget) >= 0
+        ? Number(rawBB.tripBudget)
+        : 0,
+    note: typeof rawBB?.note === 'string' ? rawBB.note : '',
+    account: isValidCashAccount(rawBB?.account) ? rawBB.account : 'cash',
+    sourceType:
+      rawBB?.sourceType === 'own_money'
+        ? 'own_money'
+        : 'home_budget',
+    fromWhom:
+      typeof rawBB?.fromWhom === 'string' && rawBB.fromWhom.trim()
+        ? rawBB.fromWhom.trim()
+        : 'বাড়ি',
+    categoryBudgets: bazarCategoryBudgets,
+  };
+
+  const bazarMonthlyBudgets: Record<string, number> = {};
+  if (raw.bazarMonthlyBudgets && typeof raw.bazarMonthlyBudgets === 'object') {
+    for (const [k, v] of Object.entries(raw.bazarMonthlyBudgets)) {
+      const n = Number(v);
+      if (Number.isFinite(n) && n >= 0) bazarMonthlyBudgets[k] = n;
+    }
+  }
+
+  const rawCustom = raw.bazarCustomNodes;
+  const bazarCustomNodes: HisabData['bazarCustomNodes'] = {
+    customL1: Array.isArray(rawCustom?.customL1) ? rawCustom.customL1 : [],
+    customL2: Array.isArray(rawCustom?.customL2) ? rawCustom.customL2 : [],
+    customL3: Array.isArray(rawCustom?.customL3) ? rawCustom.customL3 : [],
+    renamedNodes:
+      rawCustom?.renamedNodes && typeof rawCustom.renamedNodes === 'object'
+        ? rawCustom.renamedNodes
+        : {},
+    hiddenNodeIds: Array.isArray(rawCustom?.hiddenNodeIds) ? rawCustom.hiddenNodeIds : [],
+  };
+
+  const customCategories: CustomCategory[] = Array.isArray(raw.customCategories)
+    ? raw.customCategories
+        .filter((c) => c && (c.nameBn || c.nameEn))
+        .map((c) => ({
+          ...c,
+          nameBn: (c.nameBn || c.nameEn).trim(),
+          nameEn: (c.nameEn || c.nameBn).trim(),
+          groupId: c.groupId || 'others',
+          color: c.color || '#0F766E',
+        }))
+    : [];
+
+  const expenseTemplates: ExpenseTemplate[] = Array.isArray(raw.expenseTemplates)
+    ? raw.expenseTemplates.map((t) => ({
+        ...t,
+        category: normalizeCategoryId(t.category),
+        account: isValidCashAccount(t.account) ? t.account : 'cash',
+      }))
+    : [];
+
+  const savingsGoals: SavingsGoal[] = Array.isArray(raw.savingsGoals) ? raw.savingsGoals : [];
+  const savingsTransactions: SavingsTransaction[] = Array.isArray(raw.savingsTransactions)
+    ? raw.savingsTransactions.map((s) => ({
+        ...s,
+        account: isValidCashAccount(s.account) ? s.account : 'cash',
+      }))
+    : [];
+
+  const defaultReminders = createDefaultReminderSettings();
+  const rawRem = raw.settings?.reminders;
+  const reminders: ReminderSettings = {
+    upcomingEnabled:
+      typeof rawRem?.upcomingEnabled === 'boolean'
+        ? rawRem.upcomingEnabled
+        : defaultReminders.upcomingEnabled,
+    debtDueEnabled:
+      typeof rawRem?.debtDueEnabled === 'boolean'
+        ? rawRem.debtDueEnabled
+        : defaultReminders.debtDueEnabled,
+    dailyEnabled:
+      typeof rawRem?.dailyEnabled === 'boolean'
+        ? rawRem.dailyEnabled
+        : defaultReminders.dailyEnabled,
+    dailyTime:
+      typeof rawRem?.dailyTime === 'string' && /^\d{2}:\d{2}$/.test(rawRem.dailyTime)
+        ? rawRem.dailyTime
+        : defaultReminders.dailyTime,
+    lowBalanceEnabled:
+      typeof rawRem?.lowBalanceEnabled === 'boolean'
+        ? rawRem.lowBalanceEnabled
+        : defaultReminders.lowBalanceEnabled,
+  };
+
+  const lowBalanceByAccount: Partial<Record<CashAccountId, number>> = {};
+  if (raw.settings?.lowBalanceByAccount && typeof raw.settings.lowBalanceByAccount === 'object') {
+    for (const acc of CASH_ACCOUNTS) {
+      const v = Number(raw.settings.lowBalanceByAccount[acc]);
+      if (Number.isFinite(v) && v > 0) lowBalanceByAccount[acc] = v;
+    }
+  }
+
+  const normalized: HisabData = {
+    version: 2,
+    lastActiveMonth: typeof raw.lastActiveMonth === 'string' ? raw.lastActiveMonth : currentMonth,
+    openingBalances,
+    transfers: Array.isArray(raw.transfers) ? raw.transfers : [],
+    loans: Array.isArray(raw.loans) ? raw.loans : [],
+    loanRepayments: Array.isArray(raw.loanRepayments) ? raw.loanRepayments : [],
+    months,
+    incomes: Array.isArray(raw.incomes)
+      ? raw.incomes.map((i) => ({
+          ...i,
+          account: isValidCashAccount(i.account) ? i.account : 'cash',
+          source: normalizeIncomeSource(i.source),
+        }))
+      : [],
+    expenses: Array.isArray(raw.expenses)
+      ? raw.expenses.map((e) => ({
+          ...e,
+          category: normalizeCategoryId(e.category),
+          account: isValidExpenseAccount(e.account) ? e.account : 'cash',
+        }))
+      : [],
+    upcoming: Array.isArray(raw.upcoming)
+      ? raw.upcoming.map((u) => ({
+          ...u,
+          note: typeof u.note === 'string' ? u.note : '',
+          category: normalizeCategoryId(u.category),
+        }))
+      : [],
+    estimatedExpenses: Array.isArray(raw.estimatedExpenses)
+      ? (raw.estimatedExpenses as EstimatedExpenseItem[]).map((item) => ({
+          ...item,
+          name: typeof item.name === 'string' ? item.name : '',
+          note: typeof item.note === 'string' ? item.note : '',
+          category: normalizeCategoryId(item.category),
+          estimatedAmount: Number.isFinite(Number(item.estimatedAmount))
+            ? Math.max(0, Number(item.estimatedAmount))
+            : 0,
+          monthKey: typeof item.monthKey === 'string' && item.monthKey ? item.monthKey : currentMonth,
+          completed: Boolean(item.completed),
+          actualAmount:
+            item.completed && Number.isFinite(Number(item.actualAmount))
+              ? Math.max(0, Number(item.actualAmount))
+              : undefined,
+          paidAccount:
+            item.completed && isValidCashAccount(item.paidAccount) ? item.paidAccount : undefined,
+        }))
+      : [],
+    recurringTemplates: Array.isArray(raw.recurringTemplates)
+      ? raw.recurringTemplates.map((r) => ({
+          ...r,
+          category: normalizeCategoryId(r.category),
+        }))
+      : [],
+    friends: Array.isArray(raw.friends) ? raw.friends : [],
+    debtTransactions: Array.isArray(raw.debtTransactions)
+      ? raw.debtTransactions.map((t) => {
+          const expPortion =
+            t.isLoanExpense && typeof t.expensePortion === 'number' && Number.isFinite(t.expensePortion)
+              ? Math.max(0, Math.min(t.amount, t.expensePortion))
+              : t.isLoanExpense
+                ? t.amount
+                : undefined;
+          const extraCash =
+            t.isLoanExpense && typeof expPortion === 'number'
+              ? Math.max(0, Math.round((t.amount - expPortion) * 100) / 100)
+              : undefined;
+          return {
+            ...t,
+            account: isValidCashAccount(t.account) ? t.account : 'cash',
+            expenseCategory: t.expenseCategory
+              ? normalizeCategoryId(t.expenseCategory)
+              : undefined,
+            expensePortion: expPortion,
+            extraCashAmount: extraCash,
+            extraCashAccount:
+              extraCash && extraCash > 0
+                ? isValidCashAccount(t.extraCashAccount)
+                  ? t.extraCashAccount
+                  : 'cash'
+                : undefined,
+            settlements: Array.isArray(t.settlements)
+              ? t.settlements.map((s) => ({
+                  ...s,
+                  account: isValidCashAccount(s.account) ? s.account : 'cash',
+                  expensePortionPaid:
+                    typeof s.expensePortionPaid === 'number'
+                      ? s.expensePortionPaid
+                      : s.linkedExpenseId
+                        ? s.amount
+                        : 0,
+                  extraCashPortionPaid:
+                    typeof s.extraCashPortionPaid === 'number'
+                      ? s.extraCashPortionPaid
+                      : s.linkedExpenseId
+                        ? 0
+                        : s.amount,
+                }))
+              : t.isLoanExpense
+                ? []
+                : undefined,
+          };
+        })
+      : [],
+    customCategories,
+    expenseTemplates,
+    savingsGoals,
+    savingsTransactions,
+    bazarList: Array.isArray(raw.bazarList) ? raw.bazarList : [],
+    bazarBudget,
+    bazarPurchaseLog: Array.isArray(raw.bazarPurchaseLog) ? raw.bazarPurchaseLog : [],
+    bazarHistory: Array.isArray(raw.bazarHistory) ? raw.bazarHistory : [],
+    bazarTemplates: Array.isArray(raw.bazarTemplates) ? raw.bazarTemplates : [],
+    bazarMonthlyBudgets,
+    bazarItemMeta:
+      raw.bazarItemMeta && typeof raw.bazarItemMeta === 'object' ? raw.bazarItemMeta : {},
+    bazarCustomNodes,
+    settings: {
+      theme:
+        raw.settings?.theme === 'dark'
+          ? 'dark'
+          : raw.settings?.theme === 'light'
+            ? 'light'
+            : empty.settings.theme,
+      language:
+        raw.settings?.language === 'en'
+          ? 'en'
+          : raw.settings?.language === 'bn'
+            ? 'bn'
+            : empty.settings.language,
+      lastUsedAccount: isValidCashAccount(raw.settings?.lastUsedAccount)
+        ? raw.settings.lastUsedAccount
+        : 'cash',
+      countExpensesInBudget: Boolean(raw.settings?.countExpensesInBudget),
+      pinEnabled: Boolean(raw.settings?.pinEnabled),
+      pinHash: typeof raw.settings?.pinHash === 'string' ? raw.settings.pinHash : '',
+      onboardingDismissed: Boolean(raw.settings?.onboardingDismissed),
+      dailyCardExpanded:
+        typeof raw.settings?.dailyCardExpanded === 'boolean'
+          ? raw.settings.dailyCardExpanded
+          : true,
+      lowBalanceTotal:
+        Number.isFinite(Number(raw.settings?.lowBalanceTotal)) &&
+        Number(raw.settings?.lowBalanceTotal) > 0
+          ? Number(raw.settings?.lowBalanceTotal)
+          : 0,
+      lowBalanceByAccount,
+      reminders,
+    },
+  };
+
+  return applyMonthRollover(normalized);
+}
+
+function openIDB(): Promise<IDBDatabase | null> {
+  return new Promise((resolve) => {
+    if (typeof indexedDB === 'undefined') {
+      resolve(null);
+      return;
+    }
+    try {
+      const req = indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(IDB_STORE)) {
+          db.createObjectStore(IDB_STORE);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+export async function saveToIndexedDB(data: HisabData): Promise<void> {
+  const db = await openIDB();
+  if (!db) return;
+  try {
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).put(data, IDB_RECORD_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  } catch {
+    // fallback handled by localStorage
+  }
+}
+
+export async function loadFromIndexedDB(): Promise<HisabData | null> {
+  const db = await openIDB();
+  if (!db) return null;
+  try {
+    return await new Promise<HisabData | null>((resolve) => {
+      const tx = db.transaction(IDB_STORE, 'readonly');
+      const req = tx.objectStore(IDB_STORE).get(IDB_RECORD_KEY);
+      req.onsuccess = () => resolve(req.result ? normalizeLoadedData(req.result) : null);
+      req.onerror = () => resolve(null);
+    });
+  } catch {
+    return null;
+  }
+}
+
+export function loadInitialDataSync(): { data: HisabData; isBrandNew: boolean } {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) {
+      return { data: createEmptyData(), isBrandNew: true };
+    }
+    const parsed = JSON.parse(raw);
+    return { data: normalizeLoadedData(parsed), isBrandNew: false };
+  } catch {
+    return { data: createEmptyData(), isBrandNew: true };
+  }
+}
+
+export function persistData(data: HisabData): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    localStorage.setItem(THEME_KEY, data.settings.theme);
+    localStorage.setItem(LANG_KEY, data.settings.language);
+  } catch {
+    // ignore quota errors
+  }
+  void saveToIndexedDB(data);
+}
+
+export function validateBackupJson(jsonText: string): HisabData | null {
+  try {
+    const parsed = JSON.parse(jsonText);
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (!('months' in parsed) && !('expenses' in parsed) && !('friends' in parsed)) {
+      return null;
+    }
+    return normalizeLoadedData(parsed as Partial<HisabData>);
+  } catch {
+    return null;
+  }
+}

@@ -1,0 +1,796 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  FileText,
+  Pencil,
+  Plus,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  AccountId,
+  CashAccountId,
+  CategoryGroupId,
+  DebtTransaction,
+  ExpenseEntry,
+  HisabData,
+} from '../types';
+import {
+  ALL_ACCOUNTS,
+  computeAccountBalances,
+  computeUnsettledLoanDebtsTotal,
+  formatBengaliDate,
+  formatBengaliMonthYear,
+  formatBengaliTime,
+  formatDigits,
+  formatTaka,
+  getAccountLabel,
+  getCategoryDef,
+  getCategoryGroupLabel,
+  getCategoryLabel,
+  getCurrentMonthKey,
+  getDebtTxExpensePortion,
+  getDebtTxRemaining,
+  getDebtTxSettledAmount,
+  getMonthKeyFromDate,
+  getNextMonthKey,
+  getPrevMonthKey,
+  getTodayISO,
+  normalizeCategoryId,
+} from '../utils/bengali';
+import { CATEGORY_GROUPS, getAllCategories } from '../utils/categories';
+import { CategoryIcon } from './CategoryIcon';
+import { ExpensesNavigationFilters } from './HomeDailyExpensesCard';
+import {
+  ConfirmSettledLoanActionModal,
+  EditLoanExpenseModal,
+  LoanExpenseDetailModal,
+  PendingSettledLoanConfirm,
+  SettleLoanExpenseModal,
+} from './LoanExpenseModals';
+
+type ExpenseSectionFilter = 'daily' | 'loan' | 'all';
+
+interface ExpensesViewProps {
+  data: HisabData;
+  selectedMonth: string;
+  onChangeMonth: (monthKey: string) => void;
+  onAddNew: () => void;
+  onEdit: (entry: ExpenseEntry) => void;
+  onDelete: (id: string) => void;
+  onSettleLoanDebt: (
+    debtTxId: string,
+    params: { amount: number; account: CashAccountId; date: string }
+  ) => void;
+  onUndoDebtSettlement: (debtTxId: string, settlementId: string) => void;
+  onSaveDebtTransaction: (
+    tx: Omit<DebtTransaction, 'id' | 'createdAt' | 'linkedExpenseId' | 'linkedIncomeId'>,
+    editId?: string
+  ) => void;
+  onDeleteDebtTransaction: (txId: string) => void;
+  onCreateCustomCategory?: (input: {
+    nameBn: string;
+    nameEn: string;
+    groupId: CategoryGroupId;
+  }) => string;
+  navigationFilter?: ExpensesNavigationFilters | null;
+  onClearNavigationFilter?: () => void;
+  onOpenPdfReport?: () => void;
+}
+
+export const ExpensesView: React.FC<ExpensesViewProps> = ({
+  data,
+  selectedMonth,
+  onChangeMonth,
+  onAddNew,
+  onEdit,
+  onDelete,
+  onSettleLoanDebt,
+  onUndoDebtSettlement,
+  onSaveDebtTransaction,
+  onDeleteDebtTransaction,
+  onCreateCustomCategory,
+  navigationFilter,
+  onClearNavigationFilter,
+  onOpenPdfReport,
+}) => {
+  const lang = data.settings.language;
+  const isEn = lang === 'en';
+  const today = getTodayISO();
+  const currentMonth = getCurrentMonthKey();
+
+  const [sectionFilter, setSectionFilter] = useState<ExpenseSectionFilter>('all');
+  const [filterCat, setFilterCat] = useState<string>('all');
+  const [filterAcc, setFilterAcc] = useState<'all' | AccountId>('all');
+  const [specificDateFilter, setSpecificDateFilter] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!navigationFilter) return;
+    if (navigationFilter.section) {
+      setSectionFilter(navigationFilter.section);
+    }
+    if (navigationFilter.category !== undefined) {
+      setFilterCat(navigationFilter.category);
+    }
+    if (navigationFilter.account !== undefined) {
+      setFilterAcc(navigationFilter.account);
+    }
+    setSpecificDateFilter(navigationFilter.specificDate || null);
+    onClearNavigationFilter?.();
+  }, [navigationFilter, onClearNavigationFilter]);
+
+  const [detailTxId, setDetailTxId] = useState<string | null>(null);
+  const [settlingTxId, setSettlingTxId] = useState<string | null>(null);
+  const [editingLoanTxId, setEditingLoanTxId] = useState<string | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<PendingSettledLoanConfirm | null>(null);
+
+  const balances = useMemo(() => computeAccountBalances(data), [data]);
+  const friendMap = useMemo(
+    () => new Map(data.friends.map((f) => [f.id, f.name])),
+    [data.friends]
+  );
+
+  const allCategories = useMemo(
+    () => getAllCategories(data.customCategories, true),
+    [data.customCategories]
+  );
+
+  const matchesCategoryFilter = (rawCat: string, filter: string): boolean => {
+    if (filter === 'all') return true;
+    if (filter.startsWith('group:')) {
+      const gid = filter.slice(6);
+      return getCategoryDef(rawCat, data.customCategories).groupId === gid;
+    }
+    return normalizeCategoryId(rawCat) === normalizeCategoryId(filter);
+  };
+
+  const selectedFilterDisplayLabel = useMemo(() => {
+    if (filterCat === 'all') return isEn ? 'All' : 'সব';
+    if (filterCat.startsWith('group:')) {
+      return getCategoryGroupLabel(filterCat.slice(6) as CategoryGroupId, lang);
+    }
+    return getCategoryLabel(filterCat, lang, data.customCategories);
+  }, [filterCat, lang, isEn, data.customCategories]);
+
+  // Unsettled loan-funded expenses ("ঋণে করা খরচ")
+  const unsettledLoanExpenses = useMemo(() => {
+    return data.debtTransactions
+      .filter((tx) => tx.isLoanExpense && getDebtTxRemaining(tx) > 0)
+      .filter((tx) => matchesCategoryFilter(tx.expenseCategory || 'others', filterCat))
+      .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
+  }, [data.debtTransactions, filterCat, data.customCategories]);
+
+  const totalUnsettledLoansAll = useMemo(
+    () => computeUnsettledLoanDebtsTotal(data),
+    [data]
+  );
+
+  const filteredUnsettledLoansTotal = useMemo(
+    () =>
+      Math.round(
+        unsettledLoanExpenses.reduce((sum, tx) => sum + getDebtTxRemaining(tx), 0) * 100
+      ) / 100,
+    [unsettledLoanExpenses]
+  );
+
+  // Normal daily expenses ("দৈনিক খরচ", including settled loan-funded expense entries)
+  const monthExpenses = useMemo(() => {
+    return data.expenses
+      .filter((e) => getMonthKeyFromDate(e.date) === selectedMonth)
+      .filter((e) => (specificDateFilter ? e.date === specificDateFilter : true))
+      .filter((e) => matchesCategoryFilter(e.category, filterCat))
+      .filter((e) => (filterAcc === 'all' ? true : (e.account || 'cash') === filterAcc))
+      .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
+  }, [data.expenses, selectedMonth, specificDateFilter, filterCat, filterAcc, data.customCategories]);
+
+  const todayExpenses = useMemo(
+    () => monthExpenses.filter((e) => e.date === today),
+    [monthExpenses, today]
+  );
+
+  const todayTotal = useMemo(
+    () => todayExpenses.reduce((sum, e) => sum + e.amount, 0),
+    [todayExpenses]
+  );
+
+  const monthTotal = useMemo(
+    () => monthExpenses.reduce((sum, e) => sum + e.amount, 0),
+    [monthExpenses]
+  );
+
+  const groupedByDay = useMemo(() => {
+    const groups: { date: string; total: number; items: ExpenseEntry[] }[] = [];
+    const map = new Map<string, ExpenseEntry[]>();
+    for (const exp of monthExpenses) {
+      if (selectedMonth === currentMonth && !specificDateFilter && exp.date === today) continue;
+      const arr = map.get(exp.date) || [];
+      arr.push(exp);
+      map.set(exp.date, arr);
+    }
+    for (const [date, items] of map.entries()) {
+      const total = items.reduce((s, i) => s + i.amount, 0);
+      groups.push({ date, total, items });
+    }
+    groups.sort((a, b) => b.date.localeCompare(a.date));
+    return groups;
+  }, [monthExpenses, selectedMonth, currentMonth, specificDateFilter, today]);
+
+  const detailTx = useMemo(
+    () => (detailTxId ? data.debtTransactions.find((t) => t.id === detailTxId) || null : null),
+    [data.debtTransactions, detailTxId]
+  );
+  const settlingTx = useMemo(
+    () => (settlingTxId ? data.debtTransactions.find((t) => t.id === settlingTxId) || null : null),
+    [data.debtTransactions, settlingTxId]
+  );
+  const editingLoanTx = useMemo(
+    () =>
+      editingLoanTxId ? data.debtTransactions.find((t) => t.id === editingLoanTxId) || null : null,
+    [data.debtTransactions, editingLoanTxId]
+  );
+
+  const handleRequestDeleteLoanTx = (tx: DebtTransaction) => {
+    if ((tx.settlements?.length || 0) > 0) {
+      setPendingConfirm({ kind: 'delete', tx });
+    } else {
+      onDeleteDebtTransaction(tx.id);
+    }
+  };
+
+  const renderExpenseRow = (exp: ExpenseEntry) => {
+    const normCat = normalizeCategoryId(exp.category);
+    const isLoanRepayTag = Boolean(
+      exp.linkedDebtSettlementId ||
+        exp.linkedLoanRepaymentId ||
+        normCat === 'loan_repayment'
+    );
+    const isDebtLinked = Boolean(
+      !exp.isBazarWriteoff &&
+        ((!exp.linkedDebtSettlementId && exp.linkedDebtTxId) ||
+          normCat === 'debt_repayment')
+    );
+    const isLoanLinked = Boolean(!isLoanRepayTag && exp.account === 'loan');
+    const isFromUpcoming = Boolean(exp.linkedUpcomingId);
+    const isFromEstimated = Boolean(exp.linkedEstimatedId);
+    const isFromBazar = Boolean(exp.linkedBazarTripId);
+    const isBazarWriteoff = Boolean(exp.isBazarWriteoff);
+    const timeStr = formatBengaliTime(exp.createdAt, lang);
+    return (
+      <div key={exp.id} className="py-3 flex items-center justify-between gap-3">
+        <div className="flex items-start gap-2.5 min-w-0">
+          <CategoryIcon
+            categoryId={exp.category}
+            customCategories={data.customCategories}
+            className="w-4 h-4 mt-0.5 shrink-0"
+          />
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0">
+              <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                {exp.note || getCategoryLabel(exp.category, lang, data.customCategories)}
+              </p>
+              {isFromUpcoming && (
+                <span className="text-[11px] font-semibold text-teal-700 dark:text-teal-400 shrink-0">
+                  · {isEn ? 'From Upcoming' : 'আপকামিং থেকে'}
+                </span>
+              )}
+              {isFromEstimated && (
+                <span className="text-[11px] font-semibold text-teal-700 dark:text-teal-400 shrink-0">
+                  · {isEn ? 'From Estimated' : 'সম্ভাব্য খরচ থেকে'}
+                </span>
+              )}
+              {isFromBazar && (
+                <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 shrink-0">
+                  · {isEn ? 'Bazar' : 'বাজার'}
+                </span>
+              )}
+              {isBazarWriteoff && (
+                <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 shrink-0">
+                  · {isEn ? 'Written off' : 'ছেড়ে দেওয়া'}
+                </span>
+              )}
+              {isDebtLinked && (
+                <span className="text-[11px] font-semibold text-pink-700 dark:text-pink-300 shrink-0">
+                  · {isEn ? 'Debt' : 'দেনা'}
+                </span>
+              )}
+              {isLoanRepayTag && (
+                <span className="text-[11px] font-semibold text-red-600 dark:text-red-400 shrink-0">
+                  · {isEn ? 'Loan Repaid' : 'ঋণ পরিশোধ'}
+                </span>
+              )}
+              {isLoanLinked && (
+                <span className="text-[11px] font-semibold text-red-600 dark:text-red-400 shrink-0">
+                  · {isEn ? 'Loan' : 'ঋণ'}
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {getCategoryLabel(exp.category, lang, data.customCategories)} ·{' '}
+              {getAccountLabel(exp.account || 'cash', lang)}
+              {timeStr ? ` · ${timeStr}` : ''}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          <span className="text-sm font-bold text-slate-900 dark:text-slate-100 tabular-nums mr-1">
+            {formatTaka(exp.amount, { lang })}
+          </span>
+          <button
+            type="button"
+            onClick={() => onEdit(exp)}
+            aria-label={isEn ? 'Edit expense' : 'খরচ সম্পাদনা'}
+            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-500 hover:text-teal-700 dark:hover:text-teal-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+          >
+            <Pencil className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => onDelete(exp.id)}
+            aria-label={isEn ? 'Delete expense' : 'খরচ মুছুন'}
+            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"
+          >
+            <Trash2 className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  const showLoanSection = sectionFilter === 'loan' || sectionFilter === 'all';
+  const showDailySection = sectionFilter === 'daily' || sectionFilter === 'all';
+
+  return (
+    <div className="space-y-4">
+      {/* Month & Add Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-1 bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 rounded-xl p-1">
+          <button
+            type="button"
+            onClick={() => onChangeMonth(getPrevMonthKey(selectedMonth))}
+            aria-label={isEn ? 'Previous month' : 'আগের মাস'}
+            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+          <span className="px-2 text-sm font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+            {formatBengaliMonthYear(selectedMonth, lang)}
+          </span>
+          <button
+            type="button"
+            onClick={() => onChangeMonth(getNextMonthKey(selectedMonth))}
+            aria-label={isEn ? 'Next month' : 'পরের মাস'}
+            disabled={selectedMonth >= currentMonth}
+            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 disabled:pointer-events-none"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {onOpenPdfReport && (
+            <button
+              type="button"
+              onClick={onOpenPdfReport}
+              className="min-h-[44px] px-3 rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <FileText className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0" />
+              <span>{isEn ? 'PDF Report' : 'PDF রিপোর্ট'}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onAddNew}
+            className="min-h-[44px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-sm font-semibold text-white flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4" />
+            <span>{isEn ? 'New Expense' : 'নতুন খরচ'}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Section Filter: দৈনিক খরচ | ঋণে করা খরচ | সব */}
+      <div
+        role="tablist"
+        aria-label={isEn ? 'Expense sections' : 'খরচের বিভাগ'}
+        className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-[#131A22] border border-slate-200 dark:border-slate-800"
+      >
+        {(
+          [
+            {
+              id: 'daily',
+              label: isEn ? 'Daily Expenses' : 'দৈনিক খরচ',
+            },
+            {
+              id: 'loan',
+              label: isEn
+                ? `Loan Expenses${unsettledLoanExpenses.length > 0 ? ` (${unsettledLoanExpenses.length})` : ''}`
+                : `ঋণে করা খরচ${unsettledLoanExpenses.length > 0 ? ` (${formatDigits(unsettledLoanExpenses.length, lang)})` : ''}`,
+            },
+            {
+              id: 'all',
+              label: isEn ? 'All' : 'সব',
+            },
+          ] as const
+        ).map((tab) => {
+          const active = sectionFilter === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setSectionFilter(tab.id)}
+              className={`min-h-[42px] px-2.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap truncate ${
+                active
+                  ? tab.id === 'loan'
+                    ? 'bg-amber-600 text-white shadow-xs'
+                    : 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+              }`}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Category, Account & Specific Date Filters */}
+      <div className="space-y-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <select
+            aria-label={isEn ? 'Filter by category' : 'ক্যাটাগরি ফিল্টার'}
+            value={filterCat}
+            onChange={(e) => setFilterCat(e.target.value)}
+            className="w-full min-h-[42px] px-3 rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200"
+          >
+            <option value="all">{isEn ? 'All Categories' : 'সব ক্যাটাগরি'}</option>
+            <optgroup label={isEn ? 'By Group' : 'গ্রুপ অনুযায়ী'}>
+              {CATEGORY_GROUPS.map((g) => (
+                <option key={`g-${g.id}`} value={`group:${g.id}`}>
+                  {isEn ? `${g.nameEn} (All)` : `${g.nameBn} (সব)`}
+                </option>
+              ))}
+            </optgroup>
+            {CATEGORY_GROUPS.map((g) => {
+              const cats = allCategories.filter((c) => c.groupId === g.id);
+              if (cats.length === 0) return null;
+              return (
+                <optgroup key={g.id} label={isEn ? g.nameEn : g.nameBn}>
+                  {cats.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {isEn ? c.nameEn || c.nameBn : c.nameBn || c.nameEn}
+                    </option>
+                  ))}
+                </optgroup>
+              );
+            })}
+          </select>
+
+          {showDailySection && (
+            <div className="flex items-center gap-1.5 overflow-x-auto">
+              {(['all', ...ALL_ACCOUNTS] as const).map((acc) => {
+                const active = filterAcc === acc;
+                const label =
+                  acc === 'all'
+                    ? isEn
+                      ? 'All Accounts'
+                      : 'সব অ্যাকাউন্ট'
+                    : getAccountLabel(acc, lang);
+                return (
+                  <button
+                    key={acc}
+                    type="button"
+                    onClick={() => setFilterAcc(acc)}
+                    className={`min-h-[42px] px-3 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors border ${
+                      active
+                        ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-900 dark:border-slate-100'
+                        : 'bg-white dark:bg-[#131A22] text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-800'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {specificDateFilter && (
+          <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-teal-700/8 dark:bg-teal-500/12 border border-teal-700/20 text-xs">
+            <span className="font-semibold text-teal-800 dark:text-teal-300">
+              {isEn ? 'Date filter:' : 'নির্বাচিত তারিখ:'}{' '}
+              {formatBengaliDate(specificDateFilter, true, lang)}
+            </span>
+            <button
+              type="button"
+              onClick={() => setSpecificDateFilter(null)}
+              className="inline-flex items-center gap-1 font-semibold text-slate-600 dark:text-slate-300 hover:text-red-600"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>{isEn ? 'Clear' : 'সরান'}</span>
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Section 2: ঋণে করা খরচ (Distinct Orange/Red Accent) */}
+      {showLoanSection && (unsettledLoanExpenses.length > 0 || sectionFilter === 'loan') && (
+        <section
+          aria-label={isEn ? 'Loan-Funded Expenses' : 'ঋণে করা খরচ'}
+          className="rounded-2xl bg-amber-500/8 dark:bg-amber-950/25 border border-amber-500/35 p-4 space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm sm:text-base font-bold text-amber-950 dark:text-amber-200">
+                {isEn ? 'Loan-Funded Expenses (Unsettled)' : 'ঋণে করা খরচ'}
+              </h2>
+              <p className="text-xs text-amber-800/90 dark:text-amber-300/90">
+                {isEn
+                  ? 'Not counted in daily expenses, charts, or budget until settled. Tap an item for details.'
+                  : 'সেটেল না করা পর্যন্ত দৈনিক খরচ, চার্ট বা বাজেটে যুক্ত হয় না। বিস্তারিত দেখতে ট্যাপ করুন।'}
+              </p>
+            </div>
+            <div className="text-right shrink-0">
+              <p className="text-[11px] font-medium text-red-700 dark:text-red-300">
+                {isEn ? 'Total Unsettled Loan' : 'মোট বাকি ঋণ'}
+              </p>
+              <p className="text-lg font-bold text-red-600 dark:text-red-400 tabular-nums">
+                {formatTaka(
+                  filterCat === 'all' ? totalUnsettledLoansAll : filteredUnsettledLoansTotal,
+                  { lang }
+                )}
+              </p>
+            </div>
+          </div>
+
+          {unsettledLoanExpenses.length === 0 ? (
+            <p className="text-xs text-amber-800 dark:text-amber-300 py-3 text-center">
+              {isEn
+                ? 'No unsettled loan-funded expenses right now.'
+                : 'এই মুহূর্তে কোনো অপরিশোধিত ঋণের খরচ নেই।'}
+            </p>
+          ) : (
+            <div className="divide-y divide-amber-500/20">
+              {unsettledLoanExpenses.map((tx) => {
+                const cat = tx.expenseCategory || 'others';
+                const catLabel = getCategoryLabel(cat, lang, data.customCategories);
+                const friendName = friendMap.get(tx.friendId) || (isEn ? 'Friend' : 'বন্ধু');
+                const expPortion = getDebtTxExpensePortion(tx);
+                const settledSum = getDebtTxSettledAmount(tx);
+                const remaining = getDebtTxRemaining(tx);
+                const isPartial = settledSum > 0;
+                const statusLabel = isPartial
+                  ? isEn
+                    ? 'Partly Settled'
+                    : 'আংশিক সেটেল'
+                  : isEn
+                    ? 'Unpaid'
+                    : 'বাকি';
+
+                return (
+                  <div
+                    key={tx.id}
+                    onClick={() => setDetailTxId(tx.id)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setDetailTxId(tx.id);
+                      }
+                    }}
+                    className="py-3 flex items-center justify-between gap-2.5 cursor-pointer hover:bg-amber-500/8 px-2 rounded-xl transition-colors"
+                  >
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <CategoryIcon
+                        categoryId={cat}
+                        customCategories={data.customCategories}
+                        className="w-4 h-4 mt-0.5 shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                          <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                            {tx.note || catLabel}
+                          </p>
+                          <span
+                            className={`text-[11px] font-semibold whitespace-nowrap ${
+                              isPartial
+                                ? 'text-amber-700 dark:text-amber-300'
+                                : 'text-red-600 dark:text-red-400'
+                            }`}
+                          >
+                            · {statusLabel}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-600 dark:text-slate-300 tabular-nums">
+                          {catLabel} · {friendName} · {formatBengaliDate(tx.date, true, lang)}
+                        </p>
+                        <p className="text-xs text-slate-600 dark:text-slate-400 tabular-nums mt-0.5">
+                          {isEn ? 'Expense' : 'খরচ'}: {formatTaka(expPortion, { lang })}
+                          {tx.amount !== expPortion && (
+                            <>
+                              {' '}
+                              · {isEn ? 'Loan' : 'ধার'}: {formatTaka(tx.amount, { lang })}
+                            </>
+                          )}
+                          {isPartial && (
+                            <>
+                              {' '}
+                              · {isEn ? 'Paid' : 'পরিশোধ'}: {formatTaka(settledSum, { lang })}
+                            </>
+                          )}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <div className="text-right">
+                        <p className="text-xs text-red-700 dark:text-red-300">
+                          {isEn ? 'Due' : 'বাকি'}
+                        </p>
+                        <p className="text-sm font-bold text-red-600 dark:text-red-400 tabular-nums">
+                          {formatTaka(remaining, { lang })}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSettlingTxId(tx.id);
+                        }}
+                        className="min-h-[44px] px-3 rounded-xl bg-red-600 hover:bg-red-700 text-xs font-semibold text-white flex items-center gap-1 whitespace-nowrap shrink-0"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        <span>{isEn ? 'Settle' : 'সেটেল'}</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Section 1: দৈনিক খরচ */}
+      {showDailySection && (
+        <>
+          {/* Month Summary Strip */}
+          <div className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 px-4 py-3 flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+              {filterCat === 'all'
+                ? isEn
+                  ? 'Total Daily Expenses (This Month)'
+                  : 'মোট দৈনিক খরচ (এই মাস)'
+                : isEn
+                  ? `${selectedFilterDisplayLabel} Spending`
+                  : `${selectedFilterDisplayLabel} খাতে খরচ`}
+              {filterAcc !== 'all' && ` · ${getAccountLabel(filterAcc, lang)}`}
+            </span>
+            <span className="text-lg font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+              {formatTaka(monthTotal, { lang })}
+            </span>
+          </div>
+
+          {/* Today's Expenses */}
+          {selectedMonth === currentMonth && !specificDateFilter && (
+            <section className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-4 space-y-2">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                  {isEn ? "Today's Expenses" : 'আজকের খরচ'} · {formatBengaliDate(today, false, lang)}
+                </h2>
+                <span className="text-sm font-bold text-teal-700 dark:text-teal-400 tabular-nums">
+                  {formatTaka(todayTotal, { lang })}
+                </span>
+              </div>
+
+              {todayExpenses.length === 0 ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400 py-3">
+                  {isEn ? 'No expenses recorded today yet.' : 'আজ এখনো কোনো খরচ লেখা হয়নি।'}
+                </p>
+              ) : (
+                <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {todayExpenses.map(renderExpenseRow)}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* Day-by-Day Grouped List */}
+          {groupedByDay.length === 0 && (selectedMonth !== currentMonth || specificDateFilter !== null || todayExpenses.length === 0) ? (
+            <div className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-8 text-center space-y-2">
+              <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+                {isEn ? 'No daily expenses found' : 'কোনো দৈনিক খরচের হিসাব পাওয়া যায়নি'}
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {isEn
+                  ? 'Tap "New Expense" above to log your spending.'
+                  : 'এই মাসে খরচ যোগ করতে “নতুন খরচ” বোতামে ট্যাপ করুন।'}
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {groupedByDay.map((group) => (
+                <section
+                  key={group.date}
+                  className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-4 space-y-1"
+                >
+                  <div className="flex items-center justify-between pb-1.5 border-b border-slate-100 dark:border-slate-800">
+                    <h3 className="text-xs font-semibold text-slate-600 dark:text-slate-400">
+                      {formatBengaliDate(group.date, true, lang)}
+                    </h3>
+                    <span className="text-xs font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                      {isEn ? 'Total ' : 'মোট '}
+                      {formatTaka(group.total, { lang })}
+                    </span>
+                  </div>
+                  <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {group.items.map(renderExpenseRow)}
+                  </div>
+                </section>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+
+      {/* Shared Loan Expense Modals */}
+      <LoanExpenseDetailModal
+        tx={detailTx}
+        friends={data.friends}
+        customCategories={data.customCategories}
+        lang={lang}
+        onClose={() => setDetailTxId(null)}
+        onOpenSettle={(tx) => setSettlingTxId(tx.id)}
+        onOpenEdit={(tx) => setEditingLoanTxId(tx.id)}
+        onRequestDelete={handleRequestDeleteLoanTx}
+        onUndoSettlement={onUndoDebtSettlement}
+      />
+
+      <SettleLoanExpenseModal
+        tx={settlingTx}
+        friends={data.friends}
+        balances={balances}
+        defaultAccount={data.settings.lastUsedAccount || 'cash'}
+        lang={lang}
+        onClose={() => setSettlingTxId(null)}
+        onConfirmSettle={onSettleLoanDebt}
+      />
+
+      <EditLoanExpenseModal
+        tx={editingLoanTx}
+        friends={data.friends}
+        balances={balances}
+        customCategories={data.customCategories}
+        onCreateCustomCategory={onCreateCustomCategory}
+        lang={lang}
+        onClose={() => setEditingLoanTxId(null)}
+        onSave={(payload, editId, hasSettlements) => {
+          if (hasSettlements) {
+            setPendingConfirm({ kind: 'edit', txId: editId, payload });
+          } else {
+            onSaveDebtTransaction(payload, editId);
+          }
+        }}
+      />
+
+      <ConfirmSettledLoanActionModal
+        pendingConfirm={pendingConfirm}
+        lang={lang}
+        onCancel={() => setPendingConfirm(null)}
+        onConfirm={() => {
+          if (!pendingConfirm) return;
+          if (pendingConfirm.kind === 'delete') {
+            onDeleteDebtTransaction(pendingConfirm.tx.id);
+          } else {
+            onSaveDebtTransaction(pendingConfirm.payload, pendingConfirm.txId);
+          }
+          setPendingConfirm(null);
+        }}
+      />
+    </div>
+  );
+};
