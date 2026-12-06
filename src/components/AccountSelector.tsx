@@ -46,9 +46,9 @@ export const AccountSelector: React.FC<AccountSelectorProps> = ({
               className={`min-h-[46px] px-2 py-1.5 rounded-xl border text-center flex flex-col items-center justify-center transition-colors ${
                 selected
                   ? isLoan
-                    ? 'bg-red-600 text-white border-red-600'
-                    : 'bg-teal-700 text-white border-teal-700 dark:bg-teal-600 dark:border-teal-600'
-                  : 'bg-slate-50 dark:bg-[#0B0F14] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    ? 'bg-red-600 text-white border-red-600 shadow-xs'
+                    : 'bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-white border-transparent shadow-xs'
+                  : 'bg-white dark:bg-[#1C1923] text-[#1F2430] dark:text-[#F1EEF5] border-[#ECECF1] dark:border-[#2A2536] hover:bg-pink-50/50 dark:hover:bg-slate-800'
               }`}
             >
               <span className="flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap">

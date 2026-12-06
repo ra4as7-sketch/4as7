@@ -3,6 +3,54 @@
 
 :root {
   --bottom-nav-offset: calc(4rem + env(safe-area-inset-bottom, 0px));
+  /* Mobile-wallet color system inspired by Bangladeshi mobile banking */
+  --color-primary: #E2136E;
+  --color-primary-dark: #B80F5A;
+  --color-primary-soft: #FDE7F1;
+  --color-primary-gradient: linear-gradient(135deg, #E2136E, #FF4D94);
+  --color-bg: #F6F6F8;
+  --color-card: #FFFFFF;
+  --color-text: #1F2430;
+  --color-text-muted: #7A8190;
+  --color-border: #ECECF1;
+
+  --color-income: #1FA971;
+  --color-income-soft: #E8F7F0;
+  --color-expense: #E8590C;
+  --color-expense-soft: #FDF1EA;
+  --color-warning: #F5A524;
+  --color-warning-soft: #FEF6E9;
+  --color-debt: #7C5CFC;
+  --color-debt-soft: #F2EEFF;
+
+  --card-radius: 18px;
+  --btn-radius: 14px;
+  --shadow-soft: 0 4px 16px rgba(226, 19, 110, 0.08);
+  --shadow-card: 0 2px 10px rgba(31, 36, 48, 0.04);
+}
+
+.dark {
+  --color-primary: #FF4D94;
+  --color-primary-dark: #E2136E;
+  --color-primary-soft: rgba(255, 77, 148, 0.15);
+  --color-primary-gradient: linear-gradient(135deg, #E2136E, #FF4D94);
+  --color-bg: #121018;
+  --color-card: #1C1923;
+  --color-text: #F1EEF5;
+  --color-text-muted: #9CA3AF;
+  --color-border: #2A2536;
+
+  --color-income: #26C281;
+  --color-income-soft: rgba(38, 194, 129, 0.15);
+  --color-expense: #FF6B2B;
+  --color-expense-soft: rgba(255, 107, 43, 0.15);
+  --color-warning: #FFB340;
+  --color-warning-soft: rgba(255, 179, 64, 0.15);
+  --color-debt: #9A80FF;
+  --color-debt-soft: rgba(154, 128, 255, 0.15);
+
+  --shadow-soft: 0 4px 16px rgba(0, 0, 0, 0.35);
+  --shadow-card: 0 2px 10px rgba(0, 0, 0, 0.25);
 }
 
 @layer base {
@@ -40,6 +88,8 @@
     font-family: "Noto Sans Bengali", system-ui, -apple-system, sans-serif;
     letter-spacing: 0;
     line-height: 1.55;
+    background-color: var(--color-bg);
+    color: var(--color-text);
   }
 
   #root {
@@ -173,4 +223,116 @@ textarea:is(.text-xs, .text-sm) {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Mobile-wallet UI components */
+.wallet-card {
+  background-color: var(--color-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--card-radius);
+  box-shadow: var(--shadow-soft);
+  transition: transform 180ms ease, box-shadow 180ms ease;
+}
+
+.wallet-card-subtle {
+  background-color: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+}
+
+.wallet-btn-primary {
+  background: var(--color-primary-gradient);
+  color: #FFFFFF;
+  border-radius: var(--btn-radius);
+  min-height: 52px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  box-shadow: 0 4px 16px rgba(226, 19, 110, 0.28);
+  transition: transform 180ms ease, opacity 180ms ease;
+}
+
+.wallet-btn-primary:active {
+  transform: scale(0.98);
+}
+
+.wallet-btn-secondary {
+  background-color: var(--color-card);
+  border: 1px solid var(--color-border);
+  color: var(--color-text);
+  border-radius: var(--btn-radius);
+  min-height: 48px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  transition: background-color 180ms ease, transform 180ms ease;
+}
+
+.wallet-btn-secondary:active {
+  transform: scale(0.98);
+}
+
+/* Receipt confirmation card with dotted divider */
+.wallet-receipt-card {
+  background: var(--color-card);
+  border-radius: 18px;
+  border: 1px solid var(--color-border);
+  position: relative;
+  overflow: hidden;
+}
+
+.wallet-receipt-divider {
+  position: relative;
+  border-top: 2px dashed var(--color-border);
+  margin: 1rem -1rem;
+}
+
+.wallet-receipt-divider::before,
+.wallet-receipt-divider::after {
+  content: "";
+  position: absolute;
+  top: -10px;
+  width: 20px;
+  height: 20px;
+  background-color: var(--color-bg);
+  border-radius: 50%;
+}
+
+.wallet-receipt-divider::before {
+  left: -10px;
+}
+
+.wallet-receipt-divider::after {
+  right: -10px;
+}
+
+/* Animations 150-250ms */
+@keyframes walletCardIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-wallet-in {
+  animation: walletCardIn 220ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes pulseScale {
+  0% { transform: scale(0.92); opacity: 0.8; }
+  50% { transform: scale(1.04); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+.animate-wallet-success {
+  animation: pulseScale 240ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
 

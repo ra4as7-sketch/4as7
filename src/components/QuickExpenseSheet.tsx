@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, ChevronDown, ChevronUp, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, X } from 'lucide-react';
 import {
   AccountId,
   CashAccountId,
@@ -21,6 +21,7 @@ import {
 } from '../utils/bengali';
 import { AccountSelector } from './AccountSelector';
 import { CategoryPicker } from './CategoryPicker';
+import { CategoryIcon } from './CategoryIcon';
 
 interface QuickExpenseSheetProps {
   isOpen: boolean;
@@ -77,9 +78,17 @@ export const QuickExpenseSheet: React.FC<QuickExpenseSheetProps> = ({
   const [saveAsTemplate, setSaveAsTemplate] = useState(false);
   const [showDetails, setShowDetails] = useState(!quickMode);
   const [error, setError] = useState('');
+  const [savedSummary, setSavedSummary] = useState<{
+    amount: number;
+    category: ExpenseCategory;
+    account: AccountId;
+    date: string;
+    note: string;
+  } | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
+    setSavedSummary(null);
     if (initialEntry) {
       setAmountStr(String(initialEntry.amount));
       setLoanAmountStr(String(initialEntry.amount));
@@ -190,10 +199,11 @@ export const QuickExpenseSheet: React.FC<QuickExpenseSheetProps> = ({
         ? Math.max(roundedExpense, Math.round(parsedLoanAmount * 100) / 100)
         : roundedExpense;
 
+    const normCat = normalizeCategoryId(category);
     onSave(
       {
         amount: roundedExpense,
-        category: normalizeCategoryId(category),
+        category: normCat,
         account,
         date,
         note: note.trim(),
@@ -211,7 +221,17 @@ export const QuickExpenseSheet: React.FC<QuickExpenseSheetProps> = ({
           ? { saveAsTemplate: true }
           : undefined
     );
-    onClose();
+    if (initialEntry) {
+      onClose();
+    } else {
+      setSavedSummary({
+        amount: roundedExpense,
+        category: normCat,
+        account,
+        date,
+        note: note.trim(),
+      });
+    }
   };
 
   const title = initialEntry
@@ -244,15 +264,99 @@ export const QuickExpenseSheet: React.FC<QuickExpenseSheetProps> = ({
       aria-modal="true"
       aria-label={title}
     >
-      <div className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#131A22] border-t sm:border border-slate-200 dark:border-slate-800 p-5 pb-7 sm:pb-5 shadow-2xl">
+      <div className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 pb-7 sm:pb-5 shadow-2xl animate-wallet-in">
         <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-3 sm:hidden" />
 
+        {savedSummary ? (
+          <div className="py-3 space-y-5 text-center animate-wallet-success">
+            <div className="mx-auto w-16 h-16 rounded-full bg-[#FDE7F1] dark:bg-[#E2136E]/20 flex items-center justify-center text-[#E2136E] dark:text-[#FF4D94]">
+              <CheckCircle2 className="w-9 h-9 stroke-[2.2]" />
+            </div>
+
+            <div>
+              <h2 className="text-xl font-extrabold text-[#1F2430] dark:text-[#F1EEF5]">
+                {isEn ? 'Success!' : 'সফল হয়েছে'}
+              </h2>
+              <p className="text-xs text-[#7A8190] dark:text-[#9CA3AF] mt-1">
+                {isEn ? 'Your expense has been recorded.' : 'আপনার খরচ সফলভাবে হিসাব হয়েছে।'}
+              </p>
+            </div>
+
+            <div className="wallet-receipt-card p-4 text-left space-y-2.5 bg-[#F6F6F8] dark:bg-[#121018]">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="w-8 h-8 rounded-full bg-[#FDF1EA] dark:bg-[#E8590C]/20 flex items-center justify-center shrink-0">
+                    <CategoryIcon
+                      categoryId={savedSummary.category}
+                      customCategories={customCategories}
+                      className="w-4 h-4 text-[#E8590C]"
+                    />
+                  </div>
+                  <span className="text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5] truncate">
+                    {getCategoryLabel(savedSummary.category, lang, customCategories)}
+                  </span>
+                </div>
+                <span className="text-xl font-extrabold text-[#E8590C] dark:text-[#FB923C] tabular-nums shrink-0">
+                  -{formatTaka(savedSummary.amount, { lang })}
+                </span>
+              </div>
+
+              <div className="wallet-receipt-divider" />
+
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                <div>
+                  <p className="text-[#7A8190] dark:text-[#9CA3AF]">
+                    {isEn ? 'Account' : 'অ্যাকাউন্ট'}
+                  </p>
+                  <p className="font-bold text-[#1F2430] dark:text-[#F1EEF5] mt-0.5">
+                    {getAccountLabel(savedSummary.account, lang)}
+                  </p>
+                </div>
+                <div className="text-right">
+                  <p className="text-[#7A8190] dark:text-[#9CA3AF]">{isEn ? 'Date' : 'তারিখ'}</p>
+                  <p className="font-bold text-[#1F2430] dark:text-[#F1EEF5] mt-0.5">
+                    {savedSummary.date}
+                  </p>
+                </div>
+              </div>
+              {savedSummary.note && (
+                <p className="text-xs text-[#7A8190] dark:text-[#9CA3AF] pt-1 border-t border-[#ECECF1] dark:border-[#2A2536]">
+                  {savedSummary.note}
+                </p>
+              )}
+            </div>
+
+            <div className="flex gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setSavedSummary(null);
+                  setAmountStr('');
+                  setLoanAmountStr('');
+                  setNote('');
+                  setSaveAsTemplate(false);
+                }}
+                className="flex-1 wallet-btn-secondary text-sm"
+              >
+                {isEn ? 'Add More' : 'আরও যোগ করুন'}
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="flex-1 wallet-btn-primary text-sm"
+              >
+                {isEn ? 'Done' : 'ঠিক আছে'}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
         <div className="flex items-center justify-between mb-4">
-          <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">{title}</h2>
+          <h2 className="text-lg font-extrabold text-[#1F2430] dark:text-[#F1EEF5]">{title}</h2>
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-[#7A8190] hover:bg-slate-100 dark:hover:bg-slate-800"
             aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
           >
             <X className="w-5 h-5" />
@@ -260,10 +364,10 @@ export const QuickExpenseSheet: React.FC<QuickExpenseSheetProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
+          <div className="rounded-[18px] bg-[#FDE7F1]/55 dark:bg-[#E2136E]/12 border border-[#E2136E]/25 p-4 text-center">
             <label
               htmlFor="expense-amount"
-              className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
+              className="block text-xs font-bold text-[#E2136E] dark:text-[#FF4D94] mb-1"
             >
               {account === 'loan'
                 ? isEn
@@ -273,8 +377,8 @@ export const QuickExpenseSheet: React.FC<QuickExpenseSheetProps> = ({
                   ? 'Amount (৳)'
                   : 'টাকার পরিমাণ (৳)'}
             </label>
-            <div className="relative">
-              <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xl font-bold text-slate-500 dark:text-slate-400">
+            <div className="flex items-center justify-center gap-1.5">
+              <span className="text-3xl font-extrabold text-[#E2136E] dark:text-[#FF4D94]">
                 ৳
               </span>
               <input
@@ -292,7 +396,7 @@ export const QuickExpenseSheet: React.FC<QuickExpenseSheetProps> = ({
                   }
                   if (error) setError('');
                 }}
-                className="w-full min-h-[52px] pl-9 pr-4 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-2xl font-bold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600 tabular-nums"
+                className="w-44 min-h-[54px] text-center bg-transparent text-4xl font-extrabold text-[#1F2430] dark:text-[#F1EEF5] focus:outline-none tabular-nums placeholder:text-[#7A8190]/40"
               />
             </div>
           </div>
@@ -334,7 +438,7 @@ export const QuickExpenseSheet: React.FC<QuickExpenseSheetProps> = ({
                       setLoanFriendId(e.target.value);
                       if (error) setError('');
                     }}
-                    className="w-full min-h-[44px] px-3 rounded-xl bg-white dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+                    className="w-full min-h-[44px] px-3 rounded-xl bg-white dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-[#1F2430] dark:text-[#F1EEF5]"
                   >
                     {friends.map((f) => (
                       <option key={f.id} value={f.id}>
@@ -356,7 +460,7 @@ export const QuickExpenseSheet: React.FC<QuickExpenseSheetProps> = ({
                       setLoanFriendName(e.target.value);
                       if (error) setError('');
                     }}
-                    className={`w-full min-h-[44px] px-3 rounded-xl bg-white dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100 ${
+                    className={`w-full min-h-[44px] px-3 rounded-xl bg-white dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-[#1F2430] dark:text-[#F1EEF5] ${
                       friends.length > 0 ? 'mt-2' : ''
                     }`}
                   />
@@ -385,7 +489,7 @@ export const QuickExpenseSheet: React.FC<QuickExpenseSheetProps> = ({
                       setLoanAmountStr(e.target.value);
                       if (error) setError('');
                     }}
-                    className="w-full min-h-[44px] pl-8 pr-3 rounded-xl bg-white dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-base font-bold text-slate-900 dark:text-slate-100 tabular-nums"
+                    className="w-full min-h-[44px] pl-8 pr-3 rounded-xl bg-white dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-base font-bold text-[#1F2430] dark:text-[#F1EEF5] tabular-nums"
                   />
                 </div>
                 <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1">
@@ -411,7 +515,7 @@ export const QuickExpenseSheet: React.FC<QuickExpenseSheetProps> = ({
                         : `বাকি ${formatTaka(extraCashAmount, { lang })} কোন অ্যাকাউন্টে রাখলেন?`
                     }
                   />
-                  <p className="text-[11px] text-teal-800 dark:text-teal-300">
+                  <p className="text-[11px] font-semibold text-[#1FA971] dark:text-[#34D399]">
                     {isEn
                       ? `${formatTaka(extraCashAmount, { lang })} will be added to ${getAccountLabel(extraCashAccount, lang)} immediately (not counted as income).`
                       : `অতিরিক্ত ${formatTaka(extraCashAmount, { lang })} এখনই ${getAccountLabel(extraCashAccount, lang)} ব্যালেন্সে যোগ হবে (আয় নয়)।`}
@@ -455,7 +559,7 @@ export const QuickExpenseSheet: React.FC<QuickExpenseSheetProps> = ({
             <button
               type="button"
               onClick={() => setShowDetails((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 min-h-[36px] text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline"
+              className="inline-flex items-center gap-1.5 min-h-[36px] text-xs font-bold text-[#E2136E] dark:text-[#FF4D94] hover:underline"
             >
               {showDetails ? (
                 <>
@@ -476,7 +580,7 @@ export const QuickExpenseSheet: React.FC<QuickExpenseSheetProps> = ({
               <div>
                 <label
                   htmlFor="expense-date"
-                  className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                  className="block text-xs font-medium text-[#7A8190] dark:text-[#9CA3AF] mb-1"
                 >
                   {isEn ? 'Date' : 'তারিখ'}
                 </label>
@@ -485,13 +589,13 @@ export const QuickExpenseSheet: React.FC<QuickExpenseSheetProps> = ({
                   type="date"
                   value={date}
                   onChange={(e) => setDate(e.target.value)}
-                  className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600"
+                  className="w-full min-h-[44px] px-3 rounded-xl bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-[#1F2430] dark:text-[#F1EEF5] focus:outline-none focus:ring-2 focus:ring-[#E2136E]"
                 />
               </div>
               <div>
                 <label
                   htmlFor="expense-note"
-                  className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1"
+                  className="block text-xs font-medium text-[#7A8190] dark:text-[#9CA3AF] mb-1"
                 >
                   {isEn ? 'Note (optional)' : 'নোট (ঐচ্ছিক)'}
                 </label>
@@ -501,19 +605,19 @@ export const QuickExpenseSheet: React.FC<QuickExpenseSheetProps> = ({
                   placeholder={isEn ? 'e.g. Lunch' : 'যেমন: দুপুরের খাবার'}
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
-                  className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600"
+                  className="w-full min-h-[44px] px-3 rounded-xl bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-[#1F2430] dark:text-[#F1EEF5] focus:outline-none focus:ring-2 focus:ring-[#E2136E]"
                 />
               </div>
             </div>
           )}
 
           {!initialEntry && account !== 'loan' && (
-            <label className="flex items-center gap-2.5 p-2.5 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 cursor-pointer min-h-[44px]">
+            <label className="flex items-center gap-2.5 p-2.5 rounded-xl bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] cursor-pointer min-h-[44px]">
               <input
                 type="checkbox"
                 checked={saveAsTemplate}
                 onChange={(e) => setSaveAsTemplate(e.target.checked)}
-                className="w-4 h-4 accent-teal-700 rounded"
+                className="w-4 h-4 accent-[#E2136E] rounded"
               />
               <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                 {isEn
@@ -533,16 +637,16 @@ export const QuickExpenseSheet: React.FC<QuickExpenseSheetProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 min-h-[46px] rounded-xl border border-slate-300 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+              className="flex-1 wallet-btn-secondary text-sm"
             >
               {isEn ? 'Cancel' : 'বাতিল'}
             </button>
             <button
               type="submit"
-              className={`flex-[2] min-h-[46px] rounded-xl text-sm font-semibold text-white transition-colors ${
+              className={`flex-[2] min-h-[52px] rounded-[14px] text-sm font-bold text-white transition-all shadow-md ${
                 account === 'loan'
-                  ? 'bg-red-600 hover:bg-red-700'
-                  : 'bg-teal-700 hover:bg-teal-800'
+                  ? 'bg-[#7C5CFC] hover:bg-[#6846EB]'
+                  : 'bg-gradient-to-r from-[#E2136E] to-[#FF4D94] hover:brightness-105'
               }`}
             >
               {account === 'loan'
@@ -559,6 +663,8 @@ export const QuickExpenseSheet: React.FC<QuickExpenseSheetProps> = ({
             </button>
           </div>
         </form>
+          </>
+        )}
       </div>
     </div>
   );

@@ -49,6 +49,26 @@ function formatBytesLabel(bytes: number, lang: 'bn' | 'en'): string {
   return lang === 'en' ? `${kb} KB` : `${formatDigits(kb, 'bn')} KB`;
 }
 
+function handleCloseOrReturn(): void {
+  try {
+    window.close();
+  } catch {
+    // ignore
+  }
+  setTimeout(() => {
+    if (document.visibilityState === 'hidden') return;
+    if (window.history.length > 1) {
+      window.history.back();
+      return;
+    }
+    window.location.href = new URL('./', window.location.href).href;
+  }, 300);
+}
+
+function wireCloseButton(): void {
+  document.getElementById('report-close-back-btn')?.addEventListener('click', handleCloseOrReturn);
+}
+
 function renderEmptyError(root: HTMLElement): void {
   if (activeResizeCleanup) {
     activeResizeCleanup();
@@ -64,8 +84,15 @@ function renderEmptyError(root: HTMLElement): void {
       <div class="hisab-logo-badge"><span class="hisab-logo-text">হিসাব</span></div>
       <h1>রিপোর্টের ডেটা পাওয়া যায়নি, অ্যাপ থেকে আবার চেষ্টা করুন।</h1>
       <p>Report data could not be loaded from this link. Please create the report image again from the Hisab app.</p>
+      <div class="report-return-row" style="justify-content:center;margin-top:16px;">
+        <button type="button" id="report-close-back-btn" class="report-secondary-btn">✕ বন্ধ করুন / ফিরে যান</button>
+        <a href="./" class="report-return-link">অ্যাপে ফিরে যান</a>
+        <a href="hisab://home" class="report-return-link">অ্যাপ খুলুন</a>
+      </div>
+      <p style="margin-top:10px;font-size:11.5px;color:#64748b;">ট্যাব বন্ধ না হলে Chrome-এর ব্যাক বা ট্যাব বন্ধ করুন।</p>
     </div>
   `;
+  wireCloseButton();
 }
 
 function mountHiddenPagesRenderHost(
@@ -164,9 +191,14 @@ async function renderReportFromHash(): Promise<void> {
               )}</span>
             </span>
           </div>
-          <span id="image-ready-pill" class="report-ready-pill" hidden>
-            ${escapeText(isEn ? 'Image ready' : 'ছবি তৈরি হয়েছে')}
-          </span>
+          <div class="report-topbar-right-controls">
+            <span id="image-ready-pill" class="report-ready-pill" hidden>
+              ${escapeText(isEn ? 'Image ready' : 'ছবি তৈরি হয়েছে')}
+            </span>
+            <button type="button" id="report-close-back-btn" class="report-close-back-btn">
+              ${escapeText(isEn ? '✕ Close / Back' : '✕ বন্ধ করুন / ফিরে যান')}
+            </button>
+          </div>
         </div>
 
         <div class="report-controls-grid">
@@ -202,6 +234,16 @@ async function renderReportFromHash(): Promise<void> {
           </button>
         </div>
 
+        <div class="report-return-row">
+          <a href="./" class="report-return-link">${escapeText(isEn ? 'Return to App' : 'অ্যাপে ফিরে যান')}</a>
+          <a href="hisab://home" class="report-return-link">${escapeText(isEn ? 'Open App' : 'অ্যাপ খুলুন')}</a>
+          <span class="report-return-note">${escapeText(
+            isEn
+              ? 'If the tab does not close, use Chrome Back or close the tab.'
+              : 'ট্যাব বন্ধ না হলে Chrome-এর ব্যাক বা ট্যাব বন্ধ করুন।'
+          )}</span>
+        </div>
+
         <div id="render-status-box" class="report-status-box info">
           <div>${escapeText(isEn ? 'Loading Bengali fonts...' : 'ফন্ট লোড হচ্ছে...')}</div>
         </div>
@@ -213,6 +255,8 @@ async function renderReportFromHash(): Promise<void> {
       <section id="pages-preview-stack" class="report-pages-stack"></section>
     </main>
   `;
+
+  wireCloseButton();
 
   const saveImageBtn = document.getElementById('save-image-btn') as HTMLButtonElement | null;
   const zipBtn = document.getElementById('download-zip-btn') as HTMLButtonElement | null;

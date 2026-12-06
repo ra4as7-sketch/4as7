@@ -309,17 +309,19 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
       aria-modal="true"
       aria-label={isUiEn ? 'Create report image' : 'রিপোর্ট ছবি করুন'}
     >
-      <div className="w-full max-w-2xl bg-white dark:bg-[#131A22] rounded-t-2xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col max-h-[88dvh] overflow-hidden">
+      <div className="w-full max-w-2xl bg-white dark:bg-[#1C1923] rounded-t-[24px] sm:rounded-[20px] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] shadow-2xl flex flex-col max-h-[88dvh] overflow-hidden animate-wallet-in">
         {/* Top Modal Header */}
-        <div className="px-4 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
-            <ImageIcon className="w-5 h-5 text-teal-700 dark:text-teal-400 shrink-0" />
+        <div className="px-4 py-3.5 border-b border-[#ECECF1] dark:border-[#2A2536] flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-full bg-[#FDE7F1] dark:bg-[#FF4D94]/15 flex items-center justify-center shrink-0">
+              <ImageIcon className="w-4 h-4 text-[#E2136E] dark:text-[#FF4D94]" />
+            </div>
             <div className="min-w-0">
-              <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 truncate">
+              <h2 className="text-base font-bold text-[#1F2430] dark:text-[#F1EEF5] truncate">
                 {isUiEn ? 'Create report image' : 'রিপোর্ট ছবি করুন'}
               </h2>
               {builtReport && (
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                <p className="text-[11px] text-[#7A8190] dark:text-slate-400 truncate">
                   {builtReport.title} · {builtReport.periodLabel}
                 </p>
               )}
@@ -330,7 +332,7 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label={isUiEn ? 'Close' : 'বন্ধ করুন'}
-            className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-[#7A8190] hover:bg-[#F6F6F8] dark:hover:bg-[#2A2536]"
           >
             <X className="w-5 h-5" />
           </button>
@@ -339,7 +341,7 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
         {/* Report Type Switcher */}
         {!builtReport && (
           <div className="px-4 pt-3 shrink-0">
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-[16px] bg-[#ECECF1]/80 dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536]">
               {(
                 [
                   { id: 'daily', bn: 'দৈনিক খরচ', en: 'Daily' },
@@ -352,10 +354,10 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
                   key={tab.id}
                   type="button"
                   onClick={() => switchKind(tab.id)}
-                  className={`min-h-[40px] px-2 rounded-lg text-xs font-bold transition-colors ${
+                  className={`min-h-[40px] px-2 rounded-[12px] text-xs font-bold transition-all ${
                     kind === tab.id
-                      ? 'bg-teal-700 text-white shadow-xs'
-                      : 'text-slate-600 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-800'
+                      ? 'bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-white shadow-xs'
+                      : 'text-[#7A8190] dark:text-slate-300 hover:bg-white/60 dark:hover:bg-[#1C1923]'
                   }`}
                 >
                   {isUiEn ? tab.en : tab.bn}
@@ -370,9 +372,9 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
           {!builtReport ? (
             <>
               {/* Report Period Section */}
-              <section className="rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 p-3.5 space-y-3">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800 dark:text-slate-200">
-                  <Calendar className="w-4 h-4 text-teal-700 dark:text-teal-400" />
+              <section className="rounded-[16px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] p-3.5 space-y-3">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-[#1F2430] dark:text-[#F1EEF5]">
+                  <Calendar className="w-4 h-4 text-[#E2136E] dark:text-[#FF4D94]" />
                   <span>
                     {kind === 'monthly' || kind === 'estimated'
                       ? isUiEn
@@ -395,10 +397,10 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
                           setDailyFrom(todayIso);
                           setNoDataMessage(null);
                         }}
-                        className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold border ${
+                        className={`min-h-[36px] px-3 rounded-[10px] text-xs font-semibold border transition-colors ${
                           dailyMode === 'single' && dailyFrom === todayIso
-                            ? 'bg-teal-700 text-white border-teal-700'
-                            : 'bg-white dark:bg-[#131A22] border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                            ? 'bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-white border-transparent shadow-xs'
+                            : 'bg-white dark:bg-[#1C1923] border-[#ECECF1] dark:border-[#2A2536] text-[#1F2430] dark:text-[#F1EEF5]'
                         }`}
                       >
                         {isUiEn ? 'Today' : 'আজ'}
@@ -411,10 +413,10 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
                           setDailyFrom(yest);
                           setNoDataMessage(null);
                         }}
-                        className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold border ${
+                        className={`min-h-[36px] px-3 rounded-[10px] text-xs font-semibold border transition-colors ${
                           dailyMode === 'single' && dailyFrom === getOffsetIsoDate(-1)
-                            ? 'bg-teal-700 text-white border-teal-700'
-                            : 'bg-white dark:bg-[#131A22] border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                            ? 'bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-white border-transparent shadow-xs'
+                            : 'bg-white dark:bg-[#1C1923] border-[#ECECF1] dark:border-[#2A2536] text-[#1F2430] dark:text-[#F1EEF5]'
                         }`}
                       >
                         {isUiEn ? 'Yesterday' : 'গতকাল'}
@@ -427,10 +429,10 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
                           setDailyTo(todayIso);
                           setNoDataMessage(null);
                         }}
-                        className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold border ${
+                        className={`min-h-[36px] px-3 rounded-[10px] text-xs font-semibold border transition-colors ${
                           dailyMode === 'range'
-                            ? 'bg-teal-700 text-white border-teal-700'
-                            : 'bg-white dark:bg-[#131A22] border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                            ? 'bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-white border-transparent shadow-xs'
+                            : 'bg-white dark:bg-[#1C1923] border-[#ECECF1] dark:border-[#2A2536] text-[#1F2430] dark:text-[#F1EEF5]'
                         }`}
                       >
                         {isUiEn ? 'This Week / Range' : 'এই সপ্তাহ / তারিখ সীমা'}
@@ -441,10 +443,10 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
                       <button
                         type="button"
                         onClick={() => setDailyMode('single')}
-                        className={`min-h-[36px] rounded-lg text-xs font-semibold border ${
+                        className={`min-h-[36px] rounded-[10px] text-xs font-semibold border transition-colors ${
                           dailyMode === 'single'
-                            ? 'border-teal-700 bg-teal-700/10 text-teal-800 dark:text-teal-300'
-                            : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
+                            ? 'border-[#E2136E] bg-[#FDE7F1] dark:bg-[#FF4D94]/15 text-[#E2136E] dark:text-[#FF4D94]'
+                            : 'border-[#ECECF1] dark:border-[#2A2536] text-[#7A8190] dark:text-slate-400'
                         }`}
                       >
                         {isUiEn ? 'Single Day' : 'নির্দিষ্ট ১ দিন'}
@@ -452,10 +454,10 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
                       <button
                         type="button"
                         onClick={() => setDailyMode('range')}
-                        className={`min-h-[36px] rounded-lg text-xs font-semibold border ${
+                        className={`min-h-[36px] rounded-[10px] text-xs font-semibold border transition-colors ${
                           dailyMode === 'range'
-                            ? 'border-teal-700 bg-teal-700/10 text-teal-800 dark:text-teal-300'
-                            : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
+                            ? 'border-[#E2136E] bg-[#FDE7F1] dark:bg-[#FF4D94]/15 text-[#E2136E] dark:text-[#FF4D94]'
+                            : 'border-[#ECECF1] dark:border-[#2A2536] text-[#7A8190] dark:text-slate-400'
                         }`}
                       >
                         {isUiEn ? 'Date Range' : 'তারিখ থেকে তারিখ'}
@@ -464,7 +466,7 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <div>
-                        <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                        <label className="block text-[11px] font-semibold text-[#7A8190] dark:text-slate-400 mb-1">
                           {dailyMode === 'single'
                             ? isUiEn
                               ? 'Date'
@@ -480,12 +482,12 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
                             if (e.target.value) setDailyFrom(e.target.value);
                             setNoDataMessage(null);
                           }}
-                          className="w-full min-h-[42px] px-3 rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+                          className="w-full min-h-[42px] px-3 rounded-[12px] bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-[#1F2430] dark:text-[#F1EEF5] focus:outline-none focus:ring-2 focus:ring-[#E2136E]"
                         />
                       </div>
                       {dailyMode === 'range' && (
                         <div>
-                          <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                          <label className="block text-[11px] font-semibold text-[#7A8190] dark:text-slate-400 mb-1">
                             {isUiEn ? 'To Date' : 'শেষ তারিখ'}
                           </label>
                           <input
@@ -495,7 +497,7 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
                               if (e.target.value) setDailyTo(e.target.value);
                               setNoDataMessage(null);
                             }}
-                            className="w-full min-h-[42px] px-3 rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+                            className="w-full min-h-[42px] px-3 rounded-[12px] bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-[#1F2430] dark:text-[#F1EEF5] focus:outline-none focus:ring-2 focus:ring-[#E2136E]"
                           />
                         </div>
                       )}
@@ -505,7 +507,7 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
 
                 {/* Monthly Period Controls */}
                 {kind === 'monthly' && (
-                  <div className="flex items-center justify-between gap-2 bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-700 rounded-xl p-1.5">
+                  <div className="flex items-center justify-between gap-2 bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] rounded-[14px] p-1.5">
                     <button
                       type="button"
                       onClick={() => {
@@ -513,11 +515,11 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
                         setNoDataMessage(null);
                       }}
                       aria-label={isUiEn ? 'Previous month' : 'আগের মাস'}
-                      className="min-h-[40px] min-w-[40px] rounded-lg flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-800"
+                      className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-[#1F2430] dark:text-[#F1EEF5] hover:bg-[#FDE7F1]/60 dark:hover:bg-[#FF4D94]/10"
                     >
                       <ChevronLeft className="w-4 h-4" />
                     </button>
-                    <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                    <span className="text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5]">
                       {formatBengaliMonthYear(monthlyKey, uiLang)}
                     </span>
                     <button
@@ -527,7 +529,7 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
                         setNoDataMessage(null);
                       }}
                       aria-label={isUiEn ? 'Next month' : 'পরের মাস'}
-                      className="min-h-[40px] min-w-[40px] rounded-lg flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-800"
+                      className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-[#1F2430] dark:text-[#F1EEF5] hover:bg-[#FDE7F1]/60 dark:hover:bg-[#FF4D94]/10"
                     >
                       <ChevronRight className="w-4 h-4" />
                     </button>
@@ -552,10 +554,10 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
                             setBazarMode(m.id);
                             setNoDataMessage(null);
                           }}
-                          className={`min-h-[38px] px-2 rounded-lg text-xs font-semibold border ${
+                          className={`min-h-[38px] px-2 rounded-[10px] text-xs font-semibold border transition-colors ${
                             bazarMode === m.id
-                              ? 'bg-teal-700 text-white border-teal-700'
-                              : 'bg-white dark:bg-[#131A22] border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                              ? 'bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-white border-transparent shadow-xs'
+                              : 'bg-white dark:bg-[#1C1923] border-[#ECECF1] dark:border-[#2A2536] text-[#1F2430] dark:text-[#F1EEF5]'
                           }`}
                         >
                           {isUiEn ? m.en : m.bn}
@@ -566,7 +568,7 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
                     {bazarMode === 'trip' && (
                       <div>
                         {sortedTrips.length === 0 ? (
-                          <p className="text-xs text-amber-700 dark:text-amber-300 bg-amber-500/10 rounded-xl p-3">
+                          <p className="text-xs text-amber-800 dark:text-amber-300 bg-[#F5A524]/15 rounded-[12px] p-3">
                             {isUiEn
                               ? 'No finished Bazar trips found yet. Finish a trip from the Bazar list first.'
                               : 'এখনো কোনো বাজার শেষ করা হয়নি। বাজার লিস্ট থেকে "বাজার শেষ" করলে এখানে পাওয়া যাবে।'}
@@ -578,7 +580,7 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
                               setBazarTripId(e.target.value);
                               setNoDataMessage(null);
                             }}
-                            className="w-full min-h-[42px] px-3 rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+                            className="w-full min-h-[42px] px-3 rounded-[12px] bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-[#1F2430] dark:text-[#F1EEF5] focus:outline-none focus:ring-2 focus:ring-[#E2136E]"
                           >
                             {sortedTrips.map((t) => (
                               <option key={t.id} value={t.id}>
@@ -593,18 +595,18 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
                     )}
 
                     {bazarMode === 'month' && (
-                      <div className="flex items-center justify-between gap-2 bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-700 rounded-xl p-1.5">
+                      <div className="flex items-center justify-between gap-2 bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] rounded-[14px] p-1.5">
                         <button
                           type="button"
                           onClick={() => {
                             setBazarMonthKey(getPrevMonthKey(bazarMonthKey));
                             setNoDataMessage(null);
                           }}
-                          className="min-h-[40px] min-w-[40px] rounded-lg flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-800"
+                          className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-[#1F2430] dark:text-[#F1EEF5] hover:bg-[#FDE7F1]/60 dark:hover:bg-[#FF4D94]/10"
                         >
                           <ChevronLeft className="w-4 h-4" />
                         </button>
-                        <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                        <span className="text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5]">
                           {formatBengaliMonthYear(bazarMonthKey, uiLang)}
                         </span>
                         <button
@@ -613,7 +615,7 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
                             setBazarMonthKey(getNextMonthKey(bazarMonthKey));
                             setNoDataMessage(null);
                           }}
-                          className="min-h-[40px] min-w-[40px] rounded-lg flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-800"
+                          className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-[#1F2430] dark:text-[#F1EEF5] hover:bg-[#FDE7F1]/60 dark:hover:bg-[#FF4D94]/10"
                         >
                           <ChevronRight className="w-4 h-4" />
                         </button>
@@ -623,7 +625,7 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
                     {bazarMode === 'range' && (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         <div>
-                          <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                          <label className="block text-[11px] font-semibold text-[#7A8190] dark:text-slate-400 mb-1">
                             {isUiEn ? 'From Date' : 'শুরুর তারিখ'}
                           </label>
                           <input
@@ -633,11 +635,11 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
                               if (e.target.value) setBazarFrom(e.target.value);
                               setNoDataMessage(null);
                             }}
-                            className="w-full min-h-[42px] px-3 rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+                            className="w-full min-h-[42px] px-3 rounded-[12px] bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-[#1F2430] dark:text-[#F1EEF5] focus:outline-none focus:ring-2 focus:ring-[#E2136E]"
                           />
                         </div>
                         <div>
-                          <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                          <label className="block text-[11px] font-semibold text-[#7A8190] dark:text-slate-400 mb-1">
                             {isUiEn ? 'To Date' : 'শেষ তারিখ'}
                           </label>
                           <input
@@ -647,7 +649,7 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
                               if (e.target.value) setBazarTo(e.target.value);
                               setNoDataMessage(null);
                             }}
-                            className="w-full min-h-[42px] px-3 rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+                            className="w-full min-h-[42px] px-3 rounded-[12px] bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-[#1F2430] dark:text-[#F1EEF5] focus:outline-none focus:ring-2 focus:ring-[#E2136E]"
                           />
                         </div>
                       </div>
@@ -665,10 +667,10 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
                           setEstimatedMonthKey(currentMonth);
                           setNoDataMessage(null);
                         }}
-                        className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold border ${
+                        className={`min-h-[36px] px-3 rounded-[10px] text-xs font-semibold border transition-colors ${
                           estimatedMonthKey === currentMonth
-                            ? 'bg-teal-700 text-white border-teal-700'
-                            : 'bg-white dark:bg-[#131A22] border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                            ? 'bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-white border-transparent shadow-xs'
+                            : 'bg-white dark:bg-[#1C1923] border-[#ECECF1] dark:border-[#2A2536] text-[#1F2430] dark:text-[#F1EEF5]'
                         }`}
                       >
                         {isUiEn ? 'This Month' : 'চলতি মাস'}
@@ -679,17 +681,17 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
                           setEstimatedMonthKey(getNextMonthKey(currentMonth));
                           setNoDataMessage(null);
                         }}
-                        className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold border ${
+                        className={`min-h-[36px] px-3 rounded-[10px] text-xs font-semibold border transition-colors ${
                           estimatedMonthKey === getNextMonthKey(currentMonth)
-                            ? 'bg-teal-700 text-white border-teal-700'
-                            : 'bg-white dark:bg-[#131A22] border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                            ? 'bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-white border-transparent shadow-xs'
+                            : 'bg-white dark:bg-[#1C1923] border-[#ECECF1] dark:border-[#2A2536] text-[#1F2430] dark:text-[#F1EEF5]'
                         }`}
                       >
                         {isUiEn ? 'Next Month' : 'আগামী মাস'}
                       </button>
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-700 rounded-xl p-1.5">
+                    <div className="flex items-center justify-between gap-2 bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] rounded-[14px] p-1.5">
                       <button
                         type="button"
                         onClick={() => {
@@ -697,11 +699,11 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
                           setNoDataMessage(null);
                         }}
                         aria-label={isUiEn ? 'Previous month' : 'আগের মাস'}
-                        className="min-h-[40px] min-w-[40px] rounded-lg flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-800"
+                        className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-[#1F2430] dark:text-[#F1EEF5] hover:bg-[#FDE7F1]/60 dark:hover:bg-[#FF4D94]/10"
                       >
                         <ChevronLeft className="w-4 h-4" />
                       </button>
-                      <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                      <span className="text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5]">
                         {formatBengaliMonthYear(estimatedMonthKey, uiLang)}
                       </span>
                       <button
@@ -711,14 +713,14 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
                           setNoDataMessage(null);
                         }}
                         aria-label={isUiEn ? 'Next month' : 'পরের মাস'}
-                        className="min-h-[40px] min-w-[40px] rounded-lg flex items-center justify-center hover:bg-slate-100 dark:hover:bg-slate-800"
+                        className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-[#1F2430] dark:text-[#F1EEF5] hover:bg-[#FDE7F1]/60 dark:hover:bg-[#FF4D94]/10"
                       >
                         <ChevronRight className="w-4 h-4" />
                       </button>
                     </div>
 
                     <div className="space-y-1">
-                      <label className="block text-[11px] font-semibold text-slate-500">
+                      <label className="block text-[11px] font-semibold text-[#7A8190] dark:text-slate-400">
                         {isUiEn ? 'Items to Include' : 'কোন আইটেম দেখাবেন'}
                       </label>
                       <div className="grid grid-cols-3 gap-1.5">
@@ -736,10 +738,10 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
                               setEstimatedStatus(st.id);
                               setNoDataMessage(null);
                             }}
-                            className={`min-h-[38px] px-1.5 rounded-lg text-[11px] font-semibold border ${
+                            className={`min-h-[38px] px-1.5 rounded-[10px] text-[11px] font-semibold border transition-colors ${
                               estimatedStatus === st.id
-                                ? 'bg-teal-700 text-white border-teal-700'
-                                : 'bg-white dark:bg-[#131A22] border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                                ? 'bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-white border-transparent shadow-xs'
+                                : 'bg-white dark:bg-[#1C1923] border-[#ECECF1] dark:border-[#2A2536] text-[#1F2430] dark:text-[#F1EEF5]'
                             }`}
                           >
                             {isUiEn ? st.en : st.bn}
@@ -752,25 +754,25 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
               </section>
 
               {/* Common Report Options */}
-              <section className="rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 p-3.5 space-y-3">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800 dark:text-slate-200">
-                  <SlidersHorizontal className="w-4 h-4 text-teal-700 dark:text-teal-400" />
+              <section className="rounded-[16px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] p-3.5 space-y-3">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-[#1F2430] dark:text-[#F1EEF5]">
+                  <SlidersHorizontal className="w-4 h-4 text-[#E2136E] dark:text-[#FF4D94]" />
                   <span>{isUiEn ? 'Report Options' : 'রিপোর্ট অপশন'}</span>
                 </div>
 
                 {/* Report Language */}
                 <div className="flex items-center justify-between gap-3">
-                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  <span className="text-xs font-semibold text-[#1F2430] dark:text-[#F1EEF5]">
                     {isUiEn ? 'Report Language' : 'রিপোর্টের ভাষা'}
                   </span>
-                  <div className="grid grid-cols-2 gap-1 bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-700 rounded-xl p-1">
+                  <div className="grid grid-cols-2 gap-1 bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] rounded-[12px] p-1">
                     <button
                       type="button"
                       onClick={() => setReportLang('bn')}
-                      className={`min-h-[34px] px-3 rounded-lg text-xs font-bold ${
+                      className={`min-h-[34px] px-3 rounded-[9px] text-xs font-bold transition-colors ${
                         reportLang === 'bn'
-                          ? 'bg-teal-700 text-white'
-                          : 'text-slate-600 dark:text-slate-300'
+                          ? 'bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-white shadow-xs'
+                          : 'text-[#7A8190] dark:text-slate-300'
                       }`}
                     >
                       বাংলা
@@ -778,10 +780,10 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setReportLang('en')}
-                      className={`min-h-[34px] px-3 rounded-lg text-xs font-bold ${
+                      className={`min-h-[34px] px-3 rounded-[9px] text-xs font-bold transition-colors ${
                         reportLang === 'en'
-                          ? 'bg-teal-700 text-white'
-                          : 'text-slate-600 dark:text-slate-300'
+                          ? 'bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-white shadow-xs'
+                          : 'text-[#7A8190] dark:text-slate-300'
                       }`}
                     >
                       English
@@ -791,7 +793,7 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
 
                 {/* Category Filter */}
                 <div className="space-y-1">
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  <label className="block text-xs font-semibold text-[#1F2430] dark:text-[#F1EEF5]">
                     {isUiEn ? 'Category Filter' : 'ক্যাটাগরি ফিল্টার'}
                   </label>
                   {kind === 'bazar' ? (
@@ -801,7 +803,7 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
                         setBazarCatFilter(e.target.value);
                         setNoDataMessage(null);
                       }}
-                      className="w-full min-h-[42px] px-3 rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+                      className="w-full min-h-[42px] px-3 rounded-[12px] bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-[#1F2430] dark:text-[#F1EEF5] focus:outline-none focus:ring-2 focus:ring-[#E2136E]"
                     >
                       <option value="all">{isUiEn ? 'All Categories' : 'সব ক্যাটাগরি'}</option>
                       {bazarCatalog.l1.map((l1) => (
@@ -817,7 +819,7 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
                         setExpenseCategoryFilter(e.target.value);
                         setNoDataMessage(null);
                       }}
-                      className="w-full min-h-[42px] px-3 rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+                      className="w-full min-h-[42px] px-3 rounded-[12px] bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-[#1F2430] dark:text-[#F1EEF5] focus:outline-none focus:ring-2 focus:ring-[#E2136E]"
                     >
                       <option value="all">{isUiEn ? 'All Categories' : 'সব ক্যাটাগরি'}</option>
                       <optgroup label={isUiEn ? 'Category Groups' : 'মূল ক্যাটাগরি গ্রুপ'}>
@@ -840,33 +842,33 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
 
                 {/* Toggles */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <label className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-700 cursor-pointer">
-                    <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  <label className="flex items-center justify-between gap-2 p-2.5 rounded-[12px] bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] cursor-pointer">
+                    <span className="text-xs font-semibold text-[#1F2430] dark:text-[#F1EEF5]">
                       {isUiEn ? 'Include Charts' : 'চার্ট যোগ করুন'}
                     </span>
                     <input
                       type="checkbox"
                       checked={includeCharts}
                       onChange={(e) => setIncludeCharts(e.target.checked)}
-                      className="w-4 h-4 accent-teal-700"
+                      className="w-4 h-4 accent-[#E2136E]"
                     />
                   </label>
-                  <label className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-700 cursor-pointer">
-                    <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  <label className="flex items-center justify-between gap-2 p-2.5 rounded-[12px] bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] cursor-pointer">
+                    <span className="text-xs font-semibold text-[#1F2430] dark:text-[#F1EEF5]">
                       {isUiEn ? 'Include Notes' : 'নোট দেখান'}
                     </span>
                     <input
                       type="checkbox"
                       checked={includeNotes}
                       onChange={(e) => setIncludeNotes(e.target.checked)}
-                      className="w-4 h-4 accent-teal-700"
+                      className="w-4 h-4 accent-[#E2136E]"
                     />
                   </label>
                 </div>
               </section>
 
               {noDataMessage && (
-                <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 px-3.5 py-2.5 text-xs font-semibold text-amber-800 dark:text-amber-300">
+                <div className="rounded-[14px] bg-[#F5A524]/15 border border-[#F5A524]/30 px-3.5 py-2.5 text-xs font-semibold text-amber-800 dark:text-amber-300">
                   {noDataMessage}
                 </div>
               )}
@@ -877,14 +879,14 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
               <button
                 type="button"
                 onClick={resetGeneratedView}
-                className="min-h-[36px] px-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200"
+                className="min-h-[36px] px-3 rounded-[12px] wallet-btn-secondary text-xs font-semibold"
               >
                 ← {isUiEn ? 'Change Options' : 'বিকল্প বদলান'}
               </button>
 
               {wasSplit && (
-                <div className="rounded-xl bg-amber-500/12 border border-amber-500/35 px-3.5 py-2.5 flex items-start gap-2 text-xs font-semibold text-amber-900 dark:text-amber-200">
-                  <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                <div className="rounded-[14px] bg-[#F5A524]/15 border border-[#F5A524]/35 px-3.5 py-2.5 flex items-start gap-2 text-xs font-semibold text-amber-900 dark:text-amber-200">
+                  <AlertTriangle className="w-4 h-4 text-[#F5A524] shrink-0 mt-0.5" />
                   <span>
                     {isUiEn
                       ? `Report is large, split into ${reportParts.length} parts so no data is lost.`
@@ -894,7 +896,7 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
               )}
 
               {openedNotice && !openError && (
-                <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/30 px-3.5 py-3 text-xs font-semibold text-emerald-800 dark:text-emerald-300 space-y-1">
+                <div className="rounded-[14px] bg-[#1FA971]/12 border border-[#1FA971]/30 px-3.5 py-3 text-xs font-semibold text-[#1FA971] dark:text-[#34D399] space-y-1">
                   <p>
                     {isNative
                       ? isUiEn
@@ -908,7 +910,7 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
               )}
 
               {openError && (
-                <div className="rounded-xl bg-red-500/10 border border-red-500/30 px-3.5 py-2.5 text-xs font-semibold text-red-700 dark:text-red-300">
+                <div className="rounded-[14px] bg-[#E8590C]/10 border border-[#E8590C]/30 px-3.5 py-2.5 text-xs font-semibold text-[#E8590C] dark:text-[#FB923C]">
                   {openError}
                 </div>
               )}
@@ -920,7 +922,7 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
                       type="button"
                       onClick={() => void handleOpenPart(part)}
                       disabled={busyAction !== null}
-                      className="col-span-3 min-h-[44px] px-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-xs sm:text-sm font-bold text-white flex items-center justify-center gap-1.5 disabled:opacity-50"
+                      className="col-span-3 min-h-[46px] px-3 rounded-[14px] wallet-btn-primary text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
                     >
                       <ExternalLink className="w-4 h-4 shrink-0" />
                       <span className="truncate">
@@ -944,10 +946,10 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
                     <button
                       type="button"
                       onClick={() => void handleCopyPartLink(part)}
-                      className="min-h-[44px] px-2 rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1"
+                      className="min-h-[46px] px-2 rounded-[14px] wallet-btn-secondary text-xs font-bold flex items-center justify-center gap-1"
                     >
                       {copiedPartIdx === part.index ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        <Check className="w-3.5 h-3.5 text-[#1FA971] shrink-0" />
                       ) : (
                         <Copy className="w-3.5 h-3.5 shrink-0" />
                       )}
@@ -969,7 +971,7 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
         </div>
 
         {/* Sticky Footer Actions */}
-        <div className="px-4 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-[#0B0F14] shrink-0">
+        <div className="px-4 py-3 border-t border-[#ECECF1] dark:border-[#2A2536] bg-[#F6F6F8] dark:bg-[#121018] shrink-0">
           {!builtReport ? (
             <button
               type="button"
@@ -978,7 +980,7 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
                 busyAction !== null ||
                 (kind === 'bazar' && bazarMode === 'trip' && sortedTrips.length === 0)
               }
-              className="w-full min-h-[46px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-sm font-bold text-white flex items-center justify-center gap-2 disabled:opacity-50"
+              className="w-full min-h-[48px] px-4 rounded-[14px] wallet-btn-primary text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50"
             >
               <ImageIcon className="w-4 h-4 shrink-0" />
               <span>
@@ -993,7 +995,7 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
             </button>
           ) : (
             <div className="flex items-center justify-between gap-2">
-              <p className="text-[11px] font-semibold text-teal-800 dark:text-teal-300">
+              <p className="text-[11px] font-semibold text-[#E2136E] dark:text-[#FF4D94]">
                 {isNative
                   ? isUiEn
                     ? 'Chrome opens report.html and builds sharp PNG images automatically.'
@@ -1005,7 +1007,7 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
               <button
                 type="button"
                 onClick={onClose}
-                className="min-h-[40px] px-4 rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 shrink-0"
+                className="min-h-[42px] px-4 rounded-[12px] wallet-btn-secondary text-xs font-bold shrink-0"
               >
                 {isUiEn ? 'Close' : 'বন্ধ করুন'}
               </button>

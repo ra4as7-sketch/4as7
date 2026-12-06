@@ -128,14 +128,14 @@ export const SettleLoanExpenseModal: React.FC<SettleLoanExpenseModalProps> = ({
       aria-modal="true"
       aria-label={isEn ? 'Settle Borrowed Expense' : 'খরচের ধার সেটেল করুন'}
     >
-      <div className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#131A22] border-t sm:border border-slate-200 dark:border-slate-800 p-5 shadow-2xl">
+      <div className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl animate-wallet-in">
         <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-3 sm:hidden" />
         <div className="flex items-center justify-between mb-3">
           <div>
-            <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+            <h3 className="text-lg font-extrabold text-[#1F2430] dark:text-[#F1EEF5]">
               {isEn ? 'Settle Loan Expense' : 'ঋণের খরচ সেটেল করুন'}
             </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
+            <p className="text-xs text-[#7A8190] dark:text-[#9CA3AF]">
               {friendName} · {getCategoryLabel(tx.expenseCategory || 'others', lang, customCategories)}
               {tx.note ? ` · ${tx.note}` : ''}
             </p>
@@ -143,7 +143,7 @@ export const SettleLoanExpenseModal: React.FC<SettleLoanExpenseModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-[#7A8190] hover:bg-slate-100 dark:hover:bg-slate-800"
             aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
           >
             <X className="w-5 h-5" />
@@ -151,24 +151,27 @@ export const SettleLoanExpenseModal: React.FC<SettleLoanExpenseModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-3.5">
-          <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 p-3 space-y-1.5">
+          <div className="wallet-receipt-card bg-[#F6F6F8] dark:bg-[#121018] p-3.5 space-y-2">
             <div className="flex items-center justify-between">
-              <span className="text-xs text-slate-600 dark:text-slate-400">
+              <span className="text-xs font-semibold text-[#7A8190] dark:text-[#9CA3AF]">
                 {isEn ? 'Remaining to settle' : 'বাকি পরিশোধযোগ্য'}
               </span>
-              <span className="text-base font-bold text-red-600 dark:text-red-400 tabular-nums">
+              <span className="text-lg font-extrabold text-[#E8590C] dark:text-[#FB923C] tabular-nums">
                 {formatTaka(maxRemaining, { lang })}
               </span>
             </div>
             {extraCash > 0 && (
-              <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-                <span>
-                  {isEn ? 'Expense portion' : 'খরচের অংশ'}: {formatTaka(expPortion, { lang })}
-                </span>
-                <span>
-                  {isEn ? 'Extra cash' : 'অতিরিক্ত নগদ'}: {formatTaka(extraCash, { lang })}
-                </span>
-              </div>
+              <>
+                <div className="wallet-receipt-divider" />
+                <div className="flex items-center justify-between text-[11px] text-[#7A8190] dark:text-[#9CA3AF] tabular-nums">
+                  <span>
+                    {isEn ? 'Expense portion' : 'খরচের অংশ'}: {formatTaka(expPortion, { lang })}
+                  </span>
+                  <span>
+                    {isEn ? 'Extra cash' : 'অতিরিক্ত নগদ'}: {formatTaka(extraCash, { lang })}
+                  </span>
+                </div>
+              </>
             )}
           </div>
 
@@ -196,7 +199,7 @@ export const SettleLoanExpenseModal: React.FC<SettleLoanExpenseModalProps> = ({
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+              <label className="block text-xs font-medium text-[#7A8190] dark:text-[#9CA3AF] mb-1">
                 {isEn ? 'Settle Amount (৳)' : 'পরিশোধের পরিমাণ (৳)'}
               </label>
               <input
@@ -208,24 +211,24 @@ export const SettleLoanExpenseModal: React.FC<SettleLoanExpenseModalProps> = ({
                   setAmountStr(e.target.value);
                   setError('');
                 }}
-                className="w-full min-h-[46px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-lg font-bold text-slate-900 dark:text-slate-100 tabular-nums"
+                className="w-full min-h-[46px] px-3 rounded-xl bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-lg font-extrabold text-[#1F2430] dark:text-[#F1EEF5] focus:outline-none focus:ring-2 focus:ring-[#E2136E] tabular-nums"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+              <label className="block text-xs font-medium text-[#7A8190] dark:text-[#9CA3AF] mb-1">
                 {isEn ? 'Settle Date' : 'সেটেল তারিখ'}
               </label>
               <input
                 type="date"
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
-                className="w-full min-h-[46px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+                className="w-full min-h-[46px] px-3 rounded-xl bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-[#1F2430] dark:text-[#F1EEF5]"
               />
             </div>
           </div>
 
           {clampedAmt > 0 && (
-            <div className="text-xs rounded-xl bg-slate-100 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 px-3 py-2.5 space-y-1 text-slate-600 dark:text-slate-300 tabular-nums">
+            <div className="text-xs rounded-xl bg-[#FDE7F1]/50 dark:bg-[#E2136E]/10 border border-[#E2136E]/20 px-3 py-2.5 space-y-1 text-[#1F2430] dark:text-[#F1EEF5] tabular-nums">
               {expPortionPreview > 0 && (
                 <p>
                   {isEn
@@ -249,13 +252,13 @@ export const SettleLoanExpenseModal: React.FC<SettleLoanExpenseModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 min-h-[46px] rounded-xl border border-slate-300 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-300"
+              className="flex-1 wallet-btn-secondary text-sm"
             >
               {isEn ? 'Cancel' : 'বাতিল'}
             </button>
             <button
               type="submit"
-              className="flex-[2] min-h-[46px] rounded-xl bg-teal-700 hover:bg-teal-800 text-sm font-semibold text-white"
+              className="flex-[2] wallet-btn-primary text-sm"
             >
               {isEn ? 'Confirm Settle' : 'সেটেল নিশ্চিত করুন'}
             </button>
@@ -322,81 +325,84 @@ export const LoanExpenseDetailModal: React.FC<LoanExpenseDetailModalProps> = ({
       aria-modal="true"
       aria-label={isEn ? 'Loan Expense Details' : 'ঋণে করা খরচের বিবরণ'}
     >
-      <div className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#131A22] border-t sm:border border-slate-200 dark:border-slate-800 p-5 shadow-2xl space-y-4">
+      <div className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl space-y-4 animate-wallet-in">
         <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto -mb-1 sm:hidden" />
 
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <p className="text-xs font-semibold text-amber-700 dark:text-amber-400">
+            <p className="text-xs font-bold text-[#7C5CFC] dark:text-[#A78BFA]">
               {isEn ? 'Borrowed for expense' : 'খরচের জন্য ধার'} · {statusText}
             </p>
-            <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100 mt-0.5 break-words">
+            <h3 className="text-lg font-extrabold text-[#1F2430] dark:text-[#F1EEF5] mt-0.5 break-words">
               {tx.note || catLabel}
             </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            <p className="text-xs text-[#7A8190] dark:text-[#9CA3AF] mt-0.5">
               {friendName} · {catLabel} · {formatBengaliDate(tx.date, true, lang)}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
+            className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-[#7A8190] hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
             aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 p-3.5 space-y-2 text-xs tabular-nums">
+        <div className="wallet-receipt-card bg-[#F6F6F8] dark:bg-[#121018] p-4 space-y-2 text-xs tabular-nums">
           <div className="flex items-center justify-between">
-            <span className="text-slate-500 dark:text-slate-400">
+            <span className="text-[#7A8190] dark:text-[#9CA3AF]">
               {isEn ? 'Expense Amount' : 'খরচের পরিমাণ'}
             </span>
-            <span className="font-bold text-slate-900 dark:text-slate-100">
+            <span className="font-bold text-[#1F2430] dark:text-[#F1EEF5]">
               {formatTaka(expPortion, { lang })}
             </span>
           </div>
           <div className="flex items-center justify-between">
-            <span className="text-slate-500 dark:text-slate-400">
+            <span className="text-[#7A8190] dark:text-[#9CA3AF]">
               {isEn ? 'Total Loan Borrowed' : 'মোট ধার নিয়েছি'}
             </span>
-            <span className="font-bold text-slate-900 dark:text-slate-100">
+            <span className="font-bold text-[#1F2430] dark:text-[#F1EEF5]">
               {formatTaka(tx.amount, { lang })}
             </span>
           </div>
           {extraCash > 0 && (
             <div className="flex items-center justify-between">
-              <span className="text-slate-500 dark:text-slate-400">
+              <span className="text-[#7A8190] dark:text-[#9CA3AF]">
                 {isEn ? 'Extra Cash Received' : 'হাতে পাওয়া অতিরিক্ত নগদ'}
               </span>
-              <span className="font-semibold text-teal-700 dark:text-teal-400">
+              <span className="font-bold text-[#1FA971] dark:text-[#34D399]">
                 +{formatTaka(extraCash, { lang })} →{' '}
                 {getAccountLabel(tx.extraCashAccount || 'cash', lang)}
               </span>
             </div>
           )}
-          <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between">
-            <span className="text-slate-500 dark:text-slate-400">
+
+          <div className="wallet-receipt-divider" />
+
+          <div className="flex items-center justify-between">
+            <span className="text-[#7A8190] dark:text-[#9CA3AF]">
               {isEn ? 'Already Settled' : 'ইতিমধ্যে পরিশোধিত'}
             </span>
-            <span className="font-semibold text-slate-800 dark:text-slate-200">
+            <span className="font-bold text-[#1F2430] dark:text-[#F1EEF5]">
               {formatTaka(settledSum, { lang })}
             </span>
           </div>
           <div className="flex items-center justify-between">
-            <span className="font-semibold text-slate-700 dark:text-slate-300">
+            <span className="font-bold text-[#1F2430] dark:text-[#F1EEF5]">
               {isEn ? 'Remaining Unpaid' : 'বাকি আছে'}
             </span>
             <span
-              className={`text-sm font-bold ${
-                isSettled ? 'text-teal-700 dark:text-teal-400' : 'text-red-600 dark:text-red-400'
+              className={`text-sm font-extrabold ${
+                isSettled ? 'text-[#1FA971] dark:text-[#34D399]' : 'text-[#E8590C] dark:text-[#FB923C]'
               }`}
             >
               {formatTaka(remaining, { lang })}
             </span>
           </div>
           {isSettled && tx.settledDate && (
-            <p className="text-[11px] font-medium text-teal-700 dark:text-teal-400 pt-1">
+            <p className="text-[11px] font-bold text-[#1FA971] dark:text-[#34D399] pt-1">
               {isEn
                 ? `Fully settled on ${formatBengaliDate(tx.settledDate, false, lang)}`
                 : `সম্পূর্ণ সেটেল হয়েছে: ${formatBengaliDate(tx.settledDate, false, lang)}`}
@@ -425,13 +431,13 @@ export const LoanExpenseDetailModal: React.FC<LoanExpenseDetailModalProps> = ({
                 return (
                   <div
                     key={st.id}
-                    className="flex items-center justify-between gap-2 text-xs bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2"
+                    className="flex items-center justify-between gap-2 text-xs bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] rounded-xl px-3 py-2"
                   >
                     <div className="min-w-0 tabular-nums">
-                      <p className="font-semibold text-slate-900 dark:text-slate-100">
+                      <p className="font-semibold text-[#1F2430] dark:text-[#F1EEF5]">
                         {formatTaka(st.amount, { lang })} · {getAccountLabel(st.account, lang)}
                       </p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      <p className="text-[11px] text-[#7A8190] dark:text-[#9CA3AF]">
                         {formatBengaliDate(st.date, false, lang)}
                         {expPaid !== st.amount &&
                           (isEn
@@ -463,7 +469,7 @@ export const LoanExpenseDetailModal: React.FC<LoanExpenseDetailModalProps> = ({
                 onClose();
                 onOpenSettle(tx);
               }}
-              className="flex-1 min-w-[120px] min-h-[44px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-sm font-semibold text-white flex items-center justify-center gap-1.5 whitespace-nowrap"
+              className="flex-1 min-w-[120px] min-h-[48px] px-4 rounded-[14px] bg-gradient-to-r from-[#E2136E] to-[#FF4D94] hover:brightness-105 text-sm font-bold text-white flex items-center justify-center gap-1.5 whitespace-nowrap shadow-sm"
             >
               <Check className="w-4 h-4" />
               <span>{isEn ? 'Settle' : 'সেটেল করুন'}</span>
@@ -617,16 +623,16 @@ export const EditLoanExpenseModal: React.FC<EditLoanExpenseModalProps> = ({
       aria-modal="true"
       aria-label={isEn ? 'Edit Loan Expense' : 'ঋণে করা খরচ সম্পাদনা'}
     >
-      <div className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#131A22] border-t sm:border border-slate-200 dark:border-slate-800 p-5 shadow-2xl">
+      <div className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl animate-wallet-in">
         <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-3 sm:hidden" />
         <div className="flex items-center justify-between mb-4">
-          <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+          <h3 className="text-lg font-extrabold text-[#1F2430] dark:text-[#F1EEF5]">
             {isEn ? 'Edit Loan Expense' : 'ঋণে করা খরচ সম্পাদনা'}
           </h3>
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-[#7A8190] hover:bg-slate-100 dark:hover:bg-slate-800"
             aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
           >
             <X className="w-5 h-5" />
@@ -635,13 +641,13 @@ export const EditLoanExpenseModal: React.FC<EditLoanExpenseModalProps> = ({
 
         <form onSubmit={handleSubmit} className="space-y-3.5">
           <div>
-            <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+            <label className="block text-xs font-medium text-[#7A8190] dark:text-[#9CA3AF] mb-1">
               {isEn ? 'Borrowed From' : 'কার কাছ থেকে নিলেন?'}
             </label>
             <select
               value={friendId}
               onChange={(e) => setFriendId(e.target.value)}
-              className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+              className="w-full min-h-[44px] px-3 rounded-xl bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-[#1F2430] dark:text-[#F1EEF5]"
             >
               {friends.map((f) => (
                 <option key={f.id} value={f.id}>
@@ -653,7 +659,7 @@ export const EditLoanExpenseModal: React.FC<EditLoanExpenseModalProps> = ({
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+              <label className="block text-xs font-medium text-[#7A8190] dark:text-[#9CA3AF] mb-1">
                 {isEn ? 'Expense Amount (৳)' : 'খরচ (৳)'}
               </label>
               <input
@@ -664,11 +670,11 @@ export const EditLoanExpenseModal: React.FC<EditLoanExpenseModalProps> = ({
                   setExpenseAmountStr(e.target.value);
                   setError('');
                 }}
-                className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-base font-bold text-slate-900 dark:text-slate-100 tabular-nums"
+                className="w-full min-h-[44px] px-3 rounded-xl bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-base font-extrabold text-[#1F2430] dark:text-[#F1EEF5] tabular-nums"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+              <label className="block text-xs font-medium text-[#7A8190] dark:text-[#9CA3AF] mb-1">
                 {isEn ? 'Loan Amount (৳)' : 'ধার নিয়েছি (৳)'}
               </label>
               <input
@@ -679,7 +685,7 @@ export const EditLoanExpenseModal: React.FC<EditLoanExpenseModalProps> = ({
                   setLoanAmountStr(e.target.value);
                   setError('');
                 }}
-                className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-base font-bold text-slate-900 dark:text-slate-100 tabular-nums"
+                className="w-full min-h-[44px] px-3 rounded-xl bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-base font-extrabold text-[#1F2430] dark:text-[#F1EEF5] tabular-nums"
               />
             </div>
           </div>
@@ -712,25 +718,25 @@ export const EditLoanExpenseModal: React.FC<EditLoanExpenseModalProps> = ({
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+              <label className="block text-xs font-medium text-[#7A8190] dark:text-[#9CA3AF] mb-1">
                 {isEn ? 'Date' : 'তারিখ'}
               </label>
               <input
                 type="date"
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
-                className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+                className="w-full min-h-[44px] px-3 rounded-xl bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-[#1F2430] dark:text-[#F1EEF5]"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+              <label className="block text-xs font-medium text-[#7A8190] dark:text-[#9CA3AF] mb-1">
                 {isEn ? 'Note' : 'নোট'}
               </label>
               <input
                 type="text"
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
-                className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+                className="w-full min-h-[44px] px-3 rounded-xl bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-[#1F2430] dark:text-[#F1EEF5]"
               />
             </div>
           </div>
@@ -741,13 +747,13 @@ export const EditLoanExpenseModal: React.FC<EditLoanExpenseModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 min-h-[46px] rounded-xl border border-slate-300 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-300"
+              className="flex-1 wallet-btn-secondary text-sm"
             >
               {isEn ? 'Cancel' : 'বাতিল'}
             </button>
             <button
               type="submit"
-              className="flex-[2] min-h-[46px] rounded-xl bg-teal-700 hover:bg-teal-800 text-sm font-semibold text-white"
+              className="flex-[2] wallet-btn-primary text-sm"
             >
               {isEn ? 'Save Changes' : 'আপডেট করুন'}
             </button>
@@ -781,13 +787,13 @@ export const ConfirmSettledLoanActionModal: React.FC<ConfirmSettledLoanActionMod
       aria-modal="true"
       aria-label={isEn ? 'Confirm Action' : 'নিশ্চিত করুন'}
     >
-      <div className="w-full sm:max-w-sm max-h-full overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#131A22] border-t sm:border border-slate-200 dark:border-slate-800 p-5 shadow-2xl space-y-4">
+      <div className="w-full sm:max-w-sm max-h-full overflow-y-auto rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl space-y-4 animate-wallet-in">
         <div className="flex items-start gap-3">
-          <div className="w-10 h-10 rounded-xl bg-amber-500/15 flex items-center justify-center shrink-0">
+          <div className="w-10 h-10 rounded-full bg-amber-500/15 flex items-center justify-center shrink-0">
             <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400" />
           </div>
           <div>
-            <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+            <h3 className="text-base font-bold text-[#1F2430] dark:text-[#F1EEF5]">
               {pendingConfirm.kind === 'delete'
                 ? isEn
                   ? 'Delete Settled Debt?'
@@ -796,7 +802,7 @@ export const ConfirmSettledLoanActionModal: React.FC<ConfirmSettledLoanActionMod
                   ? 'Update Settled Debt?'
                   : 'সেটেল করা ধার আপডেট করবেন?'}
             </h3>
-            <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
+            <p className="text-xs text-[#7A8190] dark:text-[#9CA3AF] mt-1">
               {pendingConfirm.kind === 'delete'
                 ? isEn
                   ? 'This item already has settle payments. Deleting it will also delete linked expense entries and revert extra cash and account balances.'
@@ -812,17 +818,17 @@ export const ConfirmSettledLoanActionModal: React.FC<ConfirmSettledLoanActionMod
           <button
             type="button"
             onClick={onCancel}
-            className="flex-1 min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-300"
+            className="flex-1 wallet-btn-secondary text-sm"
           >
             {isEn ? 'Cancel' : 'বাতিল'}
           </button>
           <button
             type="button"
             onClick={onConfirm}
-            className={`flex-1 min-h-[44px] rounded-xl text-sm font-semibold text-white ${
+            className={`flex-1 min-h-[48px] rounded-[14px] text-sm font-bold text-white ${
               pendingConfirm.kind === 'delete'
                 ? 'bg-red-600 hover:bg-red-700'
-                : 'bg-teal-700 hover:bg-teal-800'
+                : 'bg-gradient-to-r from-[#E2136E] to-[#FF4D94] hover:brightness-105'
             }`}
           >
             {pendingConfirm.kind === 'delete'

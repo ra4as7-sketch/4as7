@@ -79,6 +79,7 @@ import { ReportsView } from './components/ReportsView';
 import { AccountsView } from './components/AccountsView';
 import { SavingsView } from './components/SavingsView';
 import { ReportKind, ReportImageModal } from './components/ReportImageModal';
+import { ReportPdfModal } from './components/ReportPdfModal';
 
 export default function App() {
   const [{ data: initialData, isBrandNew }] = useState(() => loadInitialDataSync());
@@ -103,6 +104,11 @@ export default function App() {
     kind: ReportKind;
     monthKey?: string;
   }>({ open: false, kind: 'monthly' });
+  const [reportPdfState, setReportPdfState] = useState<{
+    open: boolean;
+    kind: ReportKind;
+    monthKey?: string;
+  }>({ open: false, kind: 'monthly' });
 
   const [toast, setToast] = useState<{ msg: string; onUndo?: () => void } | null>(null);
 
@@ -116,6 +122,7 @@ export default function App() {
     expenseSheetOpen: false,
     searchOpen: false,
     reportImageOpen: false,
+    reportPdfOpen: false,
   });
 
   useEffect(() => {
@@ -128,8 +135,9 @@ export default function App() {
       expenseSheetOpen,
       searchOpen,
       reportImageOpen: reportImageState.open,
+      reportPdfOpen: reportPdfState.open,
     };
-  }, [moreMenuOpen, expenseSheetOpen, searchOpen, reportImageState.open]);
+  }, [moreMenuOpen, expenseSheetOpen, searchOpen, reportImageState.open, reportPdfState.open]);
 
   const lang = data.settings.language;
   const isEn = lang === 'en';
@@ -187,7 +195,7 @@ export default function App() {
         : 'হিসাব — ব্যক্তিগত বাজেট ও খরচ';
     const themeMeta = document.querySelector('meta[name="theme-color"]');
     if (themeMeta) {
-      themeMeta.setAttribute('content', isDark ? '#0B0F14' : '#0F766E');
+      themeMeta.setAttribute('content', isDark ? '#121018' : '#E2136E');
     }
     void syncAppNotifications(data);
   }, [data]);
@@ -3302,7 +3310,8 @@ export default function App() {
     moreMenuOpen ||
     expenseSheetOpen ||
     searchOpen ||
-    reportImageState.open;
+    reportImageState.open ||
+    reportPdfState.open;
 
   useEffect(() => {
     const mainEl = mainScrollRef.current;
@@ -3419,6 +3428,10 @@ export default function App() {
 
     const stepBack = (): boolean => {
       const overlays = overlaysRef.current;
+      if (overlays.reportPdfOpen) {
+        setReportPdfState((prev) => ({ ...prev, open: false }));
+        return true;
+      }
       if (overlays.reportImageOpen) {
         setReportImageState((prev) => ({ ...prev, open: false }));
         return true;
@@ -3464,6 +3477,7 @@ export default function App() {
     const handlePopState = () => {
       const overlays = overlaysRef.current;
       const hadOverlay =
+        overlays.reportPdfOpen ||
         overlays.reportImageOpen ||
         overlays.searchOpen ||
         overlays.expenseSheetOpen ||
@@ -3522,14 +3536,20 @@ export default function App() {
 
   // Push a history guard when opening top-level sheets so Android back closes them cleanly
   useEffect(() => {
-    if (moreMenuOpen || expenseSheetOpen || searchOpen || reportImageState.open) {
+    if (
+      moreMenuOpen ||
+      expenseSheetOpen ||
+      searchOpen ||
+      reportImageState.open ||
+      reportPdfState.open
+    ) {
       try {
         window.history.pushState({ hisabOverlay: true, hisabTab: activeTabRef.current }, '');
       } catch {
         // ignore
       }
     }
-  }, [moreMenuOpen, expenseSheetOpen, searchOpen, reportImageState.open]);
+  }, [moreMenuOpen, expenseSheetOpen, searchOpen, reportImageState.open, reportPdfState.open]);
 
   if (isLocked) {
     return (
@@ -3547,12 +3567,13 @@ export default function App() {
     !expenseSheetOpen &&
     !searchOpen &&
     !reportImageState.open &&
+    !reportPdfState.open &&
     !isKeyboardOpen;
 
   return (
     <div
       id="app"
-      className="app-shell bg-[#F6F7F5] dark:bg-[#0B0F14] text-slate-900 dark:text-slate-100"
+      className="app-shell bg-[#F6F6F8] dark:bg-[#121018] text-[#1F2430] dark:text-[#F1EEF5]"
       style={
         {
           '--bottom-nav-offset': isKeyboardOpen
@@ -3561,12 +3582,23 @@ export default function App() {
         } as React.CSSProperties
       }
     >
-      <header className="shrink-0 z-30 pt-safe bg-white/95 dark:bg-[#131A22]/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
+      <header
+        className={`shrink-0 z-30 pt-safe transition-colors duration-200 ${
+          activeTab === 'home'
+            ? 'bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-white border-b border-pink-500/20 shadow-xs'
+            : 'bg-white/95 dark:bg-[#1C1923]/95 backdrop-blur-md border-b border-[#ECECF1] dark:border-[#2A2536]'
+        }`}
+      >
         <div className="max-w-5xl mx-auto px-3 sm:px-4 h-12 md:h-14 flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => navigateToTab('home')}
-            className="text-lg md:text-xl font-bold text-teal-800 dark:text-teal-400 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 rounded-lg px-1"
+            style={{ whiteSpace: 'nowrap', lineHeight: 1.4, letterSpacing: 0 }}
+            className={`text-lg md:text-xl font-black tracking-tight whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pink-400 rounded-lg px-1 transition-colors ${
+              activeTab === 'home'
+                ? 'text-white'
+                : 'text-[#E2136E] dark:text-[#FF4D94]'
+            }`}
           >
             {isEn ? 'Hisab' : 'হিসাব'}
           </button>
@@ -3577,7 +3609,11 @@ export default function App() {
               type="button"
               onClick={() => setSearchOpen(true)}
               aria-label={isEn ? 'Global Search' : 'সার্চ করুন'}
-              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+              className={`min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl transition-colors ${
+                activeTab === 'home'
+                  ? 'text-white hover:bg-white/20'
+                  : 'text-[#7A8190] dark:text-[#9CA3AF] hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
             >
               <Search className="w-[18px] h-[18px]" />
             </button>
@@ -3585,7 +3621,11 @@ export default function App() {
               type="button"
               onClick={() => handleChangeLanguage(isEn ? 'bn' : 'en')}
               aria-label={isEn ? 'Switch to Bengali' : 'Switch to English'}
-              className="min-h-[38px] px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+              className={`min-h-[38px] px-2.5 rounded-xl border text-xs font-bold whitespace-nowrap transition-colors ${
+                activeTab === 'home'
+                  ? 'border-white/30 text-white hover:bg-white/20'
+                  : 'border-[#ECECF1] dark:border-[#2A2536] text-[#1F2430] dark:text-[#F1EEF5] hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
             >
               {isEn ? 'বাং' : 'EN'}
             </button>
@@ -3601,7 +3641,11 @@ export default function App() {
                     ? 'Switch to dark mode'
                     : 'ডার্ক মোড চালু করুন'
               }
-              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+              className={`min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl transition-colors ${
+                activeTab === 'home'
+                  ? 'text-white hover:bg-white/20'
+                  : 'text-[#7A8190] dark:text-[#9CA3AF] hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
             >
               {data.settings.theme === 'dark' ? (
                 <Sun className="w-[18px] h-[18px]" />
@@ -3613,10 +3657,12 @@ export default function App() {
               type="button"
               onClick={() => navigateToTab('settings')}
               aria-label={isEn ? 'Open settings' : 'সেটিংস খুলুন'}
-              className={`min-h-[40px] px-2.5 flex items-center gap-1.5 rounded-xl text-xs font-semibold whitespace-nowrap ${
+              className={`min-h-[40px] px-2.5 flex items-center gap-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-colors ${
                 activeTab === 'settings'
-                  ? 'bg-teal-700/12 text-teal-700 dark:text-teal-400'
-                  : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  ? 'bg-[#FDE7F1] dark:bg-[#E2136E]/20 text-[#E2136E] dark:text-[#FF4D94]'
+                  : activeTab === 'home'
+                    ? 'text-white hover:bg-white/20'
+                    : 'text-[#1F2430] dark:text-[#F1EEF5] hover:bg-slate-100 dark:hover:bg-slate-800'
               }`}
             >
               <Settings className="w-[18px] h-[18px] shrink-0" />
@@ -3721,6 +3767,9 @@ export default function App() {
               onOpenReportImage={() =>
                 setReportImageState({ open: true, kind: 'daily' })
               }
+              onOpenReportPdf={() =>
+                setReportPdfState({ open: true, kind: 'daily' })
+              }
             />
           )}
 
@@ -3739,6 +3788,9 @@ export default function App() {
               onCreateCustomCategory={handleCreateCustomCategory}
               onOpenReportImage={(mk) =>
                 setReportImageState({ open: true, kind: 'estimated', monthKey: mk })
+              }
+              onOpenReportPdf={(mk) =>
+                setReportPdfState({ open: true, kind: 'estimated', monthKey: mk })
               }
             />
           )}
@@ -3765,6 +3817,9 @@ export default function App() {
               onToggleHideNode={handleToggleHideBazarNode}
               onOpenReportImage={() =>
                 setReportImageState({ open: true, kind: 'bazar' })
+              }
+              onOpenReportPdf={() =>
+                setReportPdfState({ open: true, kind: 'bazar' })
               }
               onNotify={notify}
             />
@@ -3813,6 +3868,9 @@ export default function App() {
               onChangeMonth={setSelectedMonth}
               onOpenReportImage={() =>
                 setReportImageState({ open: true, kind: 'monthly' })
+              }
+              onOpenReportPdf={() =>
+                setReportPdfState({ open: true, kind: 'monthly' })
               }
               onNotify={notify}
             />
@@ -3874,10 +3932,10 @@ export default function App() {
             setExpenseSheetOpen(true);
           }}
           aria-label={isEn ? 'Quick add expense' : 'দ্রুত খরচ যোগ করুন'}
-          style={{ bottom: 'calc(4.75rem + env(safe-area-inset-bottom, 0px))' }}
-          className="fixed right-4 md:right-6 z-[55] w-14 h-14 rounded-full bg-teal-700 hover:bg-teal-800 active:scale-95 text-white shadow-lg shadow-teal-900/25 flex items-center justify-center transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-teal-600"
+          style={{ bottom: 'calc(4.85rem + env(safe-area-inset-bottom, 0px))' }}
+          className="fixed right-4 md:right-6 z-[75] w-14 h-14 rounded-full bg-gradient-to-tr from-[#E2136E] to-[#FF4D94] hover:brightness-105 active:scale-95 text-white shadow-[0_6px_22px_rgba(226,19,110,0.42)] border-2 border-white dark:border-[#1C1923] flex items-center justify-center transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#E2136E]"
         >
-          <Plus className="w-7 h-7" />
+          <Plus className="w-7 h-7 stroke-[2.5]" />
         </button>
       )}
 
@@ -3911,6 +3969,17 @@ export default function App() {
         data={data}
         onClose={() =>
           setReportImageState((prev) => ({ ...prev, open: false, monthKey: undefined }))
+        }
+        onNotify={notify}
+      />
+
+      <ReportPdfModal
+        isOpen={reportPdfState.open}
+        initialKind={reportPdfState.kind}
+        initialMonth={reportPdfState.monthKey || selectedMonth}
+        data={data}
+        onClose={() =>
+          setReportPdfState((prev) => ({ ...prev, open: false, monthKey: undefined }))
         }
         onNotify={notify}
       />
@@ -3956,7 +4025,7 @@ export default function App() {
                 setToast(null);
                 undoFn?.();
               }}
-              className="text-teal-300 dark:text-teal-700 font-bold underline"
+              className="text-[#FF4D94] dark:text-[#E2136E] font-bold underline"
             >
               {isEn ? 'Undo' : 'ফিরিয়ে আনুন'}
             </button>

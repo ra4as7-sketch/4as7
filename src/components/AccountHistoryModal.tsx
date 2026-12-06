@@ -441,15 +441,15 @@ export const AccountHistoryModal: React.FC<AccountHistoryModalProps> = ({
       aria-modal="true"
       aria-label={isEn ? 'Account Transaction History' : 'অ্যাকাউন্ট লেনদেনের ইতিহাস'}
     >
-      <div className="w-full sm:max-w-lg max-h-full flex flex-col rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#131A22] border-t sm:border border-slate-200 dark:border-slate-800 p-5 shadow-2xl">
-        <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-3 sm:hidden shrink-0" />
+      <div className="w-full sm:max-w-lg max-h-full flex flex-col rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl animate-wallet-in">
+        <div className="w-10 h-1.5 bg-[#ECECF1] dark:bg-[#2A2536] rounded-full mx-auto mb-3 sm:hidden shrink-0" />
 
         <div className="flex items-center justify-between mb-3 shrink-0">
           <div>
-            <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+            <h2 className="text-lg font-bold text-[#1F2430] dark:text-[#F1EEF5]">
               {isEn ? 'Account History' : 'অ্যাকাউন্ট লেনদেনের ইতিহাস'}
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+            <p className="text-xs text-[#7A8190] dark:text-slate-400 tabular-nums">
               {filterAccount === 'all'
                 ? isEn
                   ? 'Available Balance: '
@@ -462,8 +462,8 @@ export const AccountHistoryModal: React.FC<AccountHistoryModalProps> = ({
               <strong
                 className={
                   filterAccount === 'loan'
-                    ? 'text-red-600 dark:text-red-400'
-                    : 'text-slate-900 dark:text-slate-100'
+                    ? 'text-[#7C5CFC] dark:text-[#A78BFA]'
+                    : 'text-[#1F2430] dark:text-[#F1EEF5]'
                 }
               >
                 {formatTaka(activeTotal, { lang })}
@@ -473,7 +473,7 @@ export const AccountHistoryModal: React.FC<AccountHistoryModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-[#7A8190] hover:bg-[#F6F6F8] dark:hover:bg-[#2A2536]"
             aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
           >
             <X className="w-5 h-5" />
@@ -489,12 +489,12 @@ export const AccountHistoryModal: React.FC<AccountHistoryModalProps> = ({
                 key={acc}
                 type="button"
                 onClick={() => setFilterAccount(acc)}
-                className={`min-h-[38px] px-3 rounded-xl text-xs font-semibold border whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+                className={`min-h-[38px] px-3 rounded-[12px] text-xs font-semibold border whitespace-nowrap shrink-0 flex items-center gap-1.5 transition-colors ${
                   active
                     ? acc === 'loan'
-                      ? 'bg-red-600 text-white border-red-600'
-                      : 'bg-teal-700 text-white border-teal-700'
-                    : 'bg-slate-50 dark:bg-[#0B0F14] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800'
+                      ? 'bg-[#7C5CFC] text-white border-[#7C5CFC]'
+                      : 'bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-white border-transparent shadow-xs'
+                    : 'bg-[#F6F6F8] dark:bg-[#121018] text-[#1F2430] dark:text-[#F1EEF5] border-[#ECECF1] dark:border-[#2A2536]'
                 }`}
               >
                 {acc !== 'all' && (
@@ -512,60 +512,59 @@ export const AccountHistoryModal: React.FC<AccountHistoryModalProps> = ({
         <div className="flex-1 overflow-y-auto overflow-x-hidden px-0.5">
           {transactions.length === 0 ? (
             <div className="py-10 text-center space-y-1">
-              <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
+              <p className="text-sm font-medium text-[#1F2430] dark:text-[#F1EEF5]">
                 {isEn ? 'No transactions found' : 'কোনো লেনদেন পাওয়া যায়নি'}
               </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-[#7A8190] dark:text-slate-400">
                 {isEn
                   ? 'Income, expenses, transfers, loans, and repayments for this account will appear here.'
                   : 'এই অ্যাকাউন্টের আয়, খরচ, ট্রান্সফার, ঋণ ও পরিশোধের লেনদেন এখানে দেখাবে।'}
               </p>
             </div>
           ) : (
-            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+            <div className="divide-y divide-[#ECECF1] dark:divide-[#2A2536]">
               {transactions.map((item) => {
-                // On the 'loan' tab, '+' means loan increased (red) and '-' means loan repaid (teal)
                 const isLoanTab = filterAccount === 'loan';
                 const amountColorClass = isLoanTab
                   ? item.direction === 'in'
-                    ? 'text-red-600 dark:text-red-400'
-                    : 'text-teal-700 dark:text-teal-400'
+                    ? 'text-[#E8590C] dark:text-[#FB923C]'
+                    : 'text-[#1FA971] dark:text-[#34D399]'
                   : item.direction === 'in'
-                    ? 'text-teal-700 dark:text-teal-400'
-                    : 'text-red-600 dark:text-red-400';
+                    ? 'text-[#1FA971] dark:text-[#34D399]'
+                    : 'text-[#E8590C] dark:text-[#FB923C]';
 
                 return (
                   <div key={item.id} className="py-2.5 flex items-center justify-between gap-2.5">
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 min-w-0">
-                        <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                        <p className="text-sm font-semibold text-[#1F2430] dark:text-[#F1EEF5] truncate">
                           {item.title}
                         </p>
                         {item.isDebtLinked && (
-                          <span className="inline-block px-1.5 py-0.5 rounded bg-rose-500/12 text-rose-700 dark:text-rose-300 text-[10px] font-semibold shrink-0">
+                          <span className="inline-block px-1.5 py-0.5 rounded bg-[#F5A524]/15 text-amber-800 dark:text-amber-300 text-[10px] font-semibold shrink-0">
                             {isEn ? 'Debt' : 'দেনা'}
                           </span>
                         )}
                         {item.isLoanRepaidTag && (
-                          <span className="inline-block px-1.5 py-0.5 rounded bg-red-500/12 text-red-700 dark:text-red-300 text-[10px] font-semibold shrink-0">
+                          <span className="inline-block px-1.5 py-0.5 rounded bg-[#1FA971]/15 text-[#1FA971] dark:text-[#34D399] text-[10px] font-semibold shrink-0">
                             {isEn ? 'Loan Repaid' : 'ঋণ পরিশোধ'}
                           </span>
                         )}
                         {item.isLoanLinked && (
-                          <span className="inline-block px-1.5 py-0.5 rounded bg-red-500/12 text-red-700 dark:text-red-300 text-[10px] font-semibold shrink-0">
+                          <span className="inline-block px-1.5 py-0.5 rounded bg-[#7C5CFC]/15 text-[#7C5CFC] dark:text-[#A78BFA] text-[10px] font-semibold shrink-0">
                             {isEn ? 'Loan' : 'ঋণ'}
                           </span>
                         )}
                       </div>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                      <p className="text-xs text-[#7A8190] dark:text-slate-400">
                         {item.subtitle} · {formatBengaliDate(item.date, true, lang)}
                       </p>
                     </div>
 
                     <div className="flex items-center gap-1 shrink-0">
                       {item.kind === 'transfer' && filterAccount === 'all' ? (
-                        <span className="inline-flex items-center gap-1 text-sm font-bold text-slate-700 dark:text-slate-300 tabular-nums">
-                          <ArrowLeftRight className="w-3.5 h-3.5 text-slate-400" />
+                        <span className="inline-flex items-center gap-1 text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5] tabular-nums">
+                          <ArrowLeftRight className="w-3.5 h-3.5 text-[#E2136E] dark:text-[#FF4D94]" />
                           {formatTaka(item.amount, { lang })}
                         </span>
                       ) : (
@@ -580,7 +579,7 @@ export const AccountHistoryModal: React.FC<AccountHistoryModalProps> = ({
                           type="button"
                           onClick={() => onDeleteTransfer(item.rawTransferId!)}
                           aria-label={isEn ? 'Delete transfer' : 'ট্রান্সফার মুছুন'}
-                          className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-400 hover:text-red-600"
+                          className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-[#7A8190] hover:text-[#E8590C]"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>

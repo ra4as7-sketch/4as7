@@ -22,9 +22,11 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-2">
-        <PiggyBank className="w-5 h-5 text-teal-700 dark:text-teal-400" />
-        <h1 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+      <div className="flex items-center gap-2.5">
+        <div className="w-9 h-9 rounded-full bg-[#E6F8F0] dark:bg-[#1FA971]/15 flex items-center justify-center shrink-0">
+          <PiggyBank className="w-5 h-5 text-[#1FA971] dark:text-[#34D399]" />
+        </div>
+        <h1 className="text-lg font-bold text-[#1F2430] dark:text-[#F1EEF5]">
           {isEn ? 'Savings Goals' : 'সঞ্চয় লক্ষ্য'}
         </h1>
       </div>

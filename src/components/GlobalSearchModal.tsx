@@ -76,7 +76,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
         subtitle: `${catLabel} · ${getAccountLabel(exp.account || 'cash', lang)}${tagText}`,
         amount: exp.amount,
         typeLabel: isEn ? 'Expense' : 'খরচ',
-        badgeColor: 'text-slate-700 dark:text-slate-300',
+        badgeColor: 'text-[#E8590C] dark:text-[#FB923C]',
         searchTokens: `${exp.note} ${catDef.nameBn} ${catDef.nameEn} ${accBn} ${accEn} ${exp.linkedEstimatedId ? 'সম্ভাব্য খরচ থেকে estimated' : ''} ${exp.amount}`.toLowerCase(),
       });
     }
@@ -95,7 +95,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
         subtitle: `${srcLabel} · ${getAccountLabel(inc.account || 'cash', lang)}`,
         amount: inc.amount,
         typeLabel: isEn ? 'Income' : 'আয়',
-        badgeColor: 'text-teal-700 dark:text-teal-400',
+        badgeColor: 'text-[#1FA971] dark:text-[#34D399]',
         searchTokens: `${inc.note} ${inc.source || ''} ${srcDef?.nameBn || ''} ${srcDef?.nameEn || ''} ${accBn} ${accEn} ${inc.amount}`.toLowerCase(),
       });
     }
@@ -112,7 +112,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
         subtitle: `${fromLabel} → ${toLabel}`,
         amount: tr.amount,
         typeLabel: isEn ? 'Transfer' : 'ট্রান্সফার',
-        badgeColor: 'text-sky-700 dark:text-sky-400',
+        badgeColor: 'text-[#E2136E] dark:text-[#FF4D94]',
         searchTokens: `${tr.note} ${getAccountLabel(tr.fromAccount, 'bn')} ${getAccountLabel(tr.fromAccount, 'en')} ${getAccountLabel(tr.toAccount, 'bn')} ${getAccountLabel(tr.toAccount, 'en')} ${tr.amount}`.toLowerCase(),
       });
     }
@@ -128,7 +128,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
         subtitle: `${stx.type === 'deposit' ? (isEn ? 'Deposit' : 'জমা') : isEn ? 'Withdraw' : 'উত্তোলন'} · ${getAccountLabel(stx.account, lang)}`,
         amount: stx.amount,
         typeLabel: isEn ? 'Savings' : 'সঞ্চয়',
-        badgeColor: 'text-emerald-700 dark:text-emerald-400',
+        badgeColor: 'text-[#1FA971] dark:text-[#34D399]',
         searchTokens: `${goalName} ${stx.note} savings সঞ্চয় ${getAccountLabel(stx.account, 'bn')} ${getAccountLabel(stx.account, 'en')} ${stx.amount}`.toLowerCase(),
       });
     }
@@ -147,7 +147,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
         subtitle: `${fname}${tx.isLoanExpense ? (isEn ? ' · Borrowed for expense' : ' · খরচের জন্য ধার') : ''}`,
         amount: tx.amount,
         typeLabel: isEn ? 'Debt' : 'দেনা-পাওনা',
-        badgeColor: 'text-amber-700 dark:text-amber-400',
+        badgeColor: 'text-[#F5A524] dark:text-amber-400',
         searchTokens: `${fname} ${tx.note} ${catDef?.nameBn || ''} ${catDef?.nameEn || ''} ${tx.amount}`.toLowerCase(),
       });
     }
@@ -162,7 +162,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
         subtitle: loan.note || (isEn ? 'Loan' : 'ঋণ'),
         amount: loan.amount,
         typeLabel: isEn ? 'Loan' : 'ঋণ',
-        badgeColor: 'text-red-600 dark:text-red-400',
+        badgeColor: 'text-[#7C5CFC] dark:text-[#A78BFA]',
         searchTokens: `${loan.lenderName} ${loan.note} loan ঋণ ${loan.amount}`.toLowerCase(),
       });
     }
@@ -178,7 +178,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
         subtitle: `${isEn ? 'Repayment' : 'ঋণ পরিশোধ'} · ${getAccountLabel(rep.fromAccount, lang)}`,
         amount: rep.amount,
         typeLabel: isEn ? 'Repayment' : 'পরিশোধ',
-        badgeColor: 'text-red-600 dark:text-red-400',
+        badgeColor: 'text-[#7C5CFC] dark:text-[#A78BFA]',
         searchTokens: `${lender} ${rep.note} repayment পরিশোধ ${rep.amount}`.toLowerCase(),
       });
     }
@@ -194,7 +194,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
         subtitle: `${rec.quantity} ${rec.unit}${rec.shopName ? ` · ${rec.shopName}` : ''}`,
         amount: rec.totalPrice,
         typeLabel: isEn ? 'Bazar' : 'বাজার',
-        badgeColor: 'text-emerald-700 dark:text-emerald-400',
+        badgeColor: 'text-[#E2136E] dark:text-[#FF4D94]',
         searchTokens: `${rec.name} ${rec.nameBn || ''} ${rec.nameEn || ''} ${rec.varietyNote || ''} ${rec.shopName || ''} bazar বাজার ${rec.totalPrice}`.toLowerCase(),
       });
     }
@@ -224,18 +224,18 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
       aria-modal="true"
       aria-label={isEn ? 'Global Search' : 'সব হিসাব খুঁজুন'}
     >
-      <div className="w-full sm:max-w-lg max-h-full flex flex-col rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#131A22] border-t sm:border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
-        <div className="p-4 pb-3 border-b border-slate-200 dark:border-slate-800 space-y-3">
-          <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto sm:hidden" />
+      <div className="w-full sm:max-w-lg max-h-full flex flex-col rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] shadow-2xl overflow-hidden animate-wallet-in">
+        <div className="p-4 pb-3 border-b border-[#ECECF1] dark:border-[#2A2536] space-y-3">
+          <div className="w-10 h-1.5 bg-[#ECECF1] dark:bg-[#2A2536] rounded-full mx-auto sm:hidden" />
 
           <div className="flex items-center justify-between gap-2">
-            <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
+            <h2 className="text-base font-bold text-[#1F2430] dark:text-[#F1EEF5]">
               {isEn ? 'Search All Records' : 'সব লেনদেন খুঁজুন'}
             </h2>
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[40px] min-w-[40px] -mr-1.5 flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="min-h-[40px] min-w-[40px] -mr-1.5 flex items-center justify-center rounded-xl text-[#7A8190] hover:bg-[#F6F6F8] dark:hover:bg-[#2A2536]"
               aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
             >
               <X className="w-5 h-5" />
@@ -243,7 +243,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
           </div>
 
           <div className="relative">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-[#7A8190] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               autoFocus
@@ -254,13 +254,13 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                   ? 'Note, category (bn/en), friend, or amount...'
                   : 'নোট, ক্যাটাগরি (বাংলা/ইংরেজি), বন্ধু বা টাকা...'
               }
-              className="w-full min-h-[44px] pl-9 pr-9 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600"
+              className="w-full min-h-[44px] pl-9 pr-9 rounded-[14px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-[#1F2430] dark:text-[#F1EEF5] focus:outline-none focus:ring-2 focus:ring-[#E2136E]"
             />
             {query && (
               <button
                 type="button"
                 onClick={() => setQuery('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 min-h-[34px] min-w-[34px] flex items-center justify-center text-slate-400"
+                className="absolute right-2 top-1/2 -translate-y-1/2 min-h-[34px] min-w-[34px] flex items-center justify-center text-[#7A8190]"
                 aria-label={isEn ? 'Clear' : 'মুছুন'}
               >
                 <X className="w-4 h-4" />
@@ -272,7 +272,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
             <select
               value={typeFilter}
               onChange={(e) => setTypeFilter(e.target.value as SearchRecordType)}
-              className="min-h-[38px] px-2.5 rounded-lg bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-slate-200"
+              className="min-h-[38px] px-2.5 rounded-[12px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-xs text-[#1F2430] dark:text-[#F1EEF5] focus:outline-none focus:ring-2 focus:ring-[#E2136E]"
             >
               <option value="all">{isEn ? 'All Types' : 'সব ধরন'}</option>
               <option value="expense">{isEn ? 'Expenses' : 'খরচ'}</option>
@@ -290,7 +290,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
               value={minAmountStr}
               onChange={(e) => setMinAmountStr(e.target.value)}
               placeholder={isEn ? 'Min ৳' : 'কমপক্ষে ৳'}
-              className="min-h-[38px] px-2.5 rounded-lg bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-slate-200 tabular-nums"
+              className="min-h-[38px] px-2.5 rounded-[12px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-xs text-[#1F2430] dark:text-[#F1EEF5] tabular-nums focus:outline-none focus:ring-2 focus:ring-[#E2136E]"
             />
 
             <input
@@ -298,7 +298,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
               value={fromDate}
               onChange={(e) => setFromDate(e.target.value)}
               aria-label={isEn ? 'From date' : 'শুরুর তারিখ'}
-              className="min-h-[38px] px-2 rounded-lg bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-slate-200"
+              className="min-h-[38px] px-2 rounded-[12px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-xs text-[#1F2430] dark:text-[#F1EEF5] focus:outline-none focus:ring-2 focus:ring-[#E2136E]"
             />
 
             <input
@@ -306,24 +306,24 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
               value={toDate}
               onChange={(e) => setToDate(e.target.value)}
               aria-label={isEn ? 'To date' : 'শেষ তারিখ'}
-              className="min-h-[38px] px-2 rounded-lg bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-700 text-xs text-slate-800 dark:text-slate-200"
+              className="min-h-[38px] px-2 rounded-[12px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-xs text-[#1F2430] dark:text-[#F1EEF5] focus:outline-none focus:ring-2 focus:ring-[#E2136E]"
             />
           </div>
         </div>
 
         <div className="flex-1 overflow-y-auto p-4">
-          <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-2 tabular-nums">
+          <p className="text-[11px] font-semibold text-[#7A8190] dark:text-slate-400 mb-2 tabular-nums">
             {isEn
               ? `${filteredHits.length} results`
               : `${formatDigits(filteredHits.length, lang)}টি ফলাফল`}
           </p>
 
           {filteredHits.length === 0 ? (
-            <p className="text-sm text-center text-slate-500 dark:text-slate-400 py-10">
+            <p className="text-sm text-center text-[#7A8190] dark:text-slate-400 py-10">
               {isEn ? 'No matching transactions found' : 'কোনো লেনদেন পাওয়া যায়নি'}
             </p>
           ) : (
-            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+            <div className="divide-y divide-[#ECECF1] dark:divide-[#2A2536]">
               {filteredHits.slice(0, 80).map((hit) => (
                 <div key={hit.id} className="py-2.5 flex items-center justify-between gap-2.5">
                   <div className="min-w-0">
@@ -331,15 +331,15 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
                       <span className={`text-[11px] font-bold shrink-0 ${hit.badgeColor}`}>
                         [{hit.typeLabel}]
                       </span>
-                      <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                      <p className="text-sm font-semibold text-[#1F2430] dark:text-[#F1EEF5] truncate">
                         {hit.title}
                       </p>
                     </div>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                    <p className="text-xs text-[#7A8190] dark:text-slate-400 truncate">
                       {hit.subtitle} · {formatBengaliDate(hit.date, true, lang)}
                     </p>
                   </div>
-                  <span className="text-sm font-bold text-slate-900 dark:text-slate-100 tabular-nums shrink-0">
+                  <span className="text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5] tabular-nums shrink-0">
                     {formatTaka(hit.amount, { lang })}
                   </span>
                 </div>

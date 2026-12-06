@@ -249,7 +249,7 @@ export const BazarSearchBar: React.FC<BazarSearchBarProps> = ({
               ? 'Search bazar items (e.g. mosur, onion, আলু, fish)...'
               : 'বাজারের জিনিস খুঁজুন (যেমন: আলু, mosur, মুরগি, ডাল)...'
           }
-          className="w-full min-h-[46px] pl-10 pr-20 rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-600 shadow-xs"
+          className="w-full min-h-[46px] pl-10 pr-20 rounded-[18px] bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-[#1F2430] dark:text-[#F1EEF5] placeholder:text-[#7A8190] focus:outline-none focus:ring-2 focus:ring-[#E2136E] shadow-[0_4px_16px_rgba(226,19,110,0.06)] dark:shadow-none"
         />
         <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
           {query && (
@@ -283,9 +283,9 @@ export const BazarSearchBar: React.FC<BazarSearchBarProps> = ({
 
         {/* Instant Search Results Dropdown */}
         {dropdownOpen && query.trim().length > 0 && (
-          <div className="mt-1.5 rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 shadow-xl overflow-hidden z-20">
-            <div className="flex items-center justify-between px-3.5 py-2 border-b border-slate-100 dark:border-slate-800">
-              <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
+          <div className="mt-1.5 rounded-[18px] bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] shadow-xl overflow-hidden z-20">
+            <div className="flex items-center justify-between px-3.5 py-2 border-b border-[#ECECF1] dark:border-[#2A2536]">
+              <span className="text-[11px] font-semibold text-[#7A8190] dark:text-slate-400 tabular-nums">
                 {searchResults.length > 0
                   ? isEn
                     ? `${searchResults.length} matching catalog items`
@@ -297,7 +297,7 @@ export const BazarSearchBar: React.FC<BazarSearchBarProps> = ({
               <button
                 type="button"
                 onClick={() => setDropdownOpen(false)}
-                className="text-[11px] font-semibold text-teal-700 dark:text-teal-400 px-2 py-1"
+                className="text-[11px] font-bold text-[#E2136E] dark:text-[#FF4D94] px-2 py-1"
               >
                 {isEn ? 'Hide' : 'লুকান'}
               </button>
@@ -311,7 +311,7 @@ export const BazarSearchBar: React.FC<BazarSearchBarProps> = ({
                     setDropdownOpen(false);
                     onOpenCustomAdd(query.trim());
                   }}
-                  className="w-full min-h-[44px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold flex items-center justify-center gap-2"
+                  className="w-full min-h-[44px] px-4 rounded-[14px] bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-white text-sm font-bold flex items-center justify-center gap-2 shadow-[0_4px_12px_rgba(226,19,110,0.2)]"
                 >
                   <Plus className="w-4 h-4" />
                   <span>
@@ -322,7 +322,7 @@ export const BazarSearchBar: React.FC<BazarSearchBarProps> = ({
                 </button>
               </div>
             ) : (
-              <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+              <div className="max-h-72 overflow-y-auto divide-y divide-[#ECECF1] dark:divide-[#2A2536]">
                 {searchResults.map((cand) => {
                   const meta = bazarItemMeta[cand.itemKey];
                   const isInList = inListKeys.has(cand.itemKey);
@@ -340,7 +340,7 @@ export const BazarSearchBar: React.FC<BazarSearchBarProps> = ({
                   return (
                     <div
                       key={cand.itemKey}
-                      className="px-3.5 py-2.5 flex items-center justify-between gap-2 hover:bg-slate-50 dark:hover:bg-slate-800/40"
+                      className="px-3.5 py-2.5 flex items-center justify-between gap-2 hover:bg-[#FDE7F1]/30 dark:hover:bg-white/5"
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5 min-w-0">
@@ -356,19 +356,19 @@ export const BazarSearchBar: React.FC<BazarSearchBarProps> = ({
                               }`}
                             />
                           </button>
-                          <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                          <p className="text-sm font-semibold text-[#1F2430] dark:text-[#F1EEF5] truncate">
                             <HighlightedText
                               text={getBazarNodeName(cand.l3, lang)}
                               query={query}
                             />
                           </p>
                           {isInList && (
-                            <span className="text-[11px] font-semibold text-teal-700 dark:text-teal-400 shrink-0">
+                            <span className="text-[11px] font-bold text-[#E2136E] dark:text-[#FF4D94] shrink-0">
                               · {isEn ? 'In list' : 'লিস্টে আছে'}
                             </span>
                           )}
                         </div>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5 tabular-nums">
+                        <p className="text-[11px] text-[#7A8190] dark:text-slate-400 truncate mt-0.5 tabular-nums">
                           <HighlightedText
                             text={isEn ? cand.pathEn : cand.pathBn}
                             query={query}
@@ -397,16 +397,16 @@ export const BazarSearchBar: React.FC<BazarSearchBarProps> = ({
                             }))
                           }
                           aria-label={isEn ? 'Quantity' : 'পরিমাণ'}
-                          className="w-12 min-h-[38px] px-1.5 rounded-lg bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-700 text-xs text-center text-slate-900 dark:text-slate-100 tabular-nums"
+                          className="w-12 min-h-[38px] px-1.5 rounded-lg bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-xs text-center text-[#1F2430] dark:text-[#F1EEF5] tabular-nums"
                         />
-                        <span className="text-[11px] text-slate-500 dark:text-slate-400 w-9 truncate">
+                        <span className="text-[11px] text-[#7A8190] dark:text-slate-400 w-9 truncate">
                           {getBazarUnitLabel(unit, lang)}
                         </span>
                         <button
                           type="button"
                           onClick={() => onQuickAddCandidate(cand, addQty)}
                           aria-label={isEn ? 'Add to list' : 'লিস্টে যোগ করুন'}
-                          className="min-h-[38px] min-w-[38px] px-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold flex items-center justify-center gap-1"
+                          className="min-h-[38px] min-w-[38px] px-2.5 rounded-xl bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-white text-xs font-bold flex items-center justify-center gap-1"
                         >
                           <Plus className="w-4 h-4" />
                         </button>
@@ -420,7 +420,7 @@ export const BazarSearchBar: React.FC<BazarSearchBarProps> = ({
                     setDropdownOpen(false);
                     onOpenCustomAdd(query.trim());
                   }}
-                  className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-teal-700 dark:text-teal-400 hover:bg-teal-700/5 flex items-center gap-1.5"
+                  className="w-full px-3.5 py-2.5 text-left text-xs font-bold text-[#E2136E] dark:text-[#FF4D94] hover:bg-[#FDE7F1]/40 dark:hover:bg-[#E2136E]/10 flex items-center gap-1.5"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>
@@ -456,10 +456,10 @@ export const BazarSearchBar: React.FC<BazarSearchBarProps> = ({
                     key={t}
                     type="button"
                     onClick={() => setQuickTab(t)}
-                    className={`min-h-[32px] px-2.5 rounded-lg text-xs font-semibold transition-colors ${
+                    className={`min-h-[32px] px-2.5 rounded-lg text-xs font-bold transition-colors ${
                       active
-                        ? 'bg-teal-700 text-white'
-                        : 'bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
+                        ? 'bg-[#E2136E] text-white'
+                        : 'bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-[#7A8190] dark:text-slate-300'
                     }`}
                   >
                     {t === 'favorite'
@@ -491,14 +491,14 @@ export const BazarSearchBar: React.FC<BazarSearchBarProps> = ({
                     onClick={() => onQuickAddCandidate(cand, meta?.lastQty || 1)}
                     className={`min-h-[36px] px-3 rounded-xl text-xs font-medium whitespace-nowrap flex items-center gap-1.5 shrink-0 border transition-colors ${
                       isIn
-                        ? 'bg-teal-700/10 border-teal-700/30 text-teal-800 dark:text-teal-300'
-                        : 'bg-white dark:bg-[#131A22] border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:border-teal-600/50'
+                        ? 'bg-[#FDE7F1] dark:bg-[#E2136E]/15 border-[#E2136E]/30 text-[#E2136E] dark:text-[#FF4D94]'
+                        : 'bg-white dark:bg-[#1C1923] border-[#ECECF1] dark:border-[#2A2536] text-[#1F2430] dark:text-slate-200 hover:border-[#E2136E]/45'
                     }`}
                   >
                     {isIn ? (
-                      <Check className="w-3 h-3 text-teal-700 dark:text-teal-400" />
+                      <Check className="w-3 h-3 text-[#E2136E] dark:text-[#FF4D94]" />
                     ) : (
-                      <Plus className="w-3 h-3 text-teal-700 dark:text-teal-400" />
+                      <Plus className="w-3 h-3 text-[#E2136E] dark:text-[#FF4D94]" />
                     )}
                     <span>{getBazarNodeName(cand.l3, lang)}</span>
                   </button>
@@ -777,11 +777,11 @@ export const BazarAddEditModal: React.FC<BazarAddEditModalProps> = ({
             : 'বাজারের আইটেম যোগ করুন'
       }
     >
-      <div className="w-full sm:max-w-lg max-h-full overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#131A22] border-t sm:border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-2xl">
+      <div className="w-full sm:max-w-lg max-h-full overflow-y-auto rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 space-y-4 shadow-2xl animate-wallet-in">
         <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto sm:hidden" />
 
         <div className="flex items-center justify-between gap-2">
-          <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+          <h3 className="text-base font-bold text-[#1F2430] dark:text-[#F1EEF5]">
             {initialItem
               ? isEn
                 ? 'Edit Bazar Item'
@@ -803,7 +803,7 @@ export const BazarAddEditModal: React.FC<BazarAddEditModalProps> = ({
                     unit: 'pcs',
                   })
                 }
-                className="min-h-[34px] px-2.5 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="min-h-[34px] px-2.5 rounded-lg text-xs font-medium text-[#7A8190] dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-white/5"
               >
                 {isEn
                   ? `Hidden (${hiddenNodes.length})`
@@ -813,7 +813,7 @@ export const BazarAddEditModal: React.FC<BazarAddEditModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[40px] min-w-[40px] -mr-2 flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="min-h-[40px] min-w-[40px] -mr-2 flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-white/5"
             >
               <X className="w-5 h-5" />
             </button>
@@ -836,7 +836,7 @@ export const BazarAddEditModal: React.FC<BazarAddEditModalProps> = ({
                   ? 'Fast find (mosur, আলু, chicken, মাছ কাটানো)...'
                   : 'সরাসরি খুঁজুন (যেমন: আলু, mosur, মুরগি, মাছ কাটানো)...'
               }
-              className="w-full min-h-[42px] pl-9 pr-8 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600"
+              className="w-full min-h-[42px] pl-9 pr-8 rounded-xl bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-[#1F2430] dark:text-[#F1EEF5] focus:outline-none focus:ring-2 focus:ring-[#E2136E]"
             />
             {directQuery && (
               <button
@@ -850,26 +850,26 @@ export const BazarAddEditModal: React.FC<BazarAddEditModalProps> = ({
           </div>
 
           {directHits.length > 0 && (
-            <div className="max-h-40 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 divide-y divide-slate-100 dark:divide-slate-800 bg-slate-50/70 dark:bg-[#0B0F14]">
+            <div className="max-h-40 overflow-y-auto rounded-xl border border-[#ECECF1] dark:border-[#2A2536] divide-y divide-[#ECECF1] dark:divide-[#2A2536] bg-[#F6F6F8] dark:bg-[#121018]">
               {directHits.map((hit) => (
                 <button
                   key={hit.itemKey}
                   type="button"
                   onClick={() => applyL3Selection(hit.l3)}
-                  className="w-full px-3 py-2 text-left hover:bg-teal-700/10 flex items-center justify-between gap-2"
+                  className="w-full px-3 py-2 text-left hover:bg-[#FDE7F1]/50 dark:hover:bg-[#E2136E]/10 flex items-center justify-between gap-2"
                 >
                   <div className="min-w-0">
-                    <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                    <p className="text-xs font-semibold text-[#1F2430] dark:text-[#F1EEF5] truncate">
                       <HighlightedText
                         text={getBazarNodeName(hit.l3, lang)}
                         query={directQuery}
                       />
                     </p>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                    <p className="text-[11px] text-[#7A8190] dark:text-slate-400 truncate">
                       {isEn ? hit.pathEn : hit.pathBn}
                     </p>
                   </div>
-                  <span className="text-[11px] font-semibold text-teal-700 dark:text-teal-400 shrink-0">
+                  <span className="text-[11px] font-bold text-[#E2136E] dark:text-[#FF4D94] shrink-0">
                     {isEn ? 'Select' : 'বেছে নিন'}
                   </span>
                 </button>
@@ -885,7 +885,7 @@ export const BazarAddEditModal: React.FC<BazarAddEditModalProps> = ({
             onClick={() => {
               setL3Id('');
             }}
-            className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-medium hover:bg-slate-200 dark:hover:bg-slate-700"
+            className="px-2 py-1 rounded-lg bg-[#F6F6F8] dark:bg-[#121018] text-[#1F2430] dark:text-slate-200 font-medium hover:bg-slate-200 dark:hover:bg-white/10"
           >
             {getBazarNodeName(selectedL1, lang, isEn ? 'Category' : 'ক্যাটাগরি')}
           </button>
@@ -893,14 +893,14 @@ export const BazarAddEditModal: React.FC<BazarAddEditModalProps> = ({
           <button
             type="button"
             onClick={() => setL3Id('')}
-            className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-medium hover:bg-slate-200 dark:hover:bg-slate-700"
+            className="px-2 py-1 rounded-lg bg-[#F6F6F8] dark:bg-[#121018] text-[#1F2430] dark:text-slate-200 font-medium hover:bg-slate-200 dark:hover:bg-white/10"
           >
             {getBazarNodeName(selectedL2, lang, isEn ? 'Sub-category' : 'সাব-ক্যাটাগরি')}
           </button>
           {selectedL3 && (
             <>
               <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
-              <span className="px-2 py-1 rounded-lg bg-teal-700/15 text-teal-800 dark:text-teal-300 font-semibold">
+              <span className="px-2 py-1 rounded-lg bg-[#FDE7F1] dark:bg-[#E2136E]/15 text-[#E2136E] dark:text-[#FF4D94] font-bold">
                 {getBazarNodeName(selectedL3, lang)}
               </span>
             </>
@@ -909,11 +909,11 @@ export const BazarAddEditModal: React.FC<BazarAddEditModalProps> = ({
 
         {/* Inline Add/Rename/Restore Node Mini Panel */}
         {manageLevel && (
-          <div className="rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-700 p-3 space-y-2.5">
+          <div className="rounded-xl bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] p-3 space-y-2.5">
             {manageLevel.mode === 'hidden' ? (
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <p className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                  <p className="text-xs font-bold text-[#1F2430] dark:text-slate-200">
                     {isEn ? 'Hidden Items (Tap to Restore)' : 'লুকানো আইটেম (ট্যাপ করে ফিরিয়ে আনুন)'}
                   </p>
                   <button
@@ -930,7 +930,7 @@ export const BazarAddEditModal: React.FC<BazarAddEditModalProps> = ({
                       key={hn.id}
                       type="button"
                       onClick={() => onToggleHideNode(hn.id)}
-                      className="px-2.5 py-1 rounded-lg bg-white dark:bg-[#131A22] border border-slate-300 dark:border-slate-700 text-xs text-slate-700 dark:text-slate-200"
+                      className="px-2.5 py-1 rounded-lg bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-xs text-[#1F2430] dark:text-slate-200"
                     >
                       + {hn.label}
                     </button>
@@ -940,7 +940,7 @@ export const BazarAddEditModal: React.FC<BazarAddEditModalProps> = ({
             ) : (
               <>
                 <div className="flex items-center justify-between">
-                  <p className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                  <p className="text-xs font-bold text-[#1F2430] dark:text-slate-200">
                     {manageLevel.mode === 'rename'
                       ? isEn
                         ? 'Rename Entry'
@@ -965,7 +965,7 @@ export const BazarAddEditModal: React.FC<BazarAddEditModalProps> = ({
                       setManageLevel((p) => (p ? { ...p, nameBn: e.target.value } : p))
                     }
                     placeholder={isEn ? 'Bengali name' : 'বাংলা নাম'}
-                    className="min-h-[38px] px-2.5 rounded-lg bg-white dark:bg-[#131A22] border border-slate-300 dark:border-slate-700 text-xs"
+                    className="min-h-[38px] px-2.5 rounded-lg bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-xs"
                   />
                   <input
                     type="text"
@@ -974,7 +974,7 @@ export const BazarAddEditModal: React.FC<BazarAddEditModalProps> = ({
                       setManageLevel((p) => (p ? { ...p, nameEn: e.target.value } : p))
                     }
                     placeholder={isEn ? 'English name (opt)' : 'ইংরেজি নাম (ঐচ্ছিক)'}
-                    className="min-h-[38px] px-2.5 rounded-lg bg-white dark:bg-[#131A22] border border-slate-300 dark:border-slate-700 text-xs"
+                    className="min-h-[38px] px-2.5 rounded-lg bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-xs"
                   />
                 </div>
                 {manageLevel.mode === 'add' && manageLevel.level === 3 && (
@@ -985,7 +985,7 @@ export const BazarAddEditModal: React.FC<BazarAddEditModalProps> = ({
                         p ? { ...p, unit: e.target.value as BazarUnit } : p
                       )
                     }
-                    className="w-full min-h-[38px] px-2.5 rounded-lg bg-white dark:bg-[#131A22] border border-slate-300 dark:border-slate-700 text-xs"
+                    className="w-full min-h-[38px] px-2.5 rounded-lg bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-xs"
                   >
                     {BAZAR_UNITS.map((u) => (
                       <option key={u.id} value={u.id}>
@@ -997,7 +997,7 @@ export const BazarAddEditModal: React.FC<BazarAddEditModalProps> = ({
                 <button
                   type="button"
                   onClick={handleManageSubmit}
-                  className="w-full min-h-[38px] rounded-lg bg-teal-700 text-white text-xs font-semibold"
+                  className="w-full min-h-[38px] rounded-lg bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-white text-xs font-bold"
                 >
                   {isEn ? 'Save' : 'সেভ করুন'}
                 </button>
@@ -1025,7 +1025,7 @@ export const BazarAddEditModal: React.FC<BazarAddEditModalProps> = ({
                         unit: 'pcs',
                       })
                     }
-                    className="text-teal-700 dark:text-teal-400 hover:underline"
+                    className="text-[#E2136E] dark:text-[#FF4D94] hover:underline font-bold"
                   >
                     + {isEn ? 'New' : 'নতুন'}
                   </button>
@@ -1055,12 +1055,12 @@ export const BazarAddEditModal: React.FC<BazarAddEditModalProps> = ({
                 value={l1Filter}
                 onChange={(e) => setL1Filter(e.target.value)}
                 placeholder={isEn ? 'Filter...' : 'ফিল্টার...'}
-                className="w-full min-h-[34px] px-2.5 rounded-t-xl bg-slate-50 dark:bg-[#0B0F14] border border-b-0 border-slate-300 dark:border-slate-700 text-xs"
+                className="w-full min-h-[34px] px-2.5 rounded-t-xl bg-[#F6F6F8] dark:bg-[#121018] border border-b-0 border-[#ECECF1] dark:border-[#2A2536] text-xs"
               />
               <select
                 value={l1Id}
                 onChange={(e) => handleSelectL1(e.target.value)}
-                className="w-full min-h-[42px] px-2.5 rounded-b-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+                className="w-full min-h-[42px] px-2.5 rounded-b-xl bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-slate-900 dark:text-slate-100"
               >
                 {l1List.map((c: BazarCatalogLevel1) => (
                   <option key={c.id} value={c.id}>
@@ -1086,7 +1086,7 @@ export const BazarAddEditModal: React.FC<BazarAddEditModalProps> = ({
                         unit: 'pcs',
                       })
                     }
-                    className="text-teal-700 dark:text-teal-400 hover:underline"
+                    className="text-[#E2136E] dark:text-[#FF4D94] hover:underline font-bold"
                   >
                     + {isEn ? 'New' : 'নতুন'}
                   </button>
@@ -1126,12 +1126,12 @@ export const BazarAddEditModal: React.FC<BazarAddEditModalProps> = ({
                 value={l2Filter}
                 onChange={(e) => setL2Filter(e.target.value)}
                 placeholder={isEn ? 'Filter...' : 'ফিল্টার...'}
-                className="w-full min-h-[34px] px-2.5 rounded-t-xl bg-slate-50 dark:bg-[#0B0F14] border border-b-0 border-slate-300 dark:border-slate-700 text-xs"
+                className="w-full min-h-[34px] px-2.5 rounded-t-xl bg-[#F6F6F8] dark:bg-[#121018] border border-b-0 border-[#ECECF1] dark:border-[#2A2536] text-xs"
               />
               <select
                 value={l2Id}
                 onChange={(e) => handleSelectL2(e.target.value)}
-                className="w-full min-h-[42px] px-2.5 rounded-b-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+                className="w-full min-h-[42px] px-2.5 rounded-b-xl bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-slate-900 dark:text-slate-100"
               >
                 {l2List.length === 0 && (
                   <option value="">{isEn ? 'No sub-category' : 'সাব-ক্যাটাগরি নেই'}</option>
@@ -1161,7 +1161,7 @@ export const BazarAddEditModal: React.FC<BazarAddEditModalProps> = ({
                       unit: l1Id === 'services' ? 'service' : 'kg',
                     })
                   }
-                  className="text-teal-700 dark:text-teal-400 hover:underline"
+                  className="text-[#E2136E] dark:text-[#FF4D94] hover:underline font-bold"
                 >
                   + {isEn ? 'Add to catalog' : 'নতুন আইটেম'}
                 </button>
@@ -1205,7 +1205,7 @@ export const BazarAddEditModal: React.FC<BazarAddEditModalProps> = ({
               value={l3Filter}
               onChange={(e) => setL3Filter(e.target.value)}
               placeholder={isEn ? 'Filter items in sub-category...' : 'এই সাব-ক্যাটাগরির ভেতর খুঁজুন...'}
-              className="w-full min-h-[34px] px-2.5 rounded-t-xl bg-slate-50 dark:bg-[#0B0F14] border border-b-0 border-slate-300 dark:border-slate-700 text-xs"
+              className="w-full min-h-[34px] px-2.5 rounded-t-xl bg-[#F6F6F8] dark:bg-[#121018] border border-b-0 border-[#ECECF1] dark:border-[#2A2536] text-xs"
             />
             <select
               value={l3Id}
@@ -1218,7 +1218,7 @@ export const BazarAddEditModal: React.FC<BazarAddEditModalProps> = ({
                 const found = catalog.l3Map.get(val);
                 if (found) applyL3Selection(found);
               }}
-              className="w-full min-h-[42px] px-2.5 rounded-b-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+              className="w-full min-h-[42px] px-2.5 rounded-b-xl bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-slate-900 dark:text-slate-100"
             >
               <option value="">
                 {isEn ? '— Custom item name below —' : '— অথবা নিচে কাস্টম নাম লিখুন —'}
@@ -1236,7 +1236,7 @@ export const BazarAddEditModal: React.FC<BazarAddEditModalProps> = ({
                 value={customName}
                 onChange={(e) => setCustomName(e.target.value)}
                 placeholder={isEn ? 'Enter custom item name' : 'কাস্টম আইটেমের নাম লিখুন'}
-                className="w-full min-h-[42px] px-3 mt-1.5 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+                className="w-full min-h-[42px] px-3 mt-1.5 rounded-xl bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-slate-900 dark:text-slate-100"
               />
             )}
           </div>
@@ -1251,7 +1251,7 @@ export const BazarAddEditModal: React.FC<BazarAddEditModalProps> = ({
               value={varietyNote}
               onChange={(e) => setVarietyNote(e.target.value)}
               placeholder={isEn ? 'e.g. Old rice, large size' : 'যেমন: মিনিকেট – পুরান চাল / বড় সাইজ'}
-              className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+              className="w-full min-h-[42px] px-3 rounded-xl bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-slate-900 dark:text-slate-100"
             />
           </div>
 
@@ -1266,7 +1266,7 @@ export const BazarAddEditModal: React.FC<BazarAddEditModalProps> = ({
                 inputMode="decimal"
                 value={qtyStr}
                 onChange={(e) => setQtyStr(e.target.value)}
-                className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100 tabular-nums"
+                className="w-full min-h-[44px] px-3 rounded-xl bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-slate-900 dark:text-slate-100 tabular-nums"
               />
             </div>
 
@@ -1277,7 +1277,7 @@ export const BazarAddEditModal: React.FC<BazarAddEditModalProps> = ({
               <select
                 value={unit}
                 onChange={(e) => setUnit(e.target.value as BazarUnit)}
-                className="w-full min-h-[44px] px-2.5 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+                className="w-full min-h-[44px] px-2.5 rounded-xl bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-slate-900 dark:text-slate-100"
               >
                 {BAZAR_UNITS.map((u) => (
                   <option key={u.id} value={u.id}>
@@ -1297,7 +1297,7 @@ export const BazarAddEditModal: React.FC<BazarAddEditModalProps> = ({
                 value={estPriceStr}
                 onChange={(e) => setEstPriceStr(e.target.value)}
                 placeholder="০"
-                className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100 tabular-nums"
+                className="w-full min-h-[44px] px-3 rounded-xl bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-slate-900 dark:text-slate-100 tabular-nums"
               />
             </div>
           </div>
@@ -1313,7 +1313,7 @@ export const BazarAddEditModal: React.FC<BazarAddEditModalProps> = ({
                 value={shopName}
                 onChange={(e) => setShopName(e.target.value)}
                 placeholder={isEn ? 'e.g. Rahim Store, Fish Market...' : 'যেমন: রহিম স্টোর, সবজি বাজার, মাছের দোকান...'}
-                className="w-full min-h-[42px] pl-9 pr-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-base sm:text-sm text-slate-900 dark:text-slate-100"
+                className="w-full min-h-[42px] pl-9 pr-3 rounded-xl bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-base sm:text-sm text-slate-900 dark:text-slate-100"
               />
             </div>
             {rememberedShops.length > 0 && (
@@ -1331,7 +1331,7 @@ export const BazarAddEditModal: React.FC<BazarAddEditModalProps> = ({
                       key={s}
                       type="button"
                       onClick={() => setShopName(s)}
-                      className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-teal-700/10 text-[11px] font-medium text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700"
+                      className="px-2.5 py-1 rounded-xl bg-[#F6F6F8] dark:bg-[#121018] hover:bg-[#FDE7F1] dark:hover:bg-[#E2136E]/15 text-[11px] font-medium text-[#1F2430] dark:text-[#F1EEF5] border border-[#ECECF1] dark:border-[#2A2536]"
                     >
                       {s}
                     </button>
@@ -1341,7 +1341,7 @@ export const BazarAddEditModal: React.FC<BazarAddEditModalProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+            <label className="block text-xs font-medium text-[#7A8190] dark:text-slate-300 mb-1">
               {isEn ? 'Extra Note (optional)' : 'মন্তব্য (ঐচ্ছিক)'}
             </label>
             <input
@@ -1349,23 +1349,23 @@ export const BazarAddEditModal: React.FC<BazarAddEditModalProps> = ({
               value={note}
               onChange={(e) => setNote(e.target.value)}
               placeholder={isEn ? 'Brand, special note...' : 'ব্র্যান্ড বা বাড়তি নোট...'}
-              className="w-full min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-base sm:text-sm text-slate-900 dark:text-slate-100"
+              className="w-full min-h-[44px] px-3 rounded-[14px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-base sm:text-sm text-[#1F2430] dark:text-[#F1EEF5]"
             />
           </div>
 
-          {error && <p className="text-xs text-red-600 dark:text-red-400">{error}</p>}
+          {error && <p className="text-xs text-[#E8590C] dark:text-[#FB923C]">{error}</p>}
 
           <div className="flex gap-2.5 pt-1">
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 min-h-[46px] rounded-xl border border-slate-300 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-300"
+              className="flex-1 wallet-btn-secondary"
             >
               {isEn ? 'Cancel' : 'বাতিল'}
             </button>
             <button
               type="submit"
-              className="flex-1 min-h-[46px] rounded-xl bg-teal-700 hover:bg-teal-800 text-sm font-semibold text-white"
+              className="flex-[1.4] wallet-btn-primary"
             >
               {initialItem
                 ? isEn

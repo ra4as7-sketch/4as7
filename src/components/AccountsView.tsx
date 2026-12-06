@@ -137,11 +137,11 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
   const accountIcon = (acc: CashAccountId) => {
     switch (acc) {
       case 'bkash':
-        return <Smartphone className="w-4 h-4 text-pink-600 dark:text-pink-400 shrink-0" />;
+        return <Smartphone className="w-4 h-4 text-[#E2136E] dark:text-[#FF4D94] shrink-0" />;
       case 'bank':
-        return <Landmark className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />;
+        return <Landmark className="w-4 h-4 text-[#7C5CFC] dark:text-[#A78BFA] shrink-0" />;
       case 'cash':
-        return <Wallet className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0" />;
+        return <Wallet className="w-4 h-4 text-[#1FA971] dark:text-[#34D399] shrink-0" />;
     }
   };
 
@@ -263,9 +263,11 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Wallet className="w-5 h-5 text-teal-700 dark:text-teal-400" />
-          <h1 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+        <div className="flex items-center gap-2.5">
+          <div className="w-9 h-9 rounded-full bg-[#FDE7F1] dark:bg-[#FF4D94]/15 flex items-center justify-center shrink-0">
+            <Wallet className="w-4 h-4 text-[#E2136E] dark:text-[#FF4D94]" />
+          </div>
+          <h1 className="text-lg font-bold text-[#1F2430] dark:text-[#F1EEF5]">
             {isEn ? 'Accounts & Balance' : 'ব্যালেন্স ও অ্যাকাউন্ট'}
           </h1>
         </div>
@@ -273,25 +275,25 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
         <button
           type="button"
           onClick={() => setHistoryModalState({ open: true, account: 'all' })}
-          className="min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131A22] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5"
+          className="min-h-[40px] px-3 rounded-[12px] wallet-btn-secondary text-xs font-semibold flex items-center gap-1.5"
         >
-          <History className="w-3.5 h-3.5" />
+          <History className="w-3.5 h-3.5 text-[#E2136E] dark:text-[#FF4D94]" />
           <span>{isEn ? 'Full History' : 'সম্পূর্ণ ইতিহাস'}</span>
         </button>
       </div>
 
       {/* Primary Total & Cash Accounts Card */}
-      <section className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-5 space-y-4">
+      <section className="wallet-card p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            <p className="text-xs font-medium text-[#7A8190] dark:text-slate-400">
               {isEn ? 'Total Available Balance (Excl. Loan)' : 'মোট ব্যালেন্স (বিকাশ, ব্যাংক ও নগদ)'}
             </p>
             <p
               className={`mt-1 text-3xl font-bold tabular-nums ${
                 totalAccountBalance < 0
-                  ? 'text-red-600 dark:text-red-400'
-                  : 'text-slate-900 dark:text-slate-100'
+                  ? 'text-[#E8590C] dark:text-[#FB923C]'
+                  : 'text-[#1F2430] dark:text-[#F1EEF5]'
               }`}
             >
               {formatTaka(totalAccountBalance, { lang })}
@@ -302,7 +304,7 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
             <button
               type="button"
               onClick={openTransferModal}
-              className="min-h-[40px] px-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-xs font-semibold text-white flex items-center gap-1.5"
+              className="min-h-[40px] px-3.5 rounded-[12px] wallet-btn-primary text-xs font-bold flex items-center gap-1.5"
             >
               <ArrowLeftRight className="w-3.5 h-3.5" />
               <span>{isEn ? 'Transfer' : 'ট্রান্সফার'}</span>
@@ -310,14 +312,14 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
             <button
               type="button"
               onClick={openOpeningEditor}
-              className="min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F14] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="min-h-[40px] px-3 rounded-[12px] wallet-btn-secondary text-xs font-semibold"
             >
               {isEn ? 'Opening Balance' : 'শুরুর ব্যালেন্স'}
             </button>
             <button
               type="button"
               onClick={openIncomeEditor}
-              className="min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F14] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="min-h-[40px] px-3 rounded-[12px] bg-[#E6F8F0] dark:bg-[#1FA971]/15 border border-[#1FA971]/25 text-xs font-semibold text-[#1FA971] dark:text-[#34D399] hover:bg-[#1FA971]/20 transition-colors"
             >
               {isEn ? '+ Add Income' : '+ আয় যোগ'}
             </button>
@@ -333,29 +335,29 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
                 key={acc}
                 type="button"
                 onClick={() => setHistoryModalState({ open: true, account: acc })}
-                className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 text-left hover:border-teal-600/50 dark:hover:border-teal-500/50 transition-colors space-y-1.5"
+                className="p-3.5 rounded-[14px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-left hover:border-[#E2136E]/50 dark:hover:border-[#FF4D94]/50 transition-colors space-y-1.5"
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     {accountIcon(acc)}
-                    <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    <span className="text-xs font-semibold text-[#1F2430] dark:text-[#F1EEF5]">
                       {getAccountLabel(acc, lang)}
                     </span>
                   </div>
-                  <span className="text-[11px] text-teal-700 dark:text-teal-400 font-semibold">
+                  <span className="text-[11px] text-[#E2136E] dark:text-[#FF4D94] font-semibold">
                     {isEn ? 'History →' : 'ইতিহাস →'}
                   </span>
                 </div>
                 <p
                   className={`text-xl font-bold tabular-nums ${
                     bal < 0
-                      ? 'text-red-600 dark:text-red-400'
-                      : 'text-slate-900 dark:text-slate-100'
+                      ? 'text-[#E8590C] dark:text-[#FB923C]'
+                      : 'text-[#1F2430] dark:text-[#F1EEF5]'
                   }`}
                 >
                   {formatTaka(bal, { lang })}
                 </p>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                <p className="text-[11px] text-[#7A8190] dark:text-slate-400 tabular-nums">
                   {isEn ? 'Opening: ' : 'শুরুর ব্যালেন্স: '}
                   {formatTaka(opening, { lang })}
                 </p>
@@ -366,14 +368,14 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
       </section>
 
       {/* Loan Liability Card */}
-      <section className="rounded-2xl bg-red-500/8 dark:bg-red-950/30 border border-red-500/25 dark:border-red-500/30 p-4 space-y-3">
+      <section className="rounded-[18px] bg-[#7C5CFC]/8 dark:bg-[#7C5CFC]/15 border border-[#7C5CFC]/25 p-4 space-y-3">
         <div className="flex items-start justify-between gap-2">
           <div>
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-red-700 dark:text-red-300">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[#7C5CFC] dark:text-[#A78BFA]">
               <CreditCard className="w-4 h-4 shrink-0" />
               <span>{isEn ? 'Total Loan Liability' : 'মোট ঋণ (দায়)'}</span>
             </div>
-            <p className="mt-1 text-2xl font-bold text-red-600 dark:text-red-400 tabular-nums">
+            <p className="mt-1 text-2xl font-bold text-[#E8590C] dark:text-[#FB923C] tabular-nums">
               {formatTaka(totalCombinedLoanOutstanding, { lang })}
             </p>
           </div>
@@ -382,7 +384,7 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
               <button
                 type="button"
                 onClick={() => setLoansModalState({ open: true, mode: 'repay' })}
-                className="min-h-[36px] px-2.5 rounded-lg bg-white dark:bg-[#0B0F14] border border-red-500/30 text-xs font-semibold text-red-700 dark:text-red-300"
+                className="min-h-[36px] px-2.5 rounded-[10px] bg-white dark:bg-[#1C1923] border border-[#7C5CFC]/30 text-xs font-semibold text-[#7C5CFC] dark:text-[#A78BFA]"
               >
                 {isEn ? 'Repay' : 'পরিশোধ'}
               </button>
@@ -390,29 +392,31 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
             <button
               type="button"
               onClick={() => setLoansModalState({ open: true, mode: 'add_loan' })}
-              className="min-h-[36px] px-2.5 rounded-lg bg-red-600 hover:bg-red-700 text-xs font-semibold text-white"
+              className="min-h-[36px] px-2.5 rounded-[10px] bg-[#7C5CFC] hover:bg-[#6A48F0] text-xs font-semibold text-white transition-colors"
             >
               {isEn ? '+ Loan' : '+ ঋণ'}
             </button>
             <button
               type="button"
               onClick={() => setLoansModalState({ open: true, mode: 'list' })}
-              className="min-h-[36px] px-2.5 rounded-lg text-xs font-semibold text-red-700 dark:text-red-300 hover:bg-red-500/10"
+              className="min-h-[36px] px-2.5 rounded-[10px] text-xs font-semibold text-[#7C5CFC] dark:text-[#A78BFA] hover:bg-[#7C5CFC]/10"
             >
               {isEn ? 'Details' : 'বিস্তারিত'}
             </button>
           </div>
         </div>
         {unsettledLoanDebts > 0 && (
-          <div className="rounded-xl bg-white/75 dark:bg-[#0B0F14]/75 px-3 py-2 flex items-center justify-between gap-2 text-xs">
-            <span className="text-red-800 dark:text-red-200 font-medium">
+          <div className="rounded-[12px] bg-white/80 dark:bg-[#1C1923]/80 px-3 py-2 flex items-center justify-between gap-2 text-xs">
+            <span className="text-[#1F2430] dark:text-[#F1EEF5] font-medium">
               {isEn ? 'Unsettled friend expense loans' : 'বন্ধুদের বাকি ঋণ'}:{' '}
-              <strong className="tabular-nums">{formatTaka(unsettledLoanDebts, { lang })}</strong>
+              <strong className="tabular-nums text-[#E8590C] dark:text-[#FB923C]">
+                {formatTaka(unsettledLoanDebts, { lang })}
+              </strong>
             </span>
             <button
               type="button"
               onClick={() => onNavigateTab('debts')}
-              className="font-bold text-red-700 dark:text-red-300 hover:underline whitespace-nowrap"
+              className="font-bold text-[#E2136E] dark:text-[#FF4D94] hover:underline whitespace-nowrap"
             >
               {isEn ? 'Settle →' : 'সেটেল →'}
             </button>
@@ -422,46 +426,46 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
 
       {/* Recent Transfers & Recent Income */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
-        <section className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+        <section className="wallet-card p-4 space-y-3">
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+            <h2 className="text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5]">
               {isEn ? 'Account Transfers' : 'অ্যাকাউন্ট ট্রান্সফার'}
             </h2>
             <button
               type="button"
               onClick={openTransferModal}
-              className="min-h-[36px] px-2 text-xs font-semibold text-teal-700 dark:text-teal-400 hover:underline"
+              className="min-h-[36px] px-2 text-xs font-semibold text-[#E2136E] dark:text-[#FF4D94] hover:underline"
             >
               {isEn ? '+ Transfer' : '+ ট্রান্সফার'}
             </button>
           </div>
 
           {recentTransfers.length === 0 ? (
-            <p className="text-xs text-slate-500 dark:text-slate-400 py-4 text-center">
+            <p className="text-xs text-[#7A8190] dark:text-slate-400 py-4 text-center">
               {isEn ? 'No account transfers recorded yet.' : 'এখনো কোনো ট্রান্সফার করা হয়নি।'}
             </p>
           ) : (
-            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+            <div className="divide-y divide-[#ECECF1] dark:divide-[#2A2536]">
               {recentTransfers.map((tr) => (
                 <div key={tr.id} className="py-2.5 flex items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                    <p className="text-sm font-semibold text-[#1F2430] dark:text-[#F1EEF5] truncate">
                       {getAccountLabel(tr.fromAccount, lang)} → {getAccountLabel(tr.toAccount, lang)}
                     </p>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                    <p className="text-xs text-[#7A8190] dark:text-slate-400 truncate">
                       {formatBengaliDate(tr.date, true, lang)}
                       {tr.note ? ` · ${tr.note}` : ''}
                     </p>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="text-sm font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                    <span className="text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5] tabular-nums">
                       {formatTaka(tr.amount, { lang })}
                     </span>
                     <button
                       type="button"
                       onClick={() => onDeleteTransfer(tr.id)}
                       aria-label={isEn ? 'Delete transfer' : 'ট্রান্সফার মুছুন'}
-                      className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40"
+                      className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-[#7A8190] hover:text-[#E8590C] hover:bg-[#E8590C]/10"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -472,49 +476,49 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
           )}
         </section>
 
-        <section className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+        <section className="wallet-card p-4 space-y-3">
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+            <h2 className="text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5]">
               {isEn ? 'Recent Pocket Money & Income' : 'সাম্প্রতিক হাতখরচ ও আয়'}
             </h2>
             <button
               type="button"
               onClick={openIncomeEditor}
-              className="min-h-[36px] px-2 text-xs font-semibold text-teal-700 dark:text-teal-400 hover:underline"
+              className="min-h-[36px] px-2 text-xs font-semibold text-[#1FA971] dark:text-[#34D399] hover:underline"
             >
               {isEn ? '+ Add' : '+ যোগ করুন'}
             </button>
           </div>
 
           {recentIncomes.length === 0 ? (
-            <p className="text-xs text-slate-500 dark:text-slate-400 py-4 text-center">
+            <p className="text-xs text-[#7A8190] dark:text-slate-400 py-4 text-center">
               {isEn ? 'No income added yet.' : 'এখনো কোনো অতিরিক্ত আয় যোগ করা হয়নি।'}
             </p>
           ) : (
-            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+            <div className="divide-y divide-[#ECECF1] dark:divide-[#2A2536]">
               {recentIncomes.map((inc) => {
                 const sourceLabel = inc.source ? getIncomeSourceLabel(inc.source, lang) : null;
                 return (
                   <div key={inc.id} className="py-2.5 flex items-center justify-between gap-3">
                     <div className="min-w-0">
-                      <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                      <p className="text-sm font-semibold text-[#1F2430] dark:text-[#F1EEF5] truncate">
                         {inc.note}
                       </p>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                      <p className="text-xs text-[#7A8190] dark:text-slate-400 truncate">
                         {sourceLabel ? `${sourceLabel} · ` : ''}
                         {getAccountLabel(inc.account || 'cash', lang)} ·{' '}
                         {formatBengaliDate(inc.date, true, lang)}
                       </p>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
-                      <span className="text-sm font-bold text-teal-700 dark:text-teal-400 tabular-nums">
+                      <span className="text-sm font-bold text-[#1FA971] dark:text-[#34D399] tabular-nums">
                         +{formatTaka(inc.amount, { lang })}
                       </span>
                       <button
                         type="button"
                         onClick={() => onDeleteIncome(inc.id)}
                         aria-label={isEn ? 'Delete income' : 'আয় মুছুন'}
-                        className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40"
+                        className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-[#7A8190] hover:text-[#E8590C] hover:bg-[#E8590C]/10"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -535,16 +539,16 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
           aria-modal="true"
           aria-label={isEn ? 'Set Opening Balances' : 'শুরুর ব্যালেন্স সেট করুন'}
         >
-          <div className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#131A22] border-t sm:border border-slate-200 dark:border-slate-800 p-5 shadow-2xl">
-            <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-3 sm:hidden" />
+          <div className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl animate-wallet-in">
+            <div className="w-10 h-1.5 bg-[#ECECF1] dark:bg-[#2A2536] rounded-full mx-auto mb-3 sm:hidden" />
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+              <h3 className="text-lg font-bold text-[#1F2430] dark:text-[#F1EEF5]">
                 {isEn ? 'Account Opening Balances' : 'প্রতিটি অ্যাকাউন্টের শুরুর ব্যালেন্স'}
               </h3>
               <button
                 type="button"
                 onClick={() => setShowOpeningModal(false)}
-                className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-full text-[#7A8190] hover:bg-[#F6F6F8] dark:hover:bg-[#2A2536] transition-colors"
                 aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
               >
                 <X className="w-5 h-5" />
@@ -554,7 +558,7 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
             <form onSubmit={handleSaveOpening} className="space-y-3.5">
               {CASH_ACCOUNTS.map((acc) => (
                 <div key={acc}>
-                  <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="flex items-center gap-2 text-xs font-semibold text-[#1F2430] dark:text-[#F1EEF5] mb-1">
                     <span className={`w-2 h-2 rounded-full ${ACCOUNT_DOT_BG[acc]}`} />
                     <span>{getAccountLabel(acc, lang)} (৳)</span>
                   </label>
@@ -567,24 +571,24 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
                       setOpeningInputs((prev) => ({ ...prev, [acc]: e.target.value }));
                       setOpeningError('');
                     }}
-                    className="w-full min-h-[46px] px-3.5 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-lg font-bold text-slate-900 dark:text-slate-100 tabular-nums focus:outline-none focus:ring-2 focus:ring-teal-600"
+                    className="w-full min-h-[46px] px-3.5 rounded-[14px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-lg font-bold text-[#1F2430] dark:text-[#F1EEF5] tabular-nums focus:outline-none focus:ring-2 focus:ring-[#E2136E]"
                   />
                 </div>
               ))}
               {openingError && (
-                <p className="text-xs font-medium text-red-600 dark:text-red-400">{openingError}</p>
+                <p className="text-xs font-medium text-[#E8590C] dark:text-[#FB923C]">{openingError}</p>
               )}
               <div className="flex gap-2.5 pt-2">
                 <button
                   type="button"
                   onClick={() => setShowOpeningModal(false)}
-                  className="flex-1 min-h-[46px] rounded-xl border border-slate-300 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-300"
+                  className="flex-1 min-h-[48px] wallet-btn-secondary text-sm"
                 >
                   {isEn ? 'Cancel' : 'বাতিল'}
                 </button>
                 <button
                   type="submit"
-                  className="flex-[2] min-h-[46px] rounded-xl bg-teal-700 hover:bg-teal-800 text-sm font-semibold text-white"
+                  className="flex-[2] min-h-[48px] wallet-btn-primary text-sm"
                 >
                   {isEn ? 'Save Balances' : 'ব্যালেন্স সংরক্ষণ করুন'}
                 </button>
@@ -602,16 +606,16 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
           aria-modal="true"
           aria-label={isEn ? 'Transfer Between Accounts' : 'অ্যাকাউন্ট ট্রান্সফার'}
         >
-          <div className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#131A22] border-t sm:border border-slate-200 dark:border-slate-800 p-5 shadow-2xl">
-            <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-3 sm:hidden" />
+          <div className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl animate-wallet-in">
+            <div className="w-10 h-1.5 bg-[#ECECF1] dark:bg-[#2A2536] rounded-full mx-auto mb-3 sm:hidden" />
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+              <h3 className="text-lg font-bold text-[#1F2430] dark:text-[#F1EEF5]">
                 {isEn ? 'Transfer Between Accounts' : 'অ্যাকাউন্টে টাকা ট্রান্সফার'}
               </h3>
               <button
                 type="button"
                 onClick={() => setShowTransferModal(false)}
-                className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-full text-[#7A8190] hover:bg-[#F6F6F8] dark:hover:bg-[#2A2536] transition-colors"
                 aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
               >
                 <X className="w-5 h-5" />
@@ -647,7 +651,7 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
                 label={isEn ? 'To Account' : 'কোন অ্যাকাউন্টে'}
               />
               <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                <label className="block text-xs font-medium text-[#7A8190] dark:text-slate-400 mb-1">
                   {isEn ? 'Transfer Amount (৳)' : 'ট্রান্সফারের পরিমাণ (৳)'}
                 </label>
                 <input
@@ -660,12 +664,12 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
                     setTransferAmount(e.target.value);
                     setTransferError('');
                   }}
-                  className="w-full min-h-[48px] px-3.5 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-xl font-bold text-slate-900 dark:text-slate-100 tabular-nums focus:outline-none focus:ring-2 focus:ring-teal-600"
+                  className="w-full min-h-[48px] px-3.5 rounded-[14px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-xl font-bold text-[#1F2430] dark:text-[#F1EEF5] tabular-nums focus:outline-none focus:ring-2 focus:ring-[#E2136E]"
                 />
               </div>
               {transferExceedsSource && (
-                <div className="rounded-xl bg-amber-500/12 border border-amber-600/30 px-3 py-2 flex items-start gap-2 text-xs text-amber-800 dark:text-amber-200">
-                  <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                <div className="rounded-[14px] bg-[#F5A524]/15 border border-[#F5A524]/30 px-3 py-2 flex items-start gap-2 text-xs text-amber-800 dark:text-amber-200">
+                  <AlertTriangle className="w-4 h-4 text-[#F5A524] shrink-0 mt-0.5" />
                   <span>
                     {isEn
                       ? `Warning: ${getAccountLabel(transferFrom, lang)} only has ${formatTaka(balances[transferFrom], { lang })}.`
@@ -675,18 +679,18 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
               )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  <label className="block text-xs font-medium text-[#7A8190] dark:text-slate-400 mb-1">
                     {isEn ? 'Date' : 'তারিখ'}
                   </label>
                   <input
                     type="date"
                     value={transferDate}
                     onChange={(e) => setTransferDate(e.target.value)}
-                    className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+                    className="w-full min-h-[44px] px-3 rounded-[14px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-[#1F2430] dark:text-[#F1EEF5] focus:outline-none focus:ring-2 focus:ring-[#E2136E]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  <label className="block text-xs font-medium text-[#7A8190] dark:text-slate-400 mb-1">
                     {isEn ? 'Note (optional)' : 'নোট (ঐচ্ছিক)'}
                   </label>
                   <input
@@ -694,24 +698,24 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
                     placeholder={isEn ? 'e.g. Cash out' : 'যেমন: ক্যাশ আউট'}
                     value={transferNote}
                     onChange={(e) => setTransferNote(e.target.value)}
-                    className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+                    className="w-full min-h-[44px] px-3 rounded-[14px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-[#1F2430] dark:text-[#F1EEF5] focus:outline-none focus:ring-2 focus:ring-[#E2136E]"
                   />
                 </div>
               </div>
               {transferError && (
-                <p className="text-xs font-medium text-red-600 dark:text-red-400">{transferError}</p>
+                <p className="text-xs font-medium text-[#E8590C] dark:text-[#FB923C]">{transferError}</p>
               )}
               <div className="flex gap-2.5 pt-1">
                 <button
                   type="button"
                   onClick={() => setShowTransferModal(false)}
-                  className="flex-1 min-h-[46px] rounded-xl border border-slate-300 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-300"
+                  className="flex-1 min-h-[48px] wallet-btn-secondary text-sm"
                 >
                   {isEn ? 'Cancel' : 'বাতিল'}
                 </button>
                 <button
                   type="submit"
-                  className="flex-[2] min-h-[46px] rounded-xl bg-teal-700 hover:bg-teal-800 text-sm font-semibold text-white"
+                  className="flex-[2] min-h-[48px] wallet-btn-primary text-sm"
                 >
                   {isEn ? 'Transfer' : 'ট্রান্সফার করুন'}
                 </button>
@@ -729,16 +733,16 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
           aria-modal="true"
           aria-label={isEn ? 'Add Pocket Money / Income' : 'হাতখরচ বা আয় যোগ করুন'}
         >
-          <div className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#131A22] border-t sm:border border-slate-200 dark:border-slate-800 p-5 shadow-2xl">
-            <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-3 sm:hidden" />
+          <div className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl animate-wallet-in">
+            <div className="w-10 h-1.5 bg-[#ECECF1] dark:bg-[#2A2536] rounded-full mx-auto mb-3 sm:hidden" />
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+              <h3 className="text-lg font-bold text-[#1F2430] dark:text-[#F1EEF5]">
                 {isEn ? 'Add Pocket Money / Income' : 'হাতখরচ / অতিরিক্ত আয় যোগ'}
               </h3>
               <button
                 type="button"
                 onClick={() => setShowIncomeModal(false)}
-                className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-full text-[#7A8190] hover:bg-[#F6F6F8] dark:hover:bg-[#2A2536] transition-colors"
                 aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
               >
                 <X className="w-5 h-5" />
@@ -746,7 +750,7 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
             </div>
             <form onSubmit={handleSaveIncome} className="space-y-4">
               <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                <label className="block text-xs font-medium text-[#7A8190] dark:text-slate-400 mb-1">
                   {isEn ? 'Amount (৳)' : 'টাকার পরিমাণ (৳)'}
                 </label>
                 <input
@@ -759,7 +763,7 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
                     setIncomeAmount(e.target.value);
                     setIncomeError('');
                   }}
-                  className="w-full min-h-[48px] px-3.5 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-xl font-bold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600 tabular-nums"
+                  className="w-full min-h-[48px] px-3.5 rounded-[14px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-xl font-bold text-[#1F2430] dark:text-[#F1EEF5] focus:outline-none focus:ring-2 focus:ring-[#E2136E] tabular-nums"
                 />
               </div>
               <AccountSelector
@@ -773,7 +777,7 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
                 label={isEn ? 'Add To Account' : 'কোন অ্যাকাউন্টে যোগ হবে'}
               />
               <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+                <label className="block text-xs font-medium text-[#7A8190] dark:text-slate-400 mb-1.5">
                   {isEn ? 'Income Source' : 'আয়ের উৎস'}
                 </label>
                 <div className="flex flex-wrap gap-1.5">
@@ -784,10 +788,10 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
                         key={src.id}
                         type="button"
                         onClick={() => setIncomeSource(src.id)}
-                        className={`min-h-[36px] px-3 rounded-xl text-xs font-semibold border transition-colors ${
+                        className={`min-h-[36px] px-3 rounded-[12px] text-xs font-semibold border transition-colors ${
                           selected
-                            ? 'bg-teal-700 text-white border-teal-700'
-                            : 'bg-slate-50 dark:bg-[#0B0F14] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800'
+                            ? 'bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-white border-transparent shadow-sm'
+                            : 'bg-[#F6F6F8] dark:bg-[#121018] text-[#1F2430] dark:text-[#F1EEF5] border-[#ECECF1] dark:border-[#2A2536]'
                         }`}
                       >
                         {isEn ? src.nameEn : src.nameBn}
@@ -797,10 +801,10 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setIncomeSource('__custom__')}
-                    className={`min-h-[36px] px-3 rounded-xl text-xs font-semibold border transition-colors ${
+                    className={`min-h-[36px] px-3 rounded-[12px] text-xs font-semibold border transition-colors ${
                       incomeSource === '__custom__'
-                        ? 'bg-teal-700 text-white border-teal-700'
-                        : 'bg-slate-50 dark:bg-[#0B0F14] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800'
+                        ? 'bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-white border-transparent shadow-sm'
+                        : 'bg-[#F6F6F8] dark:bg-[#121018] text-[#1F2430] dark:text-[#F1EEF5] border-[#ECECF1] dark:border-[#2A2536]'
                     }`}
                   >
                     {isEn ? 'Custom' : 'নিজস্ব'}
@@ -812,24 +816,24 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
                     placeholder={isEn ? 'Enter custom source name' : 'উৎসের নাম লিখুন'}
                     value={customIncomeSource}
                     onChange={(e) => setCustomIncomeSource(e.target.value)}
-                    className="mt-2 w-full min-h-[40px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+                    className="mt-2 w-full min-h-[42px] px-3 rounded-[14px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-[#1F2430] dark:text-[#F1EEF5] focus:outline-none focus:ring-2 focus:ring-[#E2136E]"
                   />
                 )}
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  <label className="block text-xs font-medium text-[#7A8190] dark:text-slate-400 mb-1">
                     {isEn ? 'Date' : 'তারিখ'}
                   </label>
                   <input
                     type="date"
                     value={incomeDate}
                     onChange={(e) => setIncomeDate(e.target.value)}
-                    className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+                    className="w-full min-h-[44px] px-3 rounded-[14px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-[#1F2430] dark:text-[#F1EEF5] focus:outline-none focus:ring-2 focus:ring-[#E2136E]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  <label className="block text-xs font-medium text-[#7A8190] dark:text-slate-400 mb-1">
                     {isEn ? 'Note' : 'বিবরণ / নোট'}
                   </label>
                   <input
@@ -837,24 +841,24 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
                     placeholder={isEn ? 'e.g. Tuition / Bonus' : 'যেমন: টিউশনি / বোনাস'}
                     value={incomeNote}
                     onChange={(e) => setIncomeNote(e.target.value)}
-                    className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+                    className="w-full min-h-[44px] px-3 rounded-[14px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-[#1F2430] dark:text-[#F1EEF5] focus:outline-none focus:ring-2 focus:ring-[#E2136E]"
                   />
                 </div>
               </div>
               {incomeError && (
-                <p className="text-xs font-medium text-red-600 dark:text-red-400">{incomeError}</p>
+                <p className="text-xs font-medium text-[#E8590C] dark:text-[#FB923C]">{incomeError}</p>
               )}
               <div className="flex gap-2.5 pt-1">
                 <button
                   type="button"
                   onClick={() => setShowIncomeModal(false)}
-                  className="flex-1 min-h-[46px] rounded-xl border border-slate-300 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-300"
+                  className="flex-1 min-h-[48px] wallet-btn-secondary text-sm"
                 >
                   {isEn ? 'Cancel' : 'বাতিল'}
                 </button>
                 <button
                   type="submit"
-                  className="flex-[2] min-h-[46px] rounded-xl bg-teal-700 hover:bg-teal-800 text-sm font-semibold text-white"
+                  className="flex-[2] min-h-[48px] rounded-[14px] bg-[#1FA971] hover:bg-[#18905F] text-sm font-bold text-white shadow-sm transition-colors"
                 >
                   {isEn ? 'Add to Account' : 'অ্যাকাউন্টে যোগ করুন'}
                 </button>

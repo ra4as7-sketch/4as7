@@ -92,17 +92,17 @@ export const ACCOUNT_LABELS: Record<AccountId, { bn: string; en: string }> = {
 };
 
 export const ACCOUNT_COLORS: Record<AccountId, string> = {
-  bkash: '#DB2777',
+  bkash: '#E2136E',
   bank: '#0284C7',
-  cash: '#0F766E',
-  loan: '#DC2626',
+  cash: '#1FA971',
+  loan: '#7C5CFC',
 };
 
 export const ACCOUNT_DOT_BG: Record<AccountId, string> = {
-  bkash: 'bg-pink-600',
-  bank: 'bg-sky-600',
-  cash: 'bg-teal-700',
-  loan: 'bg-red-600',
+  bkash: 'bg-[#E2136E]',
+  bank: 'bg-[#0284C7]',
+  cash: 'bg-[#1FA971]',
+  loan: 'bg-[#7C5CFC]',
 };
 
 export function getAccountLabel(account: AccountId, lang: Language = 'bn'): string {

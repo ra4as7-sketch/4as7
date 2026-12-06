@@ -65,7 +65,13 @@ export default defineConfig(() => {
           maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           navigateFallback: 'index.html',
-          navigateFallbackDenylist: [/\/report\.html($|\?|#)/, /report\.html/],
+          navigateFallbackDenylist: [
+            /\/api\//,
+            /\/report\.html($|\?|#)/,
+            /report\.html/,
+            /\/report-pdf\.html($|\?|#)/,
+            /report-pdf\.html/,
+          ],
         },
         devOptions: {
           enabled: true,
@@ -96,6 +102,7 @@ export default defineConfig(() => {
         input: {
           main: path.resolve(__dirname, 'index.html'),
           report: path.resolve(__dirname, 'report.html'),
+          reportPdf: path.resolve(__dirname, 'report-pdf.html'),
         },
       },
     },
