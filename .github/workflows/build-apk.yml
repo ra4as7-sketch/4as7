@@ -72,11 +72,14 @@ jobs:
         with:
           python-version: '3.x'
 
-      - name: Install Pillow
-        run: pip install pillow
-
-      - name: Generate Android launcher icons
-        run: python scripts/make_icons.py
+      - name: Generate Android launcher icons (when assets exist)
+        run: |
+          if [ -f "assets/icon-only.png" ] && [ -f "assets/icon-foreground.png" ]; then
+            pip install pillow
+            python scripts/make_icons.py
+          else
+            echo "Skipping custom icon replacement: upload assets/icon-only.png and assets/icon-foreground.png to enable it."
+          fi
 
       - name: Build Debug APK
         working-directory: android
