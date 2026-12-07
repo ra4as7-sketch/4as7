@@ -1,14 +1,17 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDownLeft,
   ArrowUpRight,
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Pencil,
   Plus,
   RotateCcw,
   Split,
+  Store,
   Trash2,
   UserPlus,
   X,
@@ -27,6 +30,7 @@ import {
   daysBetween,
   formatBengaliDate,
   formatDigits,
+  formatShortBengaliDate,
   formatTaka,
   getAccountLabel,
   getBazarExtraDebtSummary,
@@ -38,6 +42,17 @@ import {
   getTodayISO,
   parseNumericInput,
 } from '../utils/bengali';
+import {
+  getCreditKind,
+  getCreditRemaining,
+  getDueDateUrgency,
+  groupPartySettlementHistory,
+  SettlementReceiptSummary,
+} from '../utils/creditRecords';
+import {
+  isInDialogCloseCooldown,
+  useDialogBackAndCooldown,
+} from '../utils/dialogBackStack';
 import { AccountSelector } from './AccountSelector';
 import { CategoryPicker } from './CategoryPicker';
 import {
@@ -47,6 +62,24 @@ import {
   PendingSettledLoanConfirm,
   SettleLoanExpenseModal,
 } from './LoanExpenseModals';
+import { SmartSettleModal } from './SmartSettleModal';
+
+type DebtsDialogState =
+  | { kind: 'none' }
+  | { kind: 'detail_loan'; txId: string }
+  | { kind: 'settle'; txId: string }
+  | { kind: 'smart'; partyId: string }
+  | { kind: 'edit_loan'; txId: string }
+  | { kind: 'confirm_settled'; confirm: PendingSettledLoanConfirm }
+  | {
+      kind: 'batch_undo';
+      batch: { batchId: string; totalAmount: number; recordCount: number; date: string };
+    }
+  | { kind: 'add_friend' }
+  | { kind: 'tx' }
+  | { kind: 'split' }
+  | { kind: 'receive_bazar'; txId: string }
+  | { kind: 'writeoff_bazar'; txId: string };
 
 interface DebtsViewProps {
   data: HisabData;
@@ -60,16 +93,27 @@ interface DebtsViewProps {
   onSettleLoanDebt: (
     debtTxId: string,
     params: { amount: number; account: CashAccountId; date: string }
-  ) => void;
+  ) => SettlementReceiptSummary | null | void;
+  onSmartSettleBatch: (params: {
+    allocations: { debtTxId: string; amount: number }[];
+    account: CashAccountId;
+    date: string;
+  }) => SettlementReceiptSummary | null;
   onUndoDebtSettlement: (debtTxId: string, settlementId: string) => void;
+  onUndoSettlementBatch: (batchId: string) => void;
+  onUpdateSingleSettlement: (
+    debtTxId: string,
+    settlementId: string,
+    updates: { amount: number; account: CashAccountId; date: string }
+  ) => void;
   onReceiveBazarExtraDebt: (
     debtTxId: string,
     params: { amount: number; account: CashAccountId; date: string; note?: string }
-  ) => void;
+  ) => boolean | void;
   onWriteOffBazarExtraDebt: (
     debtTxId: string,
     params: { amount: number; date: string; note?: string }
-  ) => void;
+  ) => boolean | void;
   onUndoBazarDebtResolution: (debtTxId: string, resolutionId: string) => void;
   onSplitExpense: (params: {
     totalAmount: number;
@@ -96,7 +140,10 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
   onSaveDebtTransaction,
   onDeleteDebtTransaction,
   onSettleLoanDebt,
+  onSmartSettleBatch,
   onUndoDebtSettlement,
+  onUndoSettlementBatch,
+  onUpdateSingleSettlement,
   onReceiveBazarExtraDebt,
   onWriteOffBazarExtraDebt,
   onUndoBazarDebtResolution,
@@ -110,12 +157,12 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
   const balances = useMemo(() => computeAccountBalances(data), [data]);
 
   const [selectedFriendId, setSelectedFriendId] = useState<string | null>(null);
-  const [showAddFriend, setShowAddFriend] = useState(false);
+  const [activeDialog, setActiveDialog] = useState<DebtsDialogState>({ kind: 'none' });
+
   const [friendName, setFriendName] = useState('');
   const [friendError, setFriendError] = useState('');
 
-  // Regular transaction modal
-  const [showTxModal, setShowTxModal] = useState(false);
+  // Regular transaction modal form state
   const [editingTx, setEditingTx] = useState<DebtTransaction | null>(null);
   const [txFriendId, setTxFriendId] = useState('');
   const [txType, setTxType] = useState<DebtTransactionType>('gave');
@@ -125,14 +172,10 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
   const [txNote, setTxNote] = useState('');
   const [txError, setTxError] = useState('');
 
-  // Shared loan-funded expense modals (track by id so live updates reflect immediately)
-  const [detailLoanTxId, setDetailLoanTxId] = useState<string | null>(null);
-  const [settlingTxId, setSettlingTxId] = useState<string | null>(null);
-  const [editingLoanTxId, setEditingLoanTxId] = useState<string | null>(null);
-  const [pendingConfirm, setPendingConfirm] = useState<PendingSettledLoanConfirm | null>(null);
+  const [expandedSettledPartyIds, setExpandedSettledPartyIds] = useState<Record<string, boolean>>({});
+  const [expandedBatchIds, setExpandedBatchIds] = useState<Record<string, boolean>>({});
 
-  // Split modal
-  const [showSplitModal, setShowSplitModal] = useState(false);
+  // Split modal form state
   const [splitTotal, setSplitTotal] = useState('');
   const [splitPeopleStr, setSplitPeopleStr] = useState('2');
   const [splitFriendIds, setSplitFriendIds] = useState<string[]>([]);
@@ -147,16 +190,52 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
   const [copiedFriendId, setCopiedFriendId] = useState<string | null>(null);
 
   // Bazar Extra receivable resolution modals ("পেলাম" & "ছেড়ে দিলাম")
-  const [receiveModalTxId, setReceiveModalTxId] = useState<string | null>(null);
   const [receiveAmtStr, setReceiveAmtStr] = useState('');
   const [receiveAcc, setReceiveAcc] = useState<CashAccountId>(data.settings.lastUsedAccount || 'cash');
   const [receiveDate, setReceiveDate] = useState(today);
   const [receiveErr, setReceiveErr] = useState('');
 
-  const [writeOffModalTxId, setWriteOffModalTxId] = useState<string | null>(null);
   const [writeOffAmtStr, setWriteOffAmtStr] = useState('');
   const [writeOffDate, setWriteOffDate] = useState(today);
   const [writeOffErr, setWriteOffErr] = useState('');
+
+  const [isModalSubmitting, setIsModalSubmitting] = useState(false);
+  const isModalSubmittingRef = useRef(false);
+
+  const closeDialog = () => {
+    isModalSubmittingRef.current = false;
+    setIsModalSubmitting(false);
+    setActiveDialog({ kind: 'none' });
+    setEditingTx(null);
+    setFriendError('');
+    setTxError('');
+    setSplitError('');
+    setReceiveAmtStr('');
+    setReceiveErr('');
+    setWriteOffAmtStr('');
+    setWriteOffErr('');
+  };
+
+  const hasLocalInlineDialog =
+    activeDialog.kind === 'batch_undo' ||
+    activeDialog.kind === 'add_friend' ||
+    activeDialog.kind === 'tx' ||
+    activeDialog.kind === 'split' ||
+    activeDialog.kind === 'receive_bazar' ||
+    activeDialog.kind === 'writeoff_bazar';
+
+  useDialogBackAndCooldown(
+    hasLocalInlineDialog,
+    () => {
+      if (!isModalSubmittingRef.current) closeDialog();
+    },
+    !isModalSubmitting
+  );
+
+  const friendMap = useMemo(
+    () => new Map<string, Friend>(data.friends.map((f) => [f.id, f])),
+    [data.friends]
+  );
 
   const friendSummaries = useMemo(() => {
     return data.friends.map((friend) => {
@@ -215,20 +294,36 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
         )
         .reverse();
 
-      const unsettledLoanTotal = txs
-        .filter((tx) => tx.isLoanExpense)
-        .reduce((sum, tx) => sum + getDebtTxRemaining(tx), 0);
+      const openCreditTxs = txs.filter(
+        (tx) => tx.isLoanExpense && getCreditRemaining(tx) > 0
+      );
+      const isStore =
+        friend.partyType === 'store' ||
+        txs.some((tx) => tx.isLoanExpense && getCreditKind(tx, friendMap) === 'store_credit');
+      const oldestOpenCreditDate =
+        openCreditTxs.length > 0
+          ? openCreditTxs.map((t) => t.date).sort()[0]
+          : null;
+      const partyHistoryRows = groupPartySettlementHistory(txs);
+
+      const unsettledLoanTotal = Math.round(
+        openCreditTxs.reduce((sum, tx) => sum + getCreditRemaining(tx), 0) * 100
+      ) / 100;
 
       return {
         friend,
+        isStore,
         net,
         pendingDays,
         activeTxs,
         settledLoanTxs,
+        openCreditTxs,
+        oldestOpenCreditDate,
+        partyHistoryRows,
         unsettledLoanTotal,
       };
     });
-  }, [data.friends, data.debtTransactions, today]);
+  }, [data.friends, data.debtTransactions, friendMap, today]);
 
   const unsettledLoanDebtsAll = useMemo(() => {
     const friendMap = new Map(data.friends.map((f) => [f.id, f.name]));
@@ -277,29 +372,38 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
     }
     const created = onAddFriend(friendName.trim());
     setFriendName('');
-    setFriendError('');
-    setShowAddFriend(false);
+    closeDialog();
     setSelectedFriendId(created.id);
   };
 
   const detailLoanTx = useMemo(
     () =>
-      detailLoanTxId
-        ? data.debtTransactions.find((t) => t.id === detailLoanTxId) || null
+      activeDialog.kind === 'detail_loan'
+        ? data.debtTransactions.find((t) => t.id === activeDialog.txId) || null
         : null,
-    [data.debtTransactions, detailLoanTxId]
+    [data.debtTransactions, activeDialog]
   );
   const settlingTx = useMemo(
-    () => (settlingTxId ? data.debtTransactions.find((t) => t.id === settlingTxId) || null : null),
-    [data.debtTransactions, settlingTxId]
+    () =>
+      activeDialog.kind === 'settle'
+        ? data.debtTransactions.find((t) => t.id === activeDialog.txId) || null
+        : null,
+    [data.debtTransactions, activeDialog]
   );
   const editingLoanTx = useMemo(
     () =>
-      editingLoanTxId
-        ? data.debtTransactions.find((t) => t.id === editingLoanTxId) || null
+      activeDialog.kind === 'edit_loan'
+        ? data.debtTransactions.find((t) => t.id === activeDialog.txId) || null
         : null,
-    [data.debtTransactions, editingLoanTxId]
+    [data.debtTransactions, activeDialog]
   );
+  const pendingConfirm =
+    activeDialog.kind === 'confirm_settled' ? activeDialog.confirm : null;
+  const pendingBatchUndo =
+    activeDialog.kind === 'batch_undo' ? activeDialog.batch : null;
+  const showAddFriend = activeDialog.kind === 'add_friend';
+  const showTxModal = activeDialog.kind === 'tx';
+  const showSplitModal = activeDialog.kind === 'split';
 
   const openTxModal = (friendId: string, presetType: DebtTransactionType, presetAmount?: number) => {
     setEditingTx(null);
@@ -310,12 +414,12 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
     setTxDate(today);
     setTxNote('');
     setTxError('');
-    setShowTxModal(true);
+    setActiveDialog({ kind: 'tx' });
   };
 
   const openEditTxModal = (tx: DebtTransaction) => {
     if (tx.isLoanExpense) {
-      setEditingLoanTxId(tx.id);
+      setActiveDialog({ kind: 'edit_loan', txId: tx.id });
       return;
     }
     setEditingTx(tx);
@@ -326,19 +430,36 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
     setTxDate(tx.date);
     setTxNote(tx.note || '');
     setTxError('');
-    setShowTxModal(true);
+    setActiveDialog({ kind: 'tx' });
+  };
+
+  const smartSettleSummary = useMemo(
+    () =>
+      activeDialog.kind === 'smart'
+        ? friendSummaries.find((s) => s.friend.id === activeDialog.partyId) || null
+        : null,
+    [friendSummaries, activeDialog]
+  );
+
+  const handleOpenPartySettle = (summary: (typeof friendSummaries)[number]) => {
+    if (summary.openCreditTxs.length >= 2) {
+      setActiveDialog({ kind: 'smart', partyId: summary.friend.id });
+    } else if (summary.openCreditTxs.length === 1) {
+      setActiveDialog({ kind: 'settle', txId: summary.openCreditTxs[0].id });
+    }
   };
 
   const openSettleModal = (tx: DebtTransaction) => {
     const rem = getDebtTxRemaining(tx);
     if (rem <= 0) return;
-    setSettlingTxId(tx.id);
+    setActiveDialog({ kind: 'settle', txId: tx.id });
   };
 
   const handleRequestDeleteTx = (tx: DebtTransaction) => {
     if (tx.isLoanExpense && (tx.settlements?.length || 0) > 0) {
-      setPendingConfirm({ kind: 'delete', tx });
+      setActiveDialog({ kind: 'confirm_settled', confirm: { kind: 'delete', tx } });
     } else {
+      closeDialog();
       onDeleteDebtTransaction(tx.id);
     }
   };
@@ -381,8 +502,7 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
     };
 
     onSaveDebtTransaction(payload, editingTx?.id);
-    setShowTxModal(false);
-    setEditingTx(null);
+    closeDialog();
   };
 
   const handleCopyReminder = async (friend: Friend, net: number) => {
@@ -420,7 +540,7 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
     setSplitLogMyShare(true);
     setSplitCategory('food');
     setSplitError('');
-    setShowSplitModal(true);
+    setActiveDialog({ kind: 'split' });
   };
 
   const handleAddInlineFriendForSplit = () => {
@@ -463,7 +583,7 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
       alsoAddMyExpense: splitLogMyShare,
       category: splitCategory,
     });
-    setShowSplitModal(false);
+    closeDialog();
     onNotify(isEn ? 'Shared expense split added to debts' : 'সবার অংশ দেনা-পাওনায় যোগ হয়েছে');
   };
 
@@ -487,6 +607,8 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
     const extraCash = getDebtTxExtraCash(tx);
     const isSettled = remaining === 0;
     const isPartial = settledSum > 0 && remaining > 0;
+    const isStoreCredit = getCreditKind(tx, friendMap) === 'store_credit';
+    const urgency = getDueDateUrgency(tx.dueDate, today);
     const catLabel = getCategoryLabel(
       tx.expenseCategory || 'others',
       lang,
@@ -503,7 +625,9 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
             {/* Settle Checkbox / Button */}
             <button
               type="button"
-              onClick={() => {
+              onClick={(e) => {
+                e.stopPropagation();
+                if (isInDialogCloseCooldown()) return;
                 if (!isSettled) openSettleModal(tx);
               }}
               disabled={isSettled}
@@ -545,7 +669,10 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
 
             <button
               type="button"
-              onClick={() => setDetailLoanTxId(tx.id)}
+              onClick={() => {
+                if (isInDialogCloseCooldown()) return;
+                setActiveDialog({ kind: 'detail_loan', txId: tx.id });
+              }}
               className="min-w-0 text-left flex-1"
             >
               <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
@@ -558,8 +685,14 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
                 >
                   {tx.note || catLabel}
                 </p>
-                <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 shrink-0">
-                  · {isEn ? 'Borrowed for expense' : 'খরচের জন্য ধার'}
+                <span
+                  className={`text-[11px] font-semibold shrink-0 ${
+                    isStoreCredit
+                      ? 'text-[#E8590C] dark:text-[#FB923C]'
+                      : 'text-amber-700 dark:text-amber-300'
+                  }`}
+                >
+                  · {isStoreCredit ? (isEn ? 'Buy on Credit' : 'বাকিতে ক্রয়') : isEn ? 'Borrowed for expense' : 'খরচের জন্য ধার'}
                 </span>
                 {isPartial && (
                   <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 shrink-0">
@@ -571,8 +704,36 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
                 {friendNameOverride ? `${friendNameOverride} · ` : ''}
                 {catLabel} · {formatBengaliDate(tx.date, true, lang)}
               </p>
+              {tx.dueDate && !isSettled && (
+                <p
+                  className={`text-[11px] font-semibold mt-0.5 ${
+                    urgency.state === 'overdue'
+                      ? 'text-red-600 dark:text-red-400'
+                      : urgency.state === 'due_soon'
+                        ? 'text-orange-600 dark:text-orange-400'
+                        : 'text-[#7A8190] dark:text-slate-400'
+                  }`}
+                >
+                  {isEn ? 'Due date:' : 'পরিশোধের তারিখ:'}{' '}
+                  {formatShortBengaliDate(tx.dueDate, lang)}
+                  {urgency.state === 'overdue'
+                    ? isEn
+                      ? ' (Overdue)'
+                      : ' (মেয়াদ পার)'
+                    : urgency.state === 'due_soon'
+                      ? isEn
+                        ? urgency.daysDiff === 0
+                          ? ' (Today)'
+                          : ' (Due soon)'
+                        : urgency.daysDiff === 0
+                          ? ' (আজ)'
+                          : ' (শিগগির)'
+                      : ''}
+                </p>
+              )}
               <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 tabular-nums">
-                {isEn ? 'Expense' : 'খরচ'}: {formatTaka(expPortion, { lang })}
+                {isEn ? 'Amount' : isStoreCredit ? 'বাকির পরিমাণ' : 'খরচ'}:{' '}
+                {formatTaka(expPortion, { lang })}
                 {extraCash > 0 && (
                   <>
                     {' '}
@@ -675,36 +836,40 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
   const openReceiveBazarModal = (tx: DebtTransaction) => {
     const rem = getBazarExtraDebtSummary(tx).remaining;
     if (rem <= 0) return;
-    setReceiveModalTxId(tx.id);
+    isModalSubmittingRef.current = false;
+    setIsModalSubmitting(false);
     setReceiveAmtStr(String(rem));
     setReceiveAcc(data.settings.lastUsedAccount || 'cash');
     setReceiveDate(today);
     setReceiveErr('');
+    setActiveDialog({ kind: 'receive_bazar', txId: tx.id });
   };
 
   const openWriteOffBazarModal = (tx: DebtTransaction) => {
     const rem = getBazarExtraDebtSummary(tx).remaining;
     if (rem <= 0) return;
-    setWriteOffModalTxId(tx.id);
+    isModalSubmittingRef.current = false;
+    setIsModalSubmitting(false);
     setWriteOffAmtStr(String(rem));
     setWriteOffDate(today);
     setWriteOffErr('');
+    setActiveDialog({ kind: 'writeoff_bazar', txId: tx.id });
   };
 
   const receiveModalTx = useMemo(
     () =>
-      receiveModalTxId
-        ? data.debtTransactions.find((t) => t.id === receiveModalTxId) || null
+      activeDialog.kind === 'receive_bazar'
+        ? data.debtTransactions.find((t) => t.id === activeDialog.txId) || null
         : null,
-    [data.debtTransactions, receiveModalTxId]
+    [data.debtTransactions, activeDialog]
   );
 
   const writeOffModalTx = useMemo(
     () =>
-      writeOffModalTxId
-        ? data.debtTransactions.find((t) => t.id === writeOffModalTxId) || null
+      activeDialog.kind === 'writeoff_bazar'
+        ? data.debtTransactions.find((t) => t.id === activeDialog.txId) || null
         : null,
-    [data.debtTransactions, writeOffModalTxId]
+    [data.debtTransactions, activeDialog]
   );
 
   const renderBazarExtraTxRow = (tx: DebtTransaction, friendNameOverride?: string) => {
@@ -806,14 +971,22 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              onClick={() => openReceiveBazarModal(tx)}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (isInDialogCloseCooldown()) return;
+                openReceiveBazarModal(tx);
+              }}
               className="min-h-[38px] px-3 rounded-xl bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-xs font-semibold text-white"
             >
               {isEn ? 'Received Back' : 'পেলাম'}
             </button>
             <button
               type="button"
-              onClick={() => openWriteOffBazarModal(tx)}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (isInDialogCloseCooldown()) return;
+                openWriteOffBazarModal(tx);
+              }}
               className="min-h-[38px] px-3 rounded-xl border border-[#F5A524]/40 bg-[#F5A524]/10 text-xs font-semibold text-[#B45309] dark:text-[#F5A524]"
             >
               {isEn ? 'Write Off (My Expense)' : 'ছেড়ে দিলাম'}
@@ -889,9 +1062,10 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
         <button
           type="button"
           onClick={() => {
+            if (isInDialogCloseCooldown()) return;
             setFriendName('');
             setFriendError('');
-            setShowAddFriend(true);
+            setActiveDialog({ kind: 'add_friend' });
           }}
           className="min-h-[44px] px-4 rounded-[14px] bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-xs sm:text-sm font-semibold text-white flex items-center gap-1.5 whitespace-nowrap shadow-[0_4px_14px_rgba(226,19,110,0.22)] active:scale-[0.98] transition-transform"
         >
@@ -939,7 +1113,15 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
               {isEn ? 'Friends List' : 'বন্ধুদের তালিকা'}
             </h2>
             <div className="divide-y divide-[#ECECF1] dark:divide-[#2A2536]">
-              {friendSummaries.map(({ friend, net, pendingDays, unsettledLoanTotal }) => {
+              {friendSummaries.map((summary) => {
+                const {
+                  friend,
+                  isStore,
+                  net,
+                  pendingDays,
+                  openCreditTxs,
+                  unsettledLoanTotal,
+                } = summary;
                 const isSelected = selectedFriendId === friend.id;
                 return (
                   <div
@@ -951,12 +1133,25 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
                     <div className="flex items-center justify-between gap-2">
                       <button
                         type="button"
-                        onClick={() => setSelectedFriendId(isSelected ? null : friend.id)}
+                        onClick={() => {
+                          if (isInDialogCloseCooldown()) return;
+                          setSelectedFriendId(isSelected ? null : friend.id);
+                        }}
                         className="flex-1 min-w-0 text-left min-h-[44px] flex flex-col justify-center"
                       >
-                        <span className="text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5] truncate">
-                          {friend.name}
-                        </span>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          {isStore && (
+                            <Store className="w-3.5 h-3.5 text-[#E8590C] dark:text-[#FB923C] shrink-0" />
+                          )}
+                          <span className="text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5] truncate">
+                            {friend.name}
+                          </span>
+                          {isStore && (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#E8590C]/12 text-[#E8590C] dark:text-[#FB923C] shrink-0">
+                              {isEn ? 'Store' : 'বাকিতে ক্রয়'}
+                            </span>
+                          )}
+                        </div>
                         <span className="text-xs text-[#7A8190] dark:text-slate-400">
                           {net === 0
                             ? isEn
@@ -971,8 +1166,8 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
                                 : `${formatDigits(pendingDays, lang)} দিন ধরে বাকি`}
                           {unsettledLoanTotal > 0 &&
                             (isEn
-                              ? ` · Unsettled loan ${formatTaka(unsettledLoanTotal, { lang })}`
-                              : ` · বাকি ধার ${formatTaka(unsettledLoanTotal, { lang })}`)}
+                              ? ` · ${openCreditTxs.length} open (${formatTaka(unsettledLoanTotal, { lang })})`
+                              : ` · ${formatDigits(openCreditTxs.length, lang)}টি বাকি (${formatTaka(unsettledLoanTotal, { lang })})`)}
                         </span>
                       </button>
 
@@ -1005,6 +1200,20 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
                             </p>
                           )}
                         </div>
+
+                        {openCreditTxs.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (isInDialogCloseCooldown()) return;
+                              handleOpenPartySettle(summary);
+                            }}
+                            className="min-h-[38px] px-2.5 rounded-xl bg-[#E8590C] hover:bg-[#D14B05] text-xs font-bold text-white whitespace-nowrap shrink-0"
+                          >
+                            {isEn ? 'Settle' : 'সেটেল'}
+                          </button>
+                        )}
 
                         {net > 0 && (
                           <button
@@ -1041,6 +1250,25 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
                         >
                           {isEn ? '+ I took' : '+ আমি নিয়েছি'}
                         </button>
+                        {openCreditTxs.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (isInDialogCloseCooldown()) return;
+                              handleOpenPartySettle(summary);
+                            }}
+                            className="min-h-[38px] px-3 rounded-xl bg-[#E8590C]/12 border border-[#E8590C]/30 text-xs font-bold text-[#E8590C] dark:text-[#FB923C]"
+                          >
+                            {openCreditTxs.length >= 2
+                              ? isEn
+                                ? 'Smart Settle'
+                                : 'স্মার্ট সেটেল'
+                              : isEn
+                                ? 'Settle Credit'
+                                : 'বাকি সেটেল'}
+                          </button>
+                        )}
                         {net !== 0 && (
                           <button
                             type="button"
@@ -1125,11 +1353,21 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
               )
             ) : (
               <>
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex items-start justify-between gap-2">
                   <div>
-                    <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
-                      {activeSummary.friend.name} — {isEn ? 'Ledger' : 'লেনদেন খাতা'}
-                    </h3>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {activeSummary.isStore && (
+                        <Store className="w-4 h-4 text-[#E8590C] dark:text-[#FB923C] shrink-0" />
+                      )}
+                      <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                        {activeSummary.friend.name} — {isEn ? 'Ledger' : 'লেনদেন খাতা'}
+                      </h3>
+                      {activeSummary.isStore && (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-[#E8590C]/12 text-[#E8590C] dark:text-[#FB923C]">
+                          {isEn ? 'Store Credit' : 'বাকিতে ক্রয়'}
+                        </span>
+                      )}
+                    </div>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
                       {isEn ? 'Net balance: ' : 'নিট হিসাব: '}
                       {activeSummary.net === 0
@@ -1145,24 +1383,63 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
                             : `আমি দেব ${formatTaka(Math.abs(activeSummary.net), { lang })}`}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onDeleteFriend(activeSummary.friend.id);
-                      setSelectedFriendId(null);
-                    }}
-                    aria-label={isEn ? 'Delete friend' : 'বন্ধু মুছুন'}
-                    className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {activeSummary.openCreditTxs.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (isInDialogCloseCooldown()) return;
+                          handleOpenPartySettle(activeSummary);
+                        }}
+                        className="min-h-[38px] px-3 rounded-xl bg-[#E8590C] hover:bg-[#D14B05] text-xs font-bold text-white"
+                      >
+                        {isEn ? 'Settle' : 'সেটেল'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onDeleteFriend(activeSummary.friend.id);
+                        setSelectedFriendId(null);
+                      }}
+                      aria-label={isEn ? 'Delete friend' : 'বন্ধু মুছুন'}
+                      className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
 
-                {activeSummary.activeTxs.length === 0 && activeSummary.settledLoanTxs.length === 0 ? (
+                {activeSummary.isStore && activeSummary.openCreditTxs.length > 0 && (
+                  <div className="rounded-xl bg-[#FDF1EA] dark:bg-[#E8590C]/12 border border-[#E8590C]/25 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div>
+                      <p className="font-bold text-[#E8590C] dark:text-[#FB923C]">
+                        {isEn ? 'Total due to store:' : 'দোকানের কাছে মোট বাকি:'}{' '}
+                        <span className="tabular-nums">
+                          {formatTaka(activeSummary.unsettledLoanTotal, { lang })}
+                        </span>
+                      </p>
+                      <p className="text-[11px] text-[#7A8190] dark:text-slate-300 tabular-nums">
+                        {isEn
+                          ? `${activeSummary.openCreditTxs.length} open item(s)`
+                          : `বাকি ${formatDigits(activeSummary.openCreditTxs.length, lang)}টি`}
+                        {activeSummary.oldestOpenCreditDate &&
+                          (isEn
+                            ? ` · Oldest: ${formatShortBengaliDate(activeSummary.oldestOpenCreditDate, lang)}`
+                            : ` · প্রথম বাকি: ${formatShortBengaliDate(activeSummary.oldestOpenCreditDate, lang)}`)}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {activeSummary.activeTxs.length === 0 &&
+                activeSummary.settledLoanTxs.length === 0 &&
+                activeSummary.partyHistoryRows.length === 0 ? (
                   <p className="text-xs text-slate-500 dark:text-slate-400 py-4 text-center">
                     {isEn
-                      ? 'No transactions with this friend yet.'
-                      : 'এই বন্ধুর সাথে এখনো কোনো লেনদেন লেখা হয়নি।'}
+                      ? 'No transactions with this party yet.'
+                      : 'এখনো কোনো লেনদেন লেখা হয়নি।'}
                   </p>
                 ) : (
                   <>
@@ -1220,23 +1497,184 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
                       </div>
                     )}
 
-                    {/* Settled List for Borrowed Expenses & Bazar Extras */}
-                    {activeSummary.settledLoanTxs.length > 0 && (
+                    {/* Grouped Party Settlement History (Batch rows collapsible + Batch Undo) */}
+                    {activeSummary.partyHistoryRows.length > 0 && (
                       <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
-                        <h4 className="text-xs font-bold text-slate-600 dark:text-slate-400">
-                          {isEn
-                            ? `Settled (${activeSummary.settledLoanTxs.length})`
-                            : `সেটেল হয়েছে (${formatDigits(activeSummary.settledLoanTxs.length, lang)})`}
+                        <h4 className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                          {isEn ? 'Payment History' : 'পরিশোধের ইতিহাস'}
                         </h4>
-                        <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                          {activeSummary.settledLoanTxs.map((tx) =>
-                            tx.isBazarExtra
-                              ? renderBazarExtraTxRow(tx)
-                              : renderLoanExpenseTxRow(tx)
-                          )}
+                        <div className="space-y-1.5">
+                          {activeSummary.partyHistoryRows.map((row) => {
+                            if (row.kind === 'batch') {
+                              const isExpanded = Boolean(expandedBatchIds[row.batchId]);
+                              return (
+                                <div
+                                  key={row.batchId}
+                                  className="rounded-xl bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] p-2.5 space-y-2"
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setExpandedBatchIds((prev) => ({
+                                          ...prev,
+                                          [row.batchId]: !prev[row.batchId],
+                                        }))
+                                      }
+                                      className="flex items-center gap-1.5 text-left min-w-0 flex-1 text-xs font-semibold text-[#1F2430] dark:text-[#F1EEF5]"
+                                    >
+                                      {isExpanded ? (
+                                        <ChevronUp className="w-3.5 h-3.5 text-[#7A8190] shrink-0" />
+                                      ) : (
+                                        <ChevronDown className="w-3.5 h-3.5 text-[#7A8190] shrink-0" />
+                                      )}
+                                      <span className="truncate tabular-nums">
+                                        {isEn
+                                          ? `${formatShortBengaliDate(row.date, lang)}: ${formatTaka(row.totalAmount, { lang })} split across ${row.recordCount} records, ${getAccountLabel(row.account, lang)}`
+                                          : `${formatShortBengaliDate(row.date, lang)}: ${formatTaka(row.totalAmount, { lang })} থেকে ${formatDigits(row.recordCount, lang)}টি রেকর্ডে ভাগ হয়েছে, ${getAccountLabel(row.account, lang)}`}
+                                      </span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        if (isInDialogCloseCooldown()) return;
+                                        setActiveDialog({
+                                          kind: 'batch_undo',
+                                          batch: {
+                                            batchId: row.batchId,
+                                            totalAmount: row.totalAmount,
+                                            recordCount: row.recordCount,
+                                            date: row.date,
+                                          },
+                                        });
+                                      }}
+                                      className="inline-flex items-center gap-1 min-h-[32px] px-2 rounded-lg text-[11px] font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 shrink-0"
+                                    >
+                                      <RotateCcw className="w-3 h-3" />
+                                      <span>{isEn ? 'Undo Batch' : 'পূর্বাবস্থায় ফেরান'}</span>
+                                    </button>
+                                  </div>
+
+                                  {isExpanded && (
+                                    <div className="pl-4 border-l-2 border-[#E2136E]/25 space-y-1">
+                                      {row.items.map((item) => {
+                                        const catLabel = getCategoryLabel(
+                                          item.tx.expenseCategory || 'others',
+                                          lang,
+                                          data.customCategories
+                                        );
+                                        return (
+                                          <div
+                                            key={item.settlement.id}
+                                            className="flex items-center justify-between gap-2 text-[11px] text-[#7A8190] dark:text-slate-300"
+                                          >
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                if (isInDialogCloseCooldown()) return;
+                                                setActiveDialog({
+                                                  kind: 'detail_loan',
+                                                  txId: item.tx.id,
+                                                });
+                                              }}
+                                              className="truncate text-left hover:underline"
+                                            >
+                                              {formatShortBengaliDate(item.tx.date, lang)} ·{' '}
+                                              {item.tx.note || catLabel}
+                                            </button>
+                                            <span className="font-bold text-[#1F2430] dark:text-[#F1EEF5] tabular-nums shrink-0">
+                                              {formatTaka(item.settlement.amount, { lang })}
+                                            </span>
+                                          </div>
+                                        );
+                                      })}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            }
+
+                            const catLabel = getCategoryLabel(
+                              row.tx.expenseCategory || 'others',
+                              lang,
+                              data.customCategories
+                            );
+                            return (
+                              <div
+                                key={row.settlement.id}
+                                className="flex items-center justify-between gap-2 rounded-xl bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] px-2.5 py-2 text-xs"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (isInDialogCloseCooldown()) return;
+                                    setActiveDialog({ kind: 'detail_loan', txId: row.tx.id });
+                                  }}
+                                  className="min-w-0 text-left flex-1 truncate tabular-nums text-[#1F2430] dark:text-slate-200 hover:underline"
+                                >
+                                  {formatShortBengaliDate(row.date, lang)} ·{' '}
+                                  {row.tx.note || catLabel} · {getAccountLabel(row.account, lang)} ·{' '}
+                                  <strong>{formatTaka(row.totalAmount, { lang })}</strong>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onUndoDebtSettlement(row.tx.id, row.settlement.id)
+                                  }
+                                  className="inline-flex items-center gap-1 min-h-[32px] px-2 rounded-lg text-[11px] font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 shrink-0"
+                                >
+                                  <RotateCcw className="w-3 h-3" />
+                                  <span>{isEn ? 'Undo' : 'ফেরান'}</span>
+                                </button>
+                              </div>
+                            );
+                          })}
                         </div>
                       </div>
                     )}
+
+                    {/* Collapsed-by-default Settled History ("সেটেল হয়েছে (ইতিহাস)") */}
+                    {activeSummary.settledLoanTxs.length > 0 && (() => {
+                      const isSettledOpen = Boolean(
+                        expandedSettledPartyIds[activeSummary.friend.id]
+                      );
+                      return (
+                        <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedSettledPartyIds((prev) => ({
+                                ...prev,
+                                [activeSummary.friend.id]: !prev[activeSummary.friend.id],
+                              }))
+                            }
+                            aria-expanded={isSettledOpen}
+                            className="w-full flex items-center justify-between gap-2 py-1 text-left text-xs font-bold text-slate-600 dark:text-slate-400 hover:text-[#E2136E] dark:hover:text-[#FF4D94]"
+                          >
+                            <span>
+                              {isEn
+                                ? `Settled (History) (${activeSummary.settledLoanTxs.length})`
+                                : `সেটেল হয়েছে (ইতিহাস) (${formatDigits(activeSummary.settledLoanTxs.length, lang)})`}
+                            </span>
+                            {isSettledOpen ? (
+                              <ChevronUp className="w-4 h-4 shrink-0" />
+                            ) : (
+                              <ChevronDown className="w-4 h-4 shrink-0" />
+                            )}
+                          </button>
+                          {isSettledOpen && (
+                            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                              {activeSummary.settledLoanTxs.map((tx) =>
+                                tx.isBazarExtra
+                                  ? renderBazarExtraTxRow(tx)
+                                  : renderLoanExpenseTxRow(tx)
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </>
                 )}
               </>
@@ -1251,11 +1689,12 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
         friends={data.friends}
         customCategories={data.customCategories}
         lang={lang}
-        onClose={() => setDetailLoanTxId(null)}
-        onOpenSettle={(tx) => setSettlingTxId(tx.id)}
-        onOpenEdit={(tx) => setEditingLoanTxId(tx.id)}
+        onClose={closeDialog}
+        onOpenSettle={(tx) => setActiveDialog({ kind: 'settle', txId: tx.id })}
+        onOpenEdit={(tx) => setActiveDialog({ kind: 'edit_loan', txId: tx.id })}
         onRequestDelete={handleRequestDeleteTx}
         onUndoSettlement={onUndoDebtSettlement}
+        onUpdateSingleSettlement={onUpdateSingleSettlement}
       />
 
       <SettleLoanExpenseModal
@@ -1265,8 +1704,20 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
         balances={balances}
         defaultAccount={data.settings.lastUsedAccount || 'cash'}
         lang={lang}
-        onClose={() => setSettlingTxId(null)}
+        onClose={closeDialog}
         onConfirmSettle={onSettleLoanDebt}
+      />
+
+      <SmartSettleModal
+        isOpen={Boolean(smartSettleSummary)}
+        party={smartSettleSummary?.friend || null}
+        openRecords={smartSettleSummary?.openCreditTxs || []}
+        customCategories={data.customCategories}
+        balances={balances}
+        defaultAccount={data.settings.lastUsedAccount || 'cash'}
+        lang={lang}
+        onClose={closeDialog}
+        onConfirmBatch={onSmartSettleBatch}
       />
 
       <EditLoanExpenseModal
@@ -1276,12 +1727,16 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
         onCreateCustomCategory={onCreateCustomCategory}
         balances={balances}
         lang={lang}
-        onClose={() => setEditingLoanTxId(null)}
+        onClose={closeDialog}
         onSave={(payload, editId, hasSettlements) => {
           if (hasSettlements) {
-            setPendingConfirm({ kind: 'edit', txId: editId, payload });
+            setActiveDialog({
+              kind: 'confirm_settled',
+              confirm: { kind: 'edit', txId: editId, payload },
+            });
           } else {
             onSaveDebtTransaction(payload, editId);
+            closeDialog();
           }
         }}
       />
@@ -1289,7 +1744,7 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
       <ConfirmSettledLoanActionModal
         pendingConfirm={pendingConfirm}
         lang={lang}
-        onCancel={() => setPendingConfirm(null)}
+        onCancel={closeDialog}
         onConfirm={() => {
           if (!pendingConfirm) return;
           if (pendingConfirm.kind === 'delete') {
@@ -1297,19 +1752,82 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
           } else {
             onSaveDebtTransaction(pendingConfirm.payload, pendingConfirm.txId);
           }
-          setPendingConfirm(null);
+          closeDialog();
         }}
       />
+
+      {/* Confirm Batch Settlement Undo Modal */}
+      {pendingBatchUndo && (
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              e.stopPropagation();
+              closeDialog();
+            }
+          }}
+          className="fixed modal-above-nav z-[70] flex items-center justify-center bg-black/50 backdrop-blur-xs p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={isEn ? 'Confirm Batch Undo' : 'ব্যাচ পরিশোধ ফেরানোর নিশ্চিতকরণ'}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-[20px] bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl space-y-3 animate-wallet-in"
+          >
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="w-5 h-5 text-[#E8590C] shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <h4 className="text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5]">
+                  {isEn ? 'Undo grouped settlement?' : 'গ্রুপ পরিশোধ পূর্বাবস্থায় ফেরাবেন?'}
+                </h4>
+                <p className="text-xs text-[#7A8190] dark:text-slate-300">
+                  {isEn
+                    ? `This will reverse all ${pendingBatchUndo.recordCount} split payments (${formatTaka(pendingBatchUndo.totalAmount, { lang })}) from ${formatShortBengaliDate(pendingBatchUndo.date, lang)} and restore account balances.`
+                    : `${formatShortBengaliDate(pendingBatchUndo.date, lang)}-এর ${formatDigits(pendingBatchUndo.recordCount, lang)}টি রেকর্ডে ভাগ করা মোট ${formatTaka(pendingBatchUndo.totalAmount, { lang })} পরিশোধ বাতিল হয়ে অ্যাকাউন্ট ব্যালেন্স ফিরে আসবে।`}
+                </p>
+              </div>
+            </div>
+            <div className="flex gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={closeDialog}
+                className="flex-1 wallet-btn-secondary text-xs"
+              >
+                {isEn ? 'Cancel' : 'না, থাক'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onUndoSettlementBatch(pendingBatchUndo.batchId);
+                  closeDialog();
+                }}
+                className="flex-1 min-h-[44px] rounded-[14px] bg-red-600 hover:bg-red-700 text-xs font-bold text-white"
+              >
+                {isEn ? 'Yes, Undo All' : 'হ্যাঁ, সব ফেরান'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Add Friend Modal */}
       {showAddFriend && (
         <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              e.stopPropagation();
+              closeDialog();
+            }
+          }}
           className="fixed modal-above-nav z-[60] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs"
           role="dialog"
           aria-modal="true"
           aria-label={isEn ? 'Add Friend' : 'নতুন বন্ধু যোগ করুন'}
         >
-          <div className="w-full sm:max-w-sm max-h-full overflow-y-auto rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl animate-wallet-in">
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-sm max-h-full overflow-y-auto rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl animate-wallet-in"
+          >
             <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-3 sm:hidden" />
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-lg font-bold text-[#1F2430] dark:text-[#F1EEF5]">
@@ -1317,7 +1835,7 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
               </h3>
               <button
                 type="button"
-                onClick={() => setShowAddFriend(false)}
+                onClick={closeDialog}
                 className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-slate-500"
                 aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
               >
@@ -1345,7 +1863,7 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
               <div className="flex gap-2.5">
                 <button
                   type="button"
-                  onClick={() => setShowAddFriend(false)}
+                  onClick={closeDialog}
                   className="flex-1 wallet-btn-secondary"
                 >
                   {isEn ? 'Cancel' : 'বাতিল'}
@@ -1365,12 +1883,21 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
       {/* Debt Transaction Modal */}
       {showTxModal && (
         <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              e.stopPropagation();
+              closeDialog();
+            }
+          }}
           className="fixed modal-above-nav z-[60] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs"
           role="dialog"
           aria-modal="true"
           aria-label={isEn ? 'Debt Transaction' : 'লেনদেন লিখুন'}
         >
-          <div className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl animate-wallet-in">
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl animate-wallet-in"
+          >
             <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-3 sm:hidden" />
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">
@@ -1384,10 +1911,7 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
               </h3>
               <button
                 type="button"
-                onClick={() => {
-                  setShowTxModal(false);
-                  setEditingTx(null);
-                }}
+                onClick={closeDialog}
                 className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-slate-500"
                 aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
               >
@@ -1533,10 +2057,7 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
               <div className="flex gap-2.5 pt-1">
                 <button
                   type="button"
-                  onClick={() => {
-                    setShowTxModal(false);
-                    setEditingTx(null);
-                  }}
+                  onClick={closeDialog}
                   className="flex-1 wallet-btn-secondary"
                 >
                   {isEn ? 'Cancel' : 'বাতিল'}
@@ -1556,12 +2077,21 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
       {/* Split Expense Modal */}
       {showSplitModal && (
         <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              e.stopPropagation();
+              closeDialog();
+            }
+          }}
           className="fixed modal-above-nav z-[60] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs"
           role="dialog"
           aria-modal="true"
           aria-label={isEn ? 'Split Shared Expense' : 'যৌথ খরচ ভাগ করুন'}
         >
-          <div className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl animate-wallet-in">
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl animate-wallet-in"
+          >
             <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-3 sm:hidden" />
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">
@@ -1569,7 +2099,7 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
               </h3>
               <button
                 type="button"
-                onClick={() => setShowSplitModal(false)}
+                onClick={closeDialog}
                 className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-slate-500"
                 aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
               >
@@ -1731,7 +2261,7 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
               <div className="flex gap-2.5 pt-1">
                 <button
                   type="button"
-                  onClick={() => setShowSplitModal(false)}
+                  onClick={closeDialog}
                   className="flex-1 wallet-btn-secondary"
                 >
                   {isEn ? 'Cancel' : 'বাতিল'}
@@ -1758,12 +2288,21 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
           (isEn ? 'Home' : 'বাড়ি');
         return (
           <div
+            onClick={(e) => {
+              if (e.target === e.currentTarget) {
+                e.stopPropagation();
+                if (!isModalSubmittingRef.current) closeDialog();
+              }
+            }}
             className="fixed modal-above-nav z-[65] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs"
             role="dialog"
             aria-modal="true"
             aria-label={isEn ? 'Receive Bazar Extra Back' : 'বাজারের পাওনা গ্রহণ'}
           >
-            <div className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl space-y-3.5 animate-wallet-in">
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl space-y-3.5 animate-wallet-in"
+            >
               <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-1 sm:hidden" />
               <div className="flex items-center justify-between">
                 <div>
@@ -1777,8 +2316,9 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
                 </div>
                 <button
                   type="button"
-                  onClick={() => setReceiveModalTxId(null)}
-                  className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-slate-500"
+                  disabled={isModalSubmitting}
+                  onClick={closeDialog}
+                  className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-slate-500 disabled:opacity-50"
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -1787,6 +2327,7 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
+                  if (isModalSubmittingRef.current) return;
                   if (!Number.isFinite(parsedAmt) || parsedAmt <= 0) {
                     setReceiveErr(isEn ? 'Enter valid amount' : 'সঠিক টাকার পরিমাণ লিখুন');
                     return;
@@ -1799,12 +2340,27 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
                     );
                     return;
                   }
-                  onReceiveBazarExtraDebt(receiveModalTx.id, {
-                    amount: parsedAmt,
-                    account: receiveAcc,
-                    date: receiveDate || today,
-                  });
-                  setReceiveModalTxId(null);
+                  isModalSubmittingRef.current = true;
+                  setIsModalSubmitting(true);
+                  setReceiveErr('');
+                  try {
+                    const ok = onReceiveBazarExtraDebt(receiveModalTx.id, {
+                      amount: parsedAmt,
+                      account: receiveAcc,
+                      date: receiveDate || today,
+                    });
+                    if (ok === false) {
+                      isModalSubmittingRef.current = false;
+                      setIsModalSubmitting(false);
+                      setReceiveErr(isEn ? 'Unable to save. Try again.' : 'সংরক্ষণ করা যায়নি।');
+                      return;
+                    }
+                    closeDialog();
+                  } catch {
+                    isModalSubmittingRef.current = false;
+                    setIsModalSubmitting(false);
+                    setReceiveErr(isEn ? 'Unable to save. Try again.' : 'সংরক্ষণ করা যায়নি।');
+                  }
                 }}
                 className="space-y-3"
               >
@@ -1870,16 +2426,24 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
                 <div className="flex gap-2.5 pt-1">
                   <button
                     type="button"
-                    onClick={() => setReceiveModalTxId(null)}
-                    className="flex-1 wallet-btn-secondary"
+                    disabled={isModalSubmitting}
+                    onClick={closeDialog}
+                    className="flex-1 wallet-btn-secondary disabled:opacity-50"
                   >
                     {isEn ? 'Cancel' : 'বাতিল'}
                   </button>
                   <button
                     type="submit"
-                    className="flex-[1.5] wallet-btn-primary"
+                    disabled={isModalSubmitting}
+                    className="flex-[1.5] wallet-btn-primary disabled:opacity-60"
                   >
-                    {isEn ? 'Confirm Received' : 'নিশ্চিত করুন'}
+                    {isModalSubmitting
+                      ? isEn
+                        ? 'Saving...'
+                        : 'সংরক্ষণ হচ্ছে...'
+                      : isEn
+                        ? 'Confirm Received'
+                        : 'নিশ্চিত করুন'}
                   </button>
                 </div>
               </form>
@@ -1898,12 +2462,21 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
           (isEn ? 'Home' : 'বাড়ি');
         return (
           <div
+            onClick={(e) => {
+              if (e.target === e.currentTarget) {
+                e.stopPropagation();
+                if (!isModalSubmittingRef.current) closeDialog();
+              }
+            }}
             className="fixed modal-above-nav z-[65] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs"
             role="dialog"
             aria-modal="true"
             aria-label={isEn ? 'Write Off Bazar Extra' : 'পাওনা ছেড়ে দিন'}
           >
-            <div className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl space-y-3.5 animate-wallet-in">
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl space-y-3.5 animate-wallet-in"
+            >
               <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-1 sm:hidden" />
               <div className="flex items-center justify-between">
                 <div>
@@ -1917,8 +2490,9 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
                 </div>
                 <button
                   type="button"
-                  onClick={() => setWriteOffModalTxId(null)}
-                  className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-slate-500"
+                  disabled={isModalSubmitting}
+                  onClick={closeDialog}
+                  className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-slate-500 disabled:opacity-50"
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -1927,6 +2501,7 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
+                  if (isModalSubmittingRef.current) return;
                   if (!Number.isFinite(parsedAmt) || parsedAmt <= 0) {
                     setWriteOffErr(isEn ? 'Enter valid amount' : 'সঠিক টাকার পরিমাণ লিখুন');
                     return;
@@ -1939,11 +2514,26 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
                     );
                     return;
                   }
-                  onWriteOffBazarExtraDebt(writeOffModalTx.id, {
-                    amount: parsedAmt,
-                    date: writeOffDate || today,
-                  });
-                  setWriteOffModalTxId(null);
+                  isModalSubmittingRef.current = true;
+                  setIsModalSubmitting(true);
+                  setWriteOffErr('');
+                  try {
+                    const ok = onWriteOffBazarExtraDebt(writeOffModalTx.id, {
+                      amount: parsedAmt,
+                      date: writeOffDate || today,
+                    });
+                    if (ok === false) {
+                      isModalSubmittingRef.current = false;
+                      setIsModalSubmitting(false);
+                      setWriteOffErr(isEn ? 'Unable to save. Try again.' : 'সংরক্ষণ করা যায়নি।');
+                      return;
+                    }
+                    closeDialog();
+                  } catch {
+                    isModalSubmittingRef.current = false;
+                    setIsModalSubmitting(false);
+                    setWriteOffErr(isEn ? 'Unable to save. Try again.' : 'সংরক্ষণ করা যায়নি।');
+                  }
                 }}
                 className="space-y-3"
               >
@@ -1998,16 +2588,24 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
                 <div className="flex gap-2.5 pt-1">
                   <button
                     type="button"
-                    onClick={() => setWriteOffModalTxId(null)}
-                    className="flex-1 wallet-btn-secondary"
+                    disabled={isModalSubmitting}
+                    onClick={closeDialog}
+                    className="flex-1 wallet-btn-secondary disabled:opacity-50"
                   >
                     {isEn ? 'Cancel' : 'বাতিল'}
                   </button>
                   <button
                     type="submit"
-                    className="flex-[1.5] min-h-[52px] rounded-[14px] bg-[#F5A524] hover:bg-[#D97706] text-sm font-semibold text-white"
+                    disabled={isModalSubmitting}
+                    className="flex-[1.5] min-h-[52px] rounded-[14px] bg-[#F5A524] hover:bg-[#D97706] text-sm font-semibold text-white disabled:opacity-60"
                   >
-                    {isEn ? 'Write Off as Expense' : 'খরচ হিসেবে যুক্ত করুন'}
+                    {isModalSubmitting
+                      ? isEn
+                        ? 'Saving...'
+                        : 'সংরক্ষণ হচ্ছে...'
+                      : isEn
+                        ? 'Write Off as Expense'
+                        : 'খরচ হিসেবে যুক্ত করুন'}
                   </button>
                 </div>
               </form>

@@ -16,6 +16,7 @@ import {
   CategoryGroupId,
   DebtTransaction,
   ExpenseEntry,
+  Friend,
   HisabData,
 } from '../types';
 import {
@@ -26,6 +27,7 @@ import {
   formatBengaliMonthYear,
   formatBengaliTime,
   formatDigits,
+  formatShortBengaliDate,
   formatTaka,
   getAccountLabel,
   getCategoryDef,
@@ -41,7 +43,14 @@ import {
   getTodayISO,
   normalizeCategoryId,
 } from '../utils/bengali';
+import {
+  getCreditKind,
+  getCreditRemaining,
+  getDueDateUrgency,
+  SettlementReceiptSummary,
+} from '../utils/creditRecords';
 import { CATEGORY_GROUPS, getAllCategories } from '../utils/categories';
+import { isInDialogCloseCooldown } from '../utils/dialogBackStack';
 import { CategoryIcon } from './CategoryIcon';
 import { ExpensesNavigationFilters } from './HomeDailyExpensesCard';
 import {
@@ -51,8 +60,17 @@ import {
   PendingSettledLoanConfirm,
   SettleLoanExpenseModal,
 } from './LoanExpenseModals';
+import { SmartSettleModal } from './SmartSettleModal';
 
 type ExpenseSectionFilter = 'daily' | 'loan' | 'all';
+
+type ExpensesDialogState =
+  | { kind: 'none' }
+  | { kind: 'detail'; txId: string }
+  | { kind: 'settle'; txId: string }
+  | { kind: 'smart'; partyId: string }
+  | { kind: 'edit_loan'; txId: string }
+  | { kind: 'confirm_settled'; confirm: PendingSettledLoanConfirm };
 
 interface ExpensesViewProps {
   data: HisabData;
@@ -64,8 +82,19 @@ interface ExpensesViewProps {
   onSettleLoanDebt: (
     debtTxId: string,
     params: { amount: number; account: CashAccountId; date: string }
-  ) => void;
+  ) => SettlementReceiptSummary | null | void;
+  onSmartSettleBatch: (params: {
+    allocations: { debtTxId: string; amount: number }[];
+    account: CashAccountId;
+    date: string;
+  }) => SettlementReceiptSummary | null;
   onUndoDebtSettlement: (debtTxId: string, settlementId: string) => void;
+  onUndoSettlementBatch?: (batchId: string) => void;
+  onUpdateSingleSettlement: (
+    debtTxId: string,
+    settlementId: string,
+    updates: { amount: number; account: CashAccountId; date: string }
+  ) => void;
   onSaveDebtTransaction: (
     tx: Omit<DebtTransaction, 'id' | 'createdAt' | 'linkedExpenseId' | 'linkedIncomeId'>,
     editId?: string
@@ -90,7 +119,9 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   onEdit,
   onDelete,
   onSettleLoanDebt,
+  onSmartSettleBatch,
   onUndoDebtSettlement,
+  onUpdateSingleSettlement,
   onSaveDebtTransaction,
   onDeleteDebtTransaction,
   onCreateCustomCategory,
@@ -124,12 +155,14 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
     onClearNavigationFilter?.();
   }, [navigationFilter, onClearNavigationFilter]);
 
-  const [detailTxId, setDetailTxId] = useState<string | null>(null);
-  const [settlingTxId, setSettlingTxId] = useState<string | null>(null);
-  const [editingLoanTxId, setEditingLoanTxId] = useState<string | null>(null);
-  const [pendingConfirm, setPendingConfirm] = useState<PendingSettledLoanConfirm | null>(null);
+  const [activeDialog, setActiveDialog] = useState<ExpensesDialogState>({ kind: 'none' });
+  const closeDialog = () => setActiveDialog({ kind: 'none' });
 
   const balances = useMemo(() => computeAccountBalances(data), [data]);
+  const friendObjMap = useMemo(
+    () => new Map<string, Friend>(data.friends.map((f) => [f.id, f])),
+    [data.friends]
+  );
   const friendMap = useMemo(
     () => new Map(data.friends.map((f) => [f.id, f.name])),
     [data.friends]
@@ -178,6 +211,39 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
     [unsettledLoanExpenses]
   );
 
+  const multiRecordParties = useMemo(() => {
+    const byParty = new Map<string, DebtTransaction[]>();
+    for (const tx of data.debtTransactions) {
+      if (!tx.isLoanExpense || getCreditRemaining(tx) <= 0) continue;
+      const arr = byParty.get(tx.friendId) || [];
+      arr.push(tx);
+      byParty.set(tx.friendId, arr);
+    }
+    const list: { party: Friend; records: DebtTransaction[]; totalRemaining: number }[] = [];
+    for (const [partyId, records] of byParty.entries()) {
+      if (records.length >= 2) {
+        const party = friendObjMap.get(partyId);
+        if (party) {
+          list.push({
+            party,
+            records,
+            totalRemaining:
+              Math.round(records.reduce((s, r) => s + getCreditRemaining(r), 0) * 100) / 100,
+          });
+        }
+      }
+    }
+    return list;
+  }, [data.debtTransactions, friendObjMap]);
+
+  const smartSettlePartyData = useMemo(
+    () =>
+      activeDialog.kind === 'smart'
+        ? multiRecordParties.find((p) => p.party.id === activeDialog.partyId) || null
+        : null,
+    [multiRecordParties, activeDialog]
+  );
+
   // Normal daily expenses ("দৈনিক খরচ", including settled loan-funded expense entries)
   const monthExpenses = useMemo(() => {
     return data.expenses
@@ -221,40 +287,54 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   }, [monthExpenses, selectedMonth, currentMonth, specificDateFilter, today]);
 
   const detailTx = useMemo(
-    () => (detailTxId ? data.debtTransactions.find((t) => t.id === detailTxId) || null : null),
-    [data.debtTransactions, detailTxId]
+    () =>
+      activeDialog.kind === 'detail'
+        ? data.debtTransactions.find((t) => t.id === activeDialog.txId) || null
+        : null,
+    [data.debtTransactions, activeDialog]
   );
   const settlingTx = useMemo(
-    () => (settlingTxId ? data.debtTransactions.find((t) => t.id === settlingTxId) || null : null),
-    [data.debtTransactions, settlingTxId]
+    () =>
+      activeDialog.kind === 'settle'
+        ? data.debtTransactions.find((t) => t.id === activeDialog.txId) || null
+        : null,
+    [data.debtTransactions, activeDialog]
   );
   const editingLoanTx = useMemo(
     () =>
-      editingLoanTxId ? data.debtTransactions.find((t) => t.id === editingLoanTxId) || null : null,
-    [data.debtTransactions, editingLoanTxId]
+      activeDialog.kind === 'edit_loan'
+        ? data.debtTransactions.find((t) => t.id === activeDialog.txId) || null
+        : null,
+    [data.debtTransactions, activeDialog]
   );
+  const pendingConfirm =
+    activeDialog.kind === 'confirm_settled' ? activeDialog.confirm : null;
 
   const handleRequestDeleteLoanTx = (tx: DebtTransaction) => {
     if ((tx.settlements?.length || 0) > 0) {
-      setPendingConfirm({ kind: 'delete', tx });
+      setActiveDialog({ kind: 'confirm_settled', confirm: { kind: 'delete', tx } });
     } else {
+      closeDialog();
       onDeleteDebtTransaction(tx.id);
     }
   };
 
   const renderExpenseRow = (exp: ExpenseEntry) => {
     const normCat = normalizeCategoryId(exp.category);
+    const isStoreCreditPayment = Boolean(exp.isStoreCreditPayment);
     const isLoanRepayTag = Boolean(
-      exp.linkedDebtSettlementId ||
-        exp.linkedLoanRepaymentId ||
-        normCat === 'loan_repayment'
+      !isStoreCreditPayment &&
+        (exp.linkedDebtSettlementId ||
+          exp.linkedLoanRepaymentId ||
+          normCat === 'loan_repayment')
     );
     const isDebtLinked = Boolean(
       !exp.isBazarWriteoff &&
+        !isStoreCreditPayment &&
         ((!exp.linkedDebtSettlementId && exp.linkedDebtTxId) ||
           normCat === 'debt_repayment')
     );
-    const isLoanLinked = Boolean(!isLoanRepayTag && exp.account === 'loan');
+    const isLoanLinked = Boolean(!isLoanRepayTag && !isStoreCreditPayment && exp.account === 'loan');
     const isFromUpcoming = Boolean(exp.linkedUpcomingId);
     const isFromEstimated = Boolean(exp.linkedEstimatedId);
     const isFromBazar = Boolean(exp.linkedBazarTripId);
@@ -291,6 +371,11 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
               {isBazarWriteoff && (
                 <span className="text-[11px] font-semibold text-[#F5A524] dark:text-amber-300 shrink-0">
                   · {isEn ? 'Written off' : 'ছেড়ে দেওয়া'}
+                </span>
+              )}
+              {isStoreCreditPayment && (
+                <span className="text-[11px] font-semibold text-[#E8590C] dark:text-[#FB923C] shrink-0">
+                  · {isEn ? 'Buy on Credit' : 'বাকিতে ক্রয়'}
                 </span>
               )}
               {isDebtLinked && (
@@ -560,6 +645,27 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
             </div>
           </div>
 
+          {multiRecordParties.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+              {multiRecordParties.map((mp) => (
+                <button
+                  key={mp.party.id}
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (isInDialogCloseCooldown()) return;
+                    setActiveDialog({ kind: 'smart', partyId: mp.party.id });
+                  }}
+                  className="min-h-[34px] px-3 rounded-xl bg-white dark:bg-[#1C1923] border border-[#E8590C]/35 text-[11px] font-bold text-[#E8590C] dark:text-[#FB923C] hover:bg-[#E8590C] hover:text-white transition-colors tabular-nums"
+                >
+                  {isEn
+                    ? `Smart Settle: ${mp.party.name} (${mp.records.length} · ${formatTaka(mp.totalRemaining, { lang })})`
+                    : `স্মার্ট সেটেল: ${mp.party.name} (${formatDigits(mp.records.length, lang)}টি · ${formatTaka(mp.totalRemaining, { lang })})`}
+                </button>
+              ))}
+            </div>
+          )}
+
           {unsettledLoanExpenses.length === 0 ? (
             <p className="text-xs text-[#7A8190] dark:text-amber-300 py-3 text-center">
               {isEn
@@ -571,7 +677,11 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
               {unsettledLoanExpenses.map((tx) => {
                 const cat = tx.expenseCategory || 'others';
                 const catLabel = getCategoryLabel(cat, lang, data.customCategories);
-                const friendName = friendMap.get(tx.friendId) || (isEn ? 'Friend' : 'বন্ধু');
+                const isStoreCredit = getCreditKind(tx, friendObjMap) === 'store_credit';
+                const urgency = getDueDateUrgency(tx.dueDate, today);
+                const friendName =
+                  friendMap.get(tx.friendId) ||
+                  (isStoreCredit ? (isEn ? 'Store' : 'দোকান') : isEn ? 'Friend' : 'বন্ধু');
                 const expPortion = getDebtTxExpensePortion(tx);
                 const settledSum = getDebtTxSettledAmount(tx);
                 const remaining = getDebtTxRemaining(tx);
@@ -587,13 +697,17 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                 return (
                   <div
                     key={tx.id}
-                    onClick={() => setDetailTxId(tx.id)}
+                    onClick={() => {
+                      if (isInDialogCloseCooldown()) return;
+                      setActiveDialog({ kind: 'detail', txId: tx.id });
+                    }}
                     role="button"
                     tabIndex={0}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
-                        setDetailTxId(tx.id);
+                        if (isInDialogCloseCooldown()) return;
+                        setActiveDialog({ kind: 'detail', txId: tx.id });
                       }
                     }}
                     className="py-3 flex items-center justify-between gap-2.5 cursor-pointer hover:bg-[#F5A524]/10 px-2 rounded-xl transition-colors"
@@ -609,6 +723,11 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                           <p className="text-sm font-semibold text-[#1F2430] dark:text-[#F1EEF5] truncate">
                             {tx.note || catLabel}
                           </p>
+                          {isStoreCredit && (
+                            <span className="text-[11px] font-semibold text-[#E8590C] dark:text-[#FB923C] whitespace-nowrap">
+                              · {isEn ? 'Buy on Credit' : 'বাকিতে ক্রয়'}
+                            </span>
+                          )}
                           <span
                             className={`text-[11px] font-semibold whitespace-nowrap ${
                               isPartial
@@ -622,8 +741,32 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                         <p className="text-xs text-[#7A8190] dark:text-slate-300 tabular-nums">
                           {catLabel} · {friendName} · {formatBengaliDate(tx.date, true, lang)}
                         </p>
+                        {tx.dueDate && (
+                          <p
+                            className={`text-[11px] font-semibold mt-0.5 ${
+                              urgency.state === 'overdue'
+                                ? 'text-red-600 dark:text-red-400'
+                                : urgency.state === 'due_soon'
+                                  ? 'text-orange-600 dark:text-orange-400'
+                                  : 'text-[#7A8190] dark:text-slate-400'
+                            }`}
+                          >
+                            {isEn ? 'Due:' : 'পরিশোধের তারিখ:'}{' '}
+                            {formatShortBengaliDate(tx.dueDate, lang)}
+                            {urgency.state === 'overdue'
+                              ? isEn
+                                ? ' (Overdue)'
+                                : ' (মেয়াদ পার)'
+                              : urgency.state === 'due_soon'
+                                ? isEn
+                                  ? ' (Due soon)'
+                                  : ' (শিগগির)'
+                                : ''}
+                          </p>
+                        )}
                         <p className="text-xs text-[#7A8190] dark:text-slate-400 tabular-nums mt-0.5">
-                          {isEn ? 'Expense' : 'খরচ'}: {formatTaka(expPortion, { lang })}
+                          {isEn ? 'Amount' : isStoreCredit ? 'বাকি' : 'খরচ'}:{' '}
+                          {formatTaka(expPortion, { lang })}
                           {tx.amount !== expPortion && (
                             <>
                               {' '}
@@ -653,7 +796,8 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          setSettlingTxId(tx.id);
+                          if (isInDialogCloseCooldown()) return;
+                          setActiveDialog({ kind: 'settle', txId: tx.id });
                         }}
                         className="min-h-[44px] px-3 rounded-[14px] bg-[#E8590C] hover:bg-[#D14B05] text-xs font-bold text-white flex items-center gap-1 whitespace-nowrap shrink-0"
                       >
@@ -757,21 +901,35 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
         friends={data.friends}
         customCategories={data.customCategories}
         lang={lang}
-        onClose={() => setDetailTxId(null)}
-        onOpenSettle={(tx) => setSettlingTxId(tx.id)}
-        onOpenEdit={(tx) => setEditingLoanTxId(tx.id)}
+        onClose={closeDialog}
+        onOpenSettle={(tx) => setActiveDialog({ kind: 'settle', txId: tx.id })}
+        onOpenEdit={(tx) => setActiveDialog({ kind: 'edit_loan', txId: tx.id })}
         onRequestDelete={handleRequestDeleteLoanTx}
         onUndoSettlement={onUndoDebtSettlement}
+        onUpdateSingleSettlement={onUpdateSingleSettlement}
       />
 
       <SettleLoanExpenseModal
         tx={settlingTx}
         friends={data.friends}
+        customCategories={data.customCategories}
         balances={balances}
         defaultAccount={data.settings.lastUsedAccount || 'cash'}
         lang={lang}
-        onClose={() => setSettlingTxId(null)}
+        onClose={closeDialog}
         onConfirmSettle={onSettleLoanDebt}
+      />
+
+      <SmartSettleModal
+        isOpen={Boolean(smartSettlePartyData)}
+        party={smartSettlePartyData?.party || null}
+        openRecords={smartSettlePartyData?.records || []}
+        customCategories={data.customCategories}
+        balances={balances}
+        defaultAccount={data.settings.lastUsedAccount || 'cash'}
+        lang={lang}
+        onClose={closeDialog}
+        onConfirmBatch={onSmartSettleBatch}
       />
 
       <EditLoanExpenseModal
@@ -781,12 +939,16 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
         customCategories={data.customCategories}
         onCreateCustomCategory={onCreateCustomCategory}
         lang={lang}
-        onClose={() => setEditingLoanTxId(null)}
+        onClose={closeDialog}
         onSave={(payload, editId, hasSettlements) => {
           if (hasSettlements) {
-            setPendingConfirm({ kind: 'edit', txId: editId, payload });
+            setActiveDialog({
+              kind: 'confirm_settled',
+              confirm: { kind: 'edit', txId: editId, payload },
+            });
           } else {
             onSaveDebtTransaction(payload, editId);
+            closeDialog();
           }
         }}
       />
@@ -794,7 +956,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
       <ConfirmSettledLoanActionModal
         pendingConfirm={pendingConfirm}
         lang={lang}
-        onCancel={() => setPendingConfirm(null)}
+        onCancel={closeDialog}
         onConfirm={() => {
           if (!pendingConfirm) return;
           if (pendingConfirm.kind === 'delete') {
@@ -802,7 +964,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
           } else {
             onSaveDebtTransaction(pendingConfirm.payload, pendingConfirm.txId);
           }
-          setPendingConfirm(null);
+          closeDialog();
         }}
       />
     </div>

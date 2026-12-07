@@ -191,6 +191,7 @@ export const BUILTIN_L2: BazarCatalogLevel2[] = [
 
   // সার্ভিস
   { id: 'svc_market', l1Id: 'services', nameBn: 'বাজার সার্ভিস', nameEn: 'Market Services' },
+  { id: 'svc_gas_fuel', l1Id: 'services', nameBn: 'গ্যাস ও জ্বালানি', nameEn: 'Gas & Fuel' },
 
   // অন্যান্য
   { id: 'other_general', l1Id: 'others', nameBn: 'সাধারণ', nameEn: 'General' },
@@ -417,6 +418,16 @@ export const BUILTIN_L3: BazarCatalogLevel3[] = [
   { id: 'svc_delivery', l1Id: 'services', l2Id: 'svc_market', nameBn: 'ডেলিভারি চার্জ', nameEn: 'Delivery Charge', defaultUnit: 'service', aliases: ['delivery'], isService: true },
   { id: 'svc_bag', l1Id: 'services', l2Id: 'svc_market', nameBn: 'ব্যাগ/প্যাকেজিং', nameEn: 'Carry Bag/Packaging', defaultUnit: 'pcs', aliases: ['bag', 'thonga', 'packaging'], isService: true },
 
+  // সার্ভিস > গ্যাস ও জ্বালানি
+  { id: 'gas_lpg_refill', l1Id: 'services', l2Id: 'svc_gas_fuel', nameBn: 'এলপিজি সিলিন্ডার রিফিল', nameEn: 'LPG Cylinder Refill', defaultUnit: 'pcs', aliases: ['gas', 'gash', 'lpg', 'cylinder', 'refill', 'gas cylinder', 'গ্যাস', 'সিলিন্ডার', 'গ্যাস সিলিন্ডার'] },
+  { id: 'gas_new_cylinder', l1Id: 'services', l2Id: 'svc_gas_fuel', nameBn: 'নতুন সিলিন্ডার', nameEn: 'New Cylinder', defaultUnit: 'pcs', aliases: ['gas', 'gash', 'lpg', 'cylinder', 'new cylinder', 'গ্যাস', 'সিলিন্ডার', 'নতুন সিলিন্ডার'] },
+  { id: 'gas_regulator', l1Id: 'services', l2Id: 'svc_gas_fuel', nameBn: 'রেগুলেটর', nameEn: 'Gas Regulator', defaultUnit: 'pcs', aliases: ['gas', 'gash', 'regulator', 'cylinder', 'গ্যাস', 'রেগুলেটর'] },
+  { id: 'gas_pipe', l1Id: 'services', l2Id: 'svc_gas_fuel', nameBn: 'গ্যাসের পাইপ', nameEn: 'Gas Pipe / Hose', defaultUnit: 'pcs', aliases: ['gas', 'gash', 'pipe', 'hose', 'gas pipe', 'গ্যাস', 'পাইপ'] },
+  { id: 'gas_lighter', l1Id: 'services', l2Id: 'svc_gas_fuel', nameBn: 'লাইটার', nameEn: 'Gas Lighter', defaultUnit: 'pcs', aliases: ['lighter', 'gas lighter', 'লাইটার', 'গ্যাস লাইটার'] },
+  { id: 'gas_match', l1Id: 'services', l2Id: 'svc_gas_fuel', nameBn: 'ম্যাচ', nameEn: 'Matchbox', defaultUnit: 'pcs', aliases: ['match', 'matchbox', 'দেশলাই', 'ম্যাচ'] },
+  { id: 'gas_kerosene', l1Id: 'services', l2Id: 'svc_gas_fuel', nameBn: 'কেরোসিন', nameEn: 'Kerosene', defaultUnit: 'l', aliases: ['kerosene', 'keroshin', 'কেরোসিন', 'তেল'] },
+  { id: 'gas_charcoal', l1Id: 'services', l2Id: 'svc_gas_fuel', nameBn: 'কাঠ-কয়লা', nameEn: 'Wood & Charcoal', defaultUnit: 'kg', aliases: ['charcoal', 'wood', 'koyla', 'কাঠ', 'কয়লা'] },
+
   // অন্যান্য > সাধারণ
   { id: 'candle_match', l1Id: 'others', l2Id: 'other_general', nameBn: 'মোমবাতি/ম্যাচ', nameEn: 'Candle/Match', defaultUnit: 'pcs', aliases: ['mombati', 'match', 'gas lighter'] },
   { id: 'battery', l1Id: 'others', l2Id: 'other_general', nameBn: 'ব্যাটারি', nameEn: 'Battery', defaultUnit: 'pcs', aliases: ['battery'] },
@@ -499,7 +510,10 @@ export function makeBazarItemKey(input: {
   return `custom::${input.l1Id}::${input.l2Id}::${input.name.trim().toLowerCase()}`;
 }
 
-export function mapBazarL1ToExpenseCategory(l1Id: string): string {
+export function mapBazarL1ToExpenseCategory(l1Id: string, l2Id?: string): string {
+  if (l2Id === 'svc_gas_fuel') {
+    return 'gas_cylinder';
+  }
   switch (l1Id) {
     case 'grocery':
     case 'vegetables':
@@ -514,6 +528,23 @@ export function mapBazarL1ToExpenseCategory(l1Id: string): string {
     default:
       return 'others';
   }
+}
+
+export function isGasCylinderBazarItem(input: {
+  l2Id?: string;
+  catalogId?: string;
+  name?: string;
+  nameBn?: string;
+  nameEn?: string;
+}): boolean {
+  if (input.l2Id === 'svc_gas_fuel') return true;
+  if (input.catalogId === 'gas_lpg_refill' || input.catalogId === 'gas_new_cylinder') return true;
+  const combined = `${input.name || ''} ${input.nameBn || ''} ${input.nameEn || ''}`.toLowerCase();
+  return (
+    combined.includes('সিলিন্ডার') ||
+    combined.includes('cylinder') ||
+    combined.includes('lpg')
+  );
 }
 
 // =============================================================================
@@ -541,6 +572,12 @@ const BANGLISH_SYNONYMS: [RegExp, string[]][] = [
   [/\b(saban|shaban)\b/g, ['সাবান', 'soap']],
   [/\b(biskut)\b/g, ['বিস্কুট', 'biscuits']],
   [/\b(shak|shobji|sobji)\b/g, ['শাক', 'সবজি']],
+  [/\b(gas|gash|lpg)\b/g, ['গ্যাস', 'সিলিন্ডার', 'cylinder', 'lpg']],
+  [/\b(cylinder|silindar|silinder)\b/g, ['সিলিন্ডার', 'গ্যাস', 'lpg', 'gas']],
+  [/\b(regulator)\b/g, ['রেগুলেটর']],
+  [/\b(kerosene|keroshin)\b/g, ['কেরোসিন']],
+  [/\b(koyla|charcoal)\b/g, ['কয়লা', 'কাঠ']],
+  [/\b(lighter)\b/g, ['লাইটার']],
 ];
 
 /**

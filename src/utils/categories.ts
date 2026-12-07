@@ -40,6 +40,7 @@ export const BUILTIN_CATEGORIES: CategoryDef[] = [
   // থাকা (Stay)
   { id: 'mess_bill', groupId: 'stay', nameBn: 'মেস বিল', nameEn: 'Mess Bill', color: '#0F766E' },
   { id: 'hostel_rent', groupId: 'stay', nameBn: 'হোস্টেল ভাড়া', nameEn: 'Hostel Rent', color: '#115E59' },
+  { id: 'gas_cylinder', groupId: 'stay', nameBn: 'গ্যাস সিলিন্ডার', nameEn: 'Gas Cylinder', color: '#EA580C' },
 
   // যাতায়াত (Transport)
   { id: 'transport', groupId: 'transport', nameBn: 'যাতায়াত', nameEn: 'Transport', color: '#0284C7' },

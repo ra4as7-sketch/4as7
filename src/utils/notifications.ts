@@ -1,10 +1,17 @@
-import { HisabData } from '../types';
+import { Friend, HisabData } from '../types';
 import {
   computeAccountBalances,
+  daysBetween,
   formatTaka,
   getAccountLabel,
   getTodayISO,
 } from './bengali';
+import {
+  getCreditKind,
+  getCreditRemaining,
+  isCreditRecord,
+  roundMoney,
+} from './creditRecords';
 
 interface CapLocalNotificationsPlugin {
   checkPermissions?: () => Promise<{ display: string }>;
@@ -215,7 +222,10 @@ export async function syncAppNotifications(data: HisabData): Promise<void> {
     }
   }
 
-  // 3. Loan & Debt due dates
+  // 3. Loan & Credit due dates
+  const friendMap = new Map<string, Friend>();
+  for (const f of data.friends || []) friendMap.set(f.id, f);
+
   if (reminders.debtDueEnabled) {
     const dueLoans = (data.loans || []).filter(
       (l) => Boolean(l.dueDate) && l.dueDate! <= today
@@ -232,6 +242,83 @@ export async function syncAppNotifications(data: HisabData): Promise<void> {
             : `${first.lenderName}-কে ঋণ পরিশোধের তারিখ হয়েছে (${formatTaka(first.amount, { lang })})।`
         );
         markSentFlag(flagKey);
+      }
+    }
+
+    const dueCredits = (data.debtTransactions || []).filter(
+      (tx) => isCreditRecord(tx) && Boolean(tx.dueDate) && tx.dueDate! <= today && getCreditRemaining(tx) > 0
+    );
+    if (dueCredits.length > 0) {
+      const first = dueCredits[0];
+      const partyName = friendMap.get(first.friendId)?.name || (isEn ? 'Store' : 'দোকান');
+      const rem = getCreditRemaining(first);
+      const isStore = getCreditKind(first, friendMap) === 'store_credit';
+      const flagKey = `credit_due_${today}_${first.id}`;
+      if (!flags[flagKey]) {
+        await sendLocalNotification(
+          3002,
+          isStore
+            ? isEn
+              ? 'Store Credit Payment Due'
+              : 'বাকিতে ক্রয় পরিশোধের তারিখ'
+            : isEn
+              ? 'Loan Expense Payment Due'
+              : 'ঋণের খরচ পরিশোধের তারিখ',
+          isEn
+            ? `Payment due for ${partyName}: ${formatTaka(rem, { lang })}`
+            : `${partyName}-কে পরিশোধের তারিখ হয়েছে: ${formatTaka(rem, { lang })}`
+        );
+        markSentFlag(flagKey);
+      }
+    }
+  }
+
+  // 3b. Weekly store credit reminder ("আপনার ৳... বাকি আছে, দোকান: ...")
+  if (reminders.storeCreditWeeklyEnabled !== false) {
+    const openStores = new Map<string, { name: string; total: number }>();
+    let totalStoreRemaining = 0;
+    for (const tx of data.debtTransactions || []) {
+      if (!isCreditRecord(tx)) continue;
+      if (getCreditKind(tx, friendMap) !== 'store_credit') continue;
+      const rem = getCreditRemaining(tx);
+      if (rem <= 0) continue;
+      totalStoreRemaining = roundMoney(totalStoreRemaining + rem);
+      const storeName = friendMap.get(tx.friendId)?.name || (isEn ? 'Store' : 'দোকান');
+      const prev = openStores.get(tx.friendId);
+      openStores.set(tx.friendId, {
+        name: storeName,
+        total: roundMoney((prev?.total || 0) + rem),
+      });
+    }
+
+    if (totalStoreRemaining > 0 && openStores.size > 0) {
+      const weeklyStorageKey = 'hisab_store_credit_weekly_last_v1';
+      let lastSentDate = '';
+      try {
+        lastSentDate = localStorage.getItem(weeklyStorageKey) || '';
+      } catch {
+        lastSentDate = '';
+      }
+      const shouldSend =
+        !lastSentDate || (lastSentDate <= today && daysBetween(lastSentDate, today) >= 7);
+      if (shouldSend) {
+        const storeNames = Array.from(openStores.values())
+          .sort((a, b) => b.total - a.total)
+          .slice(0, 3)
+          .map((s) => s.name)
+          .join(', ');
+        await sendLocalNotification(
+          3501,
+          isEn ? 'Open Store Credit Reminder' : 'দোকানের বাকি রিমাইন্ডার',
+          isEn
+            ? `You have ${formatTaka(totalStoreRemaining, { lang })} due, stores: ${storeNames}`
+            : `আপনার ${formatTaka(totalStoreRemaining, { lang })} বাকি আছে, দোকান: ${storeNames}`
+        );
+        try {
+          localStorage.setItem(weeklyStorageKey, today);
+        } catch {
+          // ignore
+        }
       }
     }
   }

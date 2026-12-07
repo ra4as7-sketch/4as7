@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -30,6 +30,7 @@ import {
   normalizeCategoryId,
   parseNumericInput,
 } from '../utils/bengali';
+import { isInDialogCloseCooldown, useDialogBackAndCooldown } from '../utils/dialogBackStack';
 import { AccountSelector } from './AccountSelector';
 import { CategoryIcon } from './CategoryIcon';
 import { CategoryPicker } from './CategoryPicker';
@@ -37,6 +38,22 @@ import { EstimatedUpcomingSection } from './EstimatedUpcomingSection';
 
 type UpcomingPart = 'fixed' | 'estimated';
 type UpcomingTabView = 'pending' | 'paid';
+
+type UpcomingDialogState =
+  | { kind: 'none' }
+  | { kind: 'form'; editingItemId: string | null }
+  | { kind: 'pay'; itemId: string }
+  | { kind: 'confirm_action'; actionKind: 'untick' | 'delete_paid'; itemId: string }
+  | {
+      kind: 'paid_edit_confirm';
+      editId: string;
+      itemPayload: Omit<UpcomingItem, 'id' | 'createdAt' | 'completed'>;
+      paidUpdates: {
+        paidAmount: number;
+        paidDate: string;
+        paidAccount: CashAccountId;
+      };
+    };
 
 interface UpcomingViewProps {
   data: HisabData;
@@ -56,7 +73,7 @@ interface UpcomingViewProps {
       amount?: number;
       date?: string;
     }
-  ) => void;
+  ) => boolean | void;
   onDeleteUpcoming: (id: string) => void;
   onDeleteRecurringTemplate: (id: string) => void;
   onSaveEstimated: (
@@ -75,7 +92,7 @@ interface UpcomingViewProps {
       actualAmount?: number;
       date?: string;
     }
-  ) => void;
+  ) => boolean | void;
   onDeleteEstimated: (id: string) => void;
   onMoveEstimatedToNextMonth: (ids: string[], targetMonthKey: string) => void;
   onCopyEstimatedFromMonth: (sourceMonthKey: string, targetMonthKey: string) => void;
@@ -122,9 +139,11 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
 
   const balances = useMemo(() => computeAccountBalances(data), [data]);
 
-  // Add / Edit modal state
-  const [showFormModal, setShowFormModal] = useState(false);
-  const [editingItem, setEditingItem] = useState<UpcomingItem | null>(null);
+  const [activeDialog, setActiveDialog] = useState<UpcomingDialogState>({ kind: 'none' });
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const isSubmittingRef = useRef(false);
+
+  // Add / Edit form fields
   const [name, setName] = useState('');
   const [amountStr, setAmountStr] = useState('');
   const [expectedDate, setExpectedDate] = useState(today);
@@ -138,19 +157,7 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
   );
   const [error, setError] = useState('');
 
-  // Confirm edit of paid item
-  const [pendingPaidEditConfirm, setPendingPaidEditConfirm] = useState<{
-    editId: string;
-    itemPayload: Omit<UpcomingItem, 'id' | 'createdAt' | 'completed'>;
-    paidUpdates: {
-      paidAmount: number;
-      paidDate: string;
-      paidAccount: CashAccountId;
-    };
-  } | null>(null);
-
-  // Tick-to-pay modal state
-  const [payingItem, setPayingItem] = useState<UpcomingItem | null>(null);
+  // Tick-to-pay form fields
   const [payAccount, setPayAccount] = useState<CashAccountId>(
     data.settings.lastUsedAccount || 'cash'
   );
@@ -158,11 +165,49 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
   const [payDate, setPayDate] = useState(today);
   const [payError, setPayError] = useState('');
 
-  // Undo / Delete paid item confirmation modal state
-  const [confirmAction, setConfirmAction] = useState<{
-    kind: 'untick' | 'delete_paid';
-    item: UpcomingItem;
-  } | null>(null);
+  const resetDialogForms = () => {
+    setPayAmountStr('');
+    setPayDate(today);
+    setPayAccount(data.settings.lastUsedAccount || 'cash');
+    setPayError('');
+    setError('');
+    setIsSubmitting(false);
+    isSubmittingRef.current = false;
+  };
+
+  const closeDialog = () => {
+    if (isSubmittingRef.current) return;
+    resetDialogForms();
+    setActiveDialog({ kind: 'none' });
+  };
+
+  useDialogBackAndCooldown(activeDialog.kind !== 'none', closeDialog, !isSubmittingRef.current);
+
+  const editingItem = useMemo(
+    () =>
+      activeDialog.kind === 'form' && activeDialog.editingItemId
+        ? data.upcoming.find((u) => u.id === activeDialog.editingItemId) || null
+        : null,
+    [activeDialog, data.upcoming]
+  );
+
+  const payingItem = useMemo(
+    () =>
+      activeDialog.kind === 'pay'
+        ? data.upcoming.find((u) => u.id === activeDialog.itemId) || null
+        : null,
+    [activeDialog, data.upcoming]
+  );
+
+  const confirmAction = useMemo(() => {
+    if (activeDialog.kind !== 'confirm_action') return null;
+    const item = data.upcoming.find((u) => u.id === activeDialog.itemId);
+    if (!item) return null;
+    return { kind: activeDialog.actionKind, item };
+  }, [activeDialog, data.upcoming]);
+
+  const pendingPaidEditConfirm =
+    activeDialog.kind === 'paid_edit_confirm' ? activeDialog : null;
 
   const allPendingItems = useMemo(() => {
     return data.upcoming
@@ -267,7 +312,7 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
   }, [balances, pendingThisMonthTotal]);
 
   const openAddModal = () => {
-    setEditingItem(null);
+    if (isInDialogCloseCooldown()) return;
     setName('');
     setAmountStr('');
     setExpectedDate(today);
@@ -275,11 +320,11 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
     setNote('');
     setIsRecurring(false);
     setError('');
-    setShowFormModal(true);
+    setActiveDialog({ kind: 'form', editingItemId: null });
   };
 
   const openEditModal = (item: UpcomingItem) => {
-    setEditingItem(item);
+    if (isInDialogCloseCooldown()) return;
     setName(item.name);
     setAmountStr(String(item.amount));
     setExpectedDate(item.expectedDate);
@@ -294,7 +339,7 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
         : data.settings.lastUsedAccount || 'cash'
     );
     setError('');
-    setShowFormModal(true);
+    setActiveDialog({ kind: 'form', editingItemId: item.id });
   };
 
   const handleSubmitForm = (e: React.FormEvent) => {
@@ -340,8 +385,8 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
         setError(isEn ? 'Select the paid date' : 'পরিশোধের তারিখ দিন');
         return;
       }
-      setShowFormModal(false);
-      setPendingPaidEditConfirm({
+      setActiveDialog({
+        kind: 'paid_edit_confirm',
         editId: editingItem.id,
         itemPayload: payload,
         paidUpdates: {
@@ -354,25 +399,26 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
     }
 
     onSaveUpcoming(payload, editingItem?.id);
-    setShowFormModal(false);
-    setEditingItem(null);
+    closeDialog();
   };
 
   const handleTickItem = (item: UpcomingItem) => {
+    if (isInDialogCloseCooldown()) return;
     if (item.completed) {
-      setConfirmAction({ kind: 'untick', item });
+      setActiveDialog({ kind: 'confirm_action', actionKind: 'untick', itemId: item.id });
     } else {
       setPayAccount(data.settings.lastUsedAccount || 'cash');
       setPayAmountStr(String(item.amount));
       setPayDate(today);
       setPayError('');
-      setPayingItem(item);
+      setActiveDialog({ kind: 'pay', itemId: item.id });
     }
   };
 
   const handleRequestDelete = (item: UpcomingItem) => {
+    if (isInDialogCloseCooldown()) return;
     if (item.completed) {
-      setConfirmAction({ kind: 'delete_paid', item });
+      setActiveDialog({ kind: 'confirm_action', actionKind: 'delete_paid', itemId: item.id });
     } else {
       onDeleteUpcoming(item.id);
     }
@@ -386,7 +432,7 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
 
   const confirmPayUpcoming = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!payingItem) return;
+    if (!payingItem || isSubmittingRef.current) return;
     if (!Number.isFinite(parsedPayAmount) || parsedPayAmount <= 0) {
       setPayError(isEn ? 'Enter a valid positive amount' : 'সঠিক ধনাত্মক টাকার পরিমাণ লিখুন');
       return;
@@ -395,12 +441,27 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
       setPayError(isEn ? 'Select the payment date' : 'পরিশোধের তারিখ দিন');
       return;
     }
-    onToggleComplete(payingItem.id, {
+    isSubmittingRef.current = true;
+    setIsSubmitting(true);
+    setPayError('');
+
+    const ok = onToggleComplete(payingItem.id, {
       account: payAccount,
       amount: Math.round(parsedPayAmount * 100) / 100,
       date: payDate,
     });
-    setPayingItem(null);
+
+    if (ok === false) {
+      isSubmittingRef.current = false;
+      setIsSubmitting(false);
+      setPayError(isEn ? 'Failed to save payment. Please try again.' : 'সংরক্ষণ করা যায়নি, আবার চেষ্টা করুন।');
+      return;
+    }
+
+    isSubmittingRef.current = false;
+    setIsSubmitting(false);
+    resetDialogForms();
+    setActiveDialog({ kind: 'none' });
   };
 
   const getDueStatus = (expected: string) => {
@@ -655,7 +716,10 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
                         <div className="flex items-start gap-2.5 min-w-0">
                           <button
                             type="button"
-                            onClick={() => handleTickItem(item)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleTickItem(item);
+                            }}
                             aria-label={
                               isEn
                                 ? `Mark ${item.name} as paid`
@@ -720,7 +784,10 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
                           </span>
                           <button
                             type="button"
-                            onClick={() => openEditModal(item)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openEditModal(item);
+                            }}
                             aria-label={isEn ? 'Edit upcoming expense' : 'সম্পাদনা'}
                             className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-[#7A8190] hover:text-[#E2136E] dark:hover:text-[#FF4D94]"
                           >
@@ -728,7 +795,10 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
                           </button>
                           <button
                             type="button"
-                            onClick={() => handleRequestDelete(item)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleRequestDelete(item);
+                            }}
                             aria-label={isEn ? 'Delete upcoming expense' : 'মুছুন'}
                             className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-[#7A8190] hover:text-[#E8590C] dark:hover:text-[#FB923C]"
                           >
@@ -782,7 +852,10 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
                         <div className="flex items-start gap-2.5 min-w-0">
                           <button
                             type="button"
-                            onClick={() => handleTickItem(item)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleTickItem(item);
+                            }}
                             aria-label={
                               isEn
                                 ? `Undo ${item.name}`
@@ -834,7 +907,10 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
                           </div>
                           <button
                             type="button"
-                            onClick={() => openEditModal(item)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openEditModal(item);
+                            }}
                             aria-label={isEn ? 'Edit paid upcoming expense' : 'সম্পাদনা'}
                             className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-[#7A8190] hover:text-[#E2136E] dark:hover:text-[#FF4D94]"
                           >
@@ -842,7 +918,10 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
                           </button>
                           <button
                             type="button"
-                            onClick={() => handleRequestDelete(item)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleRequestDelete(item);
+                            }}
                             aria-label={isEn ? 'Delete paid upcoming expense' : 'মুছুন'}
                             className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-[#7A8190] hover:text-[#E8590C]"
                           >
@@ -906,8 +985,14 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={isEn ? 'Confirm Payment' : 'পরিশোধ নিশ্চিত করুন'}
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isSubmittingRef.current) closeDialog();
+          }}
         >
-          <div className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl animate-wallet-in">
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl animate-wallet-in"
+          >
             <div className="w-10 h-1.5 bg-[#ECECF1] dark:bg-[#2A2536] rounded-full mx-auto mb-3 sm:hidden" />
             <div className="flex items-center justify-between mb-3">
               <div>
@@ -921,8 +1006,9 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() => setPayingItem(null)}
-                className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-[#7A8190] hover:bg-[#FDE7F1]/70 hover:text-[#E2136E] dark:hover:bg-[#FF4D94]/15 dark:hover:text-[#FF4D94]"
+                disabled={isSubmitting}
+                onClick={closeDialog}
+                className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-[#7A8190] hover:bg-[#FDE7F1]/70 hover:text-[#E2136E] dark:hover:bg-[#FF4D94]/15 dark:hover:text-[#FF4D94] disabled:opacity-50"
                 aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
               >
                 <X className="w-5 h-5" />
@@ -991,16 +1077,24 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
               <div className="flex gap-2.5 pt-1">
                 <button
                   type="button"
-                  onClick={() => setPayingItem(null)}
-                  className="flex-1 wallet-btn-secondary"
+                  disabled={isSubmitting}
+                  onClick={closeDialog}
+                  className="flex-1 wallet-btn-secondary disabled:opacity-50"
                 >
                   {isEn ? 'Cancel' : 'বাতিল'}
                 </button>
                 <button
                   type="submit"
-                  className="flex-[2] wallet-btn-primary"
+                  disabled={isSubmitting}
+                  className="flex-[2] wallet-btn-primary disabled:opacity-60 disabled:pointer-events-none"
                 >
-                  {isEn ? 'Confirm & Pay' : 'পরিশোধ নিশ্চিত করুন'}
+                  {isSubmitting
+                    ? isEn
+                      ? 'Saving...'
+                      : 'সংরক্ষণ হচ্ছে...'
+                    : isEn
+                      ? 'Confirm & Pay'
+                      : 'পরিশোধ নিশ্চিত করুন'}
                 </button>
               </div>
             </form>
@@ -1015,8 +1109,14 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={isEn ? 'Confirm Action' : 'নিশ্চিত করুন'}
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isSubmittingRef.current) closeDialog();
+          }}
         >
-          <div className="w-full sm:max-w-sm max-h-full overflow-y-auto rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl space-y-4 animate-wallet-in">
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-sm max-h-full overflow-y-auto rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl space-y-4 animate-wallet-in"
+          >
             <div className="w-10 h-1.5 bg-[#ECECF1] dark:bg-[#2A2536] rounded-full mx-auto mb-1 sm:hidden" />
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-xl bg-[#F5A524]/15 text-[#F5A524] dark:text-amber-400 flex items-center justify-center shrink-0">
@@ -1047,34 +1147,45 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
             <div className="flex gap-2.5">
               <button
                 type="button"
-                onClick={() => setConfirmAction(null)}
-                className="flex-1 wallet-btn-secondary"
+                disabled={isSubmitting}
+                onClick={closeDialog}
+                className="flex-1 wallet-btn-secondary disabled:opacity-50"
               >
                 {isEn ? 'Cancel' : 'বাতিল'}
               </button>
               <button
                 type="button"
+                disabled={isSubmitting}
                 onClick={() => {
+                  if (isSubmittingRef.current) return;
+                  isSubmittingRef.current = true;
+                  setIsSubmitting(true);
                   if (confirmAction.kind === 'untick') {
                     onToggleComplete(confirmAction.item.id);
                   } else {
                     onDeleteUpcoming(confirmAction.item.id);
                   }
-                  setConfirmAction(null);
+                  isSubmittingRef.current = false;
+                  setIsSubmitting(false);
+                  closeDialog();
                 }}
-                className={`flex-1 min-h-[48px] rounded-[14px] text-sm font-bold text-white ${
+                className={`flex-1 min-h-[48px] rounded-[14px] text-sm font-bold text-white disabled:opacity-60 disabled:pointer-events-none ${
                   confirmAction.kind === 'delete_paid'
                     ? 'bg-[#E8590C] hover:bg-[#D14B05]'
                     : 'bg-[#F5A524] hover:bg-[#D99018]'
                 }`}
               >
-                {confirmAction.kind === 'untick'
+                {isSubmitting
                   ? isEn
-                    ? 'Yes, Undo'
-                    : 'হ্যাঁ, ফেরান'
-                  : isEn
-                    ? 'Yes, Delete'
-                    : 'হ্যাঁ, মুছুন'}
+                    ? 'Saving...'
+                    : 'সংরক্ষণ হচ্ছে...'
+                  : confirmAction.kind === 'untick'
+                    ? isEn
+                      ? 'Yes, Undo'
+                      : 'হ্যাঁ, ফেরান'
+                    : isEn
+                      ? 'Yes, Delete'
+                      : 'হ্যাঁ, মুছুন'}
               </button>
             </div>
           </div>
@@ -1088,8 +1199,14 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={isEn ? 'Confirm Update' : 'আপডেট নিশ্চিত করুন'}
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isSubmittingRef.current) closeDialog();
+          }}
         >
-          <div className="w-full sm:max-w-sm max-h-full overflow-y-auto rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl space-y-4 animate-wallet-in">
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-sm max-h-full overflow-y-auto rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl space-y-4 animate-wallet-in"
+          >
             <div className="w-10 h-1.5 bg-[#ECECF1] dark:bg-[#2A2536] rounded-full mx-auto mb-1 sm:hidden" />
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-xl bg-[#FDE7F1] dark:bg-[#FF4D94]/15 text-[#E2136E] dark:text-[#FF4D94] flex items-center justify-center shrink-0">
@@ -1109,28 +1226,37 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
             <div className="flex gap-2.5">
               <button
                 type="button"
-                onClick={() => {
-                  setPendingPaidEditConfirm(null);
-                  setEditingItem(null);
-                }}
-                className="flex-1 wallet-btn-secondary"
+                disabled={isSubmitting}
+                onClick={closeDialog}
+                className="flex-1 wallet-btn-secondary disabled:opacity-50"
               >
                 {isEn ? 'Cancel' : 'বাতিল'}
               </button>
               <button
                 type="button"
+                disabled={isSubmitting}
                 onClick={() => {
+                  if (isSubmittingRef.current) return;
+                  isSubmittingRef.current = true;
+                  setIsSubmitting(true);
                   onSaveUpcoming(
                     pendingPaidEditConfirm.itemPayload,
                     pendingPaidEditConfirm.editId,
                     pendingPaidEditConfirm.paidUpdates
                   );
-                  setPendingPaidEditConfirm(null);
-                  setEditingItem(null);
+                  isSubmittingRef.current = false;
+                  setIsSubmitting(false);
+                  closeDialog();
                 }}
-                className="flex-1 wallet-btn-primary"
+                className="flex-1 wallet-btn-primary disabled:opacity-60 disabled:pointer-events-none"
               >
-                {isEn ? 'Confirm Update' : 'আপডেট নিশ্চিত করুন'}
+                {isSubmitting
+                  ? isEn
+                    ? 'Saving...'
+                    : 'সংরক্ষণ হচ্ছে...'
+                  : isEn
+                    ? 'Confirm Update'
+                    : 'আপডেট নিশ্চিত করুন'}
               </button>
             </div>
           </div>
@@ -1138,7 +1264,7 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
       )}
 
       {/* Add / Edit Upcoming Modal */}
-      {showFormModal && (
+      {activeDialog.kind === 'form' && (
         <div
           className="fixed modal-above-nav z-[60] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs"
           role="dialog"
@@ -1152,8 +1278,14 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
                 ? 'Add Upcoming Expense'
                 : 'নতুন আপকামিং খরচ যোগ'
           }
+          onClick={(e) => {
+            if (e.target === e.currentTarget) closeDialog();
+          }}
         >
-          <div className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl animate-wallet-in">
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl animate-wallet-in"
+          >
             <div className="w-10 h-1.5 bg-[#ECECF1] dark:bg-[#2A2536] rounded-full mx-auto mb-3 sm:hidden" />
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-lg font-bold text-[#1F2430] dark:text-[#F1EEF5]">
@@ -1167,10 +1299,7 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
               </h3>
               <button
                 type="button"
-                onClick={() => {
-                  setShowFormModal(false);
-                  setEditingItem(null);
-                }}
+                onClick={closeDialog}
                 className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-[#7A8190] hover:bg-[#FDE7F1]/70 hover:text-[#E2136E] dark:hover:bg-[#FF4D94]/15 dark:hover:text-[#FF4D94]"
                 aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
               >
@@ -1318,10 +1447,7 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
               <div className="flex gap-2.5 pt-1">
                 <button
                   type="button"
-                  onClick={() => {
-                    setShowFormModal(false);
-                    setEditingItem(null);
-                  }}
+                  onClick={closeDialog}
                   className="flex-1 wallet-btn-secondary"
                 >
                   {isEn ? 'Cancel' : 'বাতিল'}

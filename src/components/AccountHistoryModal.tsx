@@ -12,6 +12,7 @@ import {
   normalizeCategoryId,
 } from '../utils/bengali';
 import { getIncomeSourceLabel, normalizeIncomeSource } from '../utils/categories';
+import { useDialogBackAndCooldown } from '../utils/dialogBackStack';
 
 interface AccountHistoryModalProps {
   isOpen: boolean;
@@ -53,6 +54,8 @@ export const AccountHistoryModal: React.FC<AccountHistoryModalProps> = ({
   React.useEffect(() => {
     if (isOpen) setFilterAccount(initialAccount);
   }, [isOpen, initialAccount]);
+
+  useDialogBackAndCooldown(isOpen, onClose, true);
 
   const transactions = useMemo(() => {
     const friendMap = new Map(data.friends.map((f) => [f.id, f.name]));
@@ -436,12 +439,21 @@ export const AccountHistoryModal: React.FC<AccountHistoryModalProps> = ({
 
   return (
     <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          e.stopPropagation();
+          onClose();
+        }
+      }}
       className="fixed modal-above-nav z-[60] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-label={isEn ? 'Account Transaction History' : 'অ্যাকাউন্ট লেনদেনের ইতিহাস'}
     >
-      <div className="w-full sm:max-w-lg max-h-full flex flex-col rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl animate-wallet-in">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full sm:max-w-lg max-h-full flex flex-col rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl animate-wallet-in"
+      >
         <div className="w-10 h-1.5 bg-[#ECECF1] dark:bg-[#2A2536] rounded-full mx-auto mb-3 sm:hidden shrink-0" />
 
         <div className="flex items-center justify-between mb-3 shrink-0">

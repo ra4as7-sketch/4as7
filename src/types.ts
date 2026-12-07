@@ -34,6 +34,7 @@ export interface CustomCategory {
 
 export type CashAccountId = 'bkash' | 'bank' | 'cash';
 export type AccountId = CashAccountId | 'loan';
+export type ExpensePaymentSource = AccountId | 'credit';
 
 export type TabId =
   | 'home'
@@ -56,6 +57,8 @@ export interface ExpenseEntry {
   createdAt: number;
   linkedDebtTxId?: string;
   linkedDebtSettlementId?: string;
+  linkedBatchId?: string;
+  isStoreCreditPayment?: boolean;
   linkedLoanId?: string;
   linkedLoanRepaymentId?: string;
   linkedUpcomingId?: string;
@@ -124,6 +127,7 @@ export interface LoanEntry {
   note: string;
   receivedAccount?: CashAccountId; // set when loan money was received into bKash/Bank/Hand Cash
   linkedExpenseId?: string; // set when auto-created from a loan-funded expense
+  isAutoFromLoanExpense?: boolean;
   createdAt: number;
 }
 
@@ -185,13 +189,18 @@ export interface MonthlyRecord {
   categoryBudgets: Record<string, number>;
 }
 
+export type PartyType = 'person' | 'store' | 'friend';
+
 export interface Friend {
   id: string;
   name: string;
+  partyType?: PartyType;
   createdAt: number;
 }
 
 export type DebtTransactionType = 'gave' | 'took' | 'repayment_received' | 'repayment_paid';
+export type CreditRecordKind = 'person_loan' | 'store_credit';
+export type CreditSettlementStatus = 'unpaid' | 'partial' | 'settled';
 
 export interface DebtSettlement {
   id: string;
@@ -201,6 +210,7 @@ export interface DebtSettlement {
   account: CashAccountId;
   date: string; // YYYY-MM-DD
   linkedExpenseId?: string;
+  batchId?: string;
   createdAt: number;
 }
 
@@ -222,18 +232,20 @@ export interface DebtTransaction {
   amount: number;
   account: CashAccountId;
   date: string; // YYYY-MM-DD
+  dueDate?: string; // YYYY-MM-DD (optional due date for store credit / loan)
   note: string;
   createdAt: number;
   linkedExpenseId?: string;
   linkedIncomeId?: string;
-  // Loan-funded expense debt (counted as expense only when settled)
+  // Unified credit record (person_loan or store_credit)
   isLoanExpense?: boolean;
+  creditKind?: CreditRecordKind;
   expenseCategory?: ExpenseCategory;
   expensePortion?: number; // actual expense part (e.g. 70 out of 100 loan)
   extraCashAmount?: number; // extra cash received in hand (e.g. 30 out of 100 loan)
   extraCashAccount?: CashAccountId; // cash account that received extraCashAmount
   settlements?: DebtSettlement[];
-  settledDate?: string; // YYYY-MM-DD when fully settled
+  settledDate?: string; // YYYY-MM-DD derived cache when fully settled
   // Bazar extra spending debt (receivable from Home/fromWhom)
   isBazarExtra?: boolean;
   linkedBazarTripId?: string;
@@ -245,6 +257,7 @@ export type Language = 'bn' | 'en';
 export interface ReminderSettings {
   upcomingEnabled: boolean;
   debtDueEnabled: boolean;
+  storeCreditWeeklyEnabled?: boolean;
   dailyEnabled: boolean;
   dailyTime: string; // HH:MM (24h)
   lowBalanceEnabled: boolean;
@@ -263,6 +276,7 @@ export interface AppSettings {
   lowBalanceByAccount: Partial<Record<CashAccountId, number>>;
   reminders: ReminderSettings;
   reportPageUrl: string;
+  lastBackupDate?: string; // YYYY-MM-DD
 }
 
 // =============================================================================
@@ -334,6 +348,8 @@ export interface BazarListItem {
   actualTotalPrice?: number;
   pricePerUnit?: number;
   shopName?: string;
+  cylinderSize?: string;
+  deliveryCharge?: number;
   isGroupPayment?: boolean;
   boughtAt?: number;
   createdAt: number;
@@ -349,6 +365,8 @@ export interface BazarPurchaseRecord {
   nameBn?: string;
   nameEn?: string;
   varietyNote?: string;
+  cylinderSize?: string;
+  deliveryCharge?: number;
   date: string; // YYYY-MM-DD
   quantity: number;
   unit: BazarUnit;
@@ -410,6 +428,7 @@ export interface BazarSavedTemplateItem {
   unit: BazarUnit;
   estimatedPrice?: number;
   shopName?: string;
+  cylinderSize?: string;
   note?: string;
 }
 
@@ -432,6 +451,9 @@ export interface BazarItemMeta {
   lastShop?: string;
   buyCount?: number;
   lastBoughtAt?: number;
+  count?: number;
+  avgPrice?: number;
+  shopName?: string;
 }
 
 export interface HisabData {

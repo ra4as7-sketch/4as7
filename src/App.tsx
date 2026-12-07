@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Moon, Plus, Search, Settings, Sun } from 'lucide-react';
+import { Moon, Search, Settings, Sun } from 'lucide-react';
 import {
   AccountId,
   BazarCatalogLevel1,
@@ -20,6 +20,7 @@ import {
   EstimatedExpenseItem,
   ExpenseCategory,
   ExpenseEntry,
+  ExpensePaymentSource,
   ExpenseTemplate,
   Friend,
   HisabData,
@@ -27,6 +28,7 @@ import {
   Language,
   LoanEntry,
   LoanRepayment,
+  PartyType,
   ReminderSettings,
   SavingsGoal,
   SavingsTransaction,
@@ -44,7 +46,9 @@ import {
 import { normalizeReportPageUrl } from './config/reportViewer';
 import {
   computeAccountBalances,
+  formatTaka,
   generateId,
+  getAccountLabel,
   getBazarExtraDebtSummary,
   getCategoryLabel,
   getCurrentMonthKey,
@@ -55,6 +59,15 @@ import {
   getTodayISO,
   normalizeCategoryId,
 } from './utils/bengali';
+import {
+  getCreditKind,
+  getCreditRemaining,
+  roundMoney,
+  SettlementReceiptItem,
+  SettlementReceiptSummary,
+} from './utils/creditRecords';
+import { hasDialogOnBackStack, tryPopDialogBackHandler } from './utils/dialogBackStack';
+import { DataRepairResult, repairDuplicateData } from './utils/dataRepair';
 import {
   getBazarNodeName,
   makeBazarItemKey,
@@ -111,12 +124,16 @@ export default function App() {
   }>({ open: false, kind: 'monthly' });
 
   const [toast, setToast] = useState<{ msg: string; onUndo?: () => void } | null>(null);
+  const [preRepairBackup, setPreRepairBackup] = useState<HisabData | null>(null);
+  const [lastRepairResult, setLastRepairResult] = useState<DataRepairResult | null>(null);
 
   const mainScrollRef = useRef<HTMLElement | null>(null);
   const savedScrollTopRef = useRef<number>(0);
   const wasBackgroundLockedRef = useRef<boolean>(false);
   const tabHistoryRef = useRef<TabId[]>(['home']);
   const activeTabRef = useRef<TabId>('home');
+  const dataRef = useRef<HisabData>(data);
+  dataRef.current = data;
   const overlaysRef = useRef({
     moreMenuOpen: false,
     expenseSheetOpen: false,
@@ -527,23 +544,57 @@ export default function App() {
 
   const resolveOrCreateFriend = (
     friends: Friend[],
-    options?: { loanFriendId?: string; loanFriendName?: string; friendId?: string; friendName?: string }
+    options?: {
+      loanFriendId?: string;
+      loanFriendName?: string;
+      friendId?: string;
+      friendName?: string;
+      partyType?: PartyType;
+    }
   ): { friendId: string; nextFriends: Friend[] } => {
     const idCandidate = options?.loanFriendId || options?.friendId;
-    if (idCandidate && friends.some((f) => f.id === idCandidate)) {
-      return { friendId: idCandidate, nextFriends: friends };
+    if (idCandidate) {
+      const foundById = friends.find((f) => f.id === idCandidate);
+      if (foundById) {
+        if (options?.partyType === 'store' && foundById.partyType !== 'store') {
+          return {
+            friendId: foundById.id,
+            nextFriends: friends.map((f) =>
+              f.id === foundById.id ? { ...f, partyType: 'store' as const } : f
+            ),
+          };
+        }
+        return { friendId: idCandidate, nextFriends: friends };
+      }
     }
     const rawName = (options?.loanFriendName || options?.friendName || '').trim();
-    const fallbackName = rawName || (isEn ? 'Friend' : 'বন্ধু');
+    const fallbackName =
+      rawName ||
+      (options?.partyType === 'store'
+        ? isEn
+          ? 'Store'
+          : 'দোকান'
+        : isEn
+          ? 'Friend'
+          : 'বন্ধু');
     const existing = friends.find(
       (f) => f.name.trim().toLowerCase() === fallbackName.toLowerCase()
     );
     if (existing) {
+      if (options?.partyType === 'store' && existing.partyType !== 'store') {
+        return {
+          friendId: existing.id,
+          nextFriends: friends.map((f) =>
+            f.id === existing.id ? { ...f, partyType: 'store' as const } : f
+          ),
+        };
+      }
       return { friendId: existing.id, nextFriends: friends };
     }
     const created: Friend = {
       id: generateId(),
       name: fallbackName,
+      partyType: options?.partyType,
       createdAt: Date.now(),
     };
     return { friendId: created.id, nextFriends: [...friends, created] };
@@ -552,9 +603,15 @@ export default function App() {
   const buildLoanSettlementExpenseNote = (
     friendName: string,
     category: ExpenseCategory,
-    origNote: string
+    origNote: string,
+    isStoreCredit = false
   ): string => {
     const cleanNote = origNote.trim();
+    if (isStoreCredit) {
+      if (cleanNote) return cleanNote;
+      const catText = getCategoryLabel(category, lang, data.customCategories);
+      return `${friendName} (${catText})`;
+    }
     if (cleanNote) {
       return isEn
         ? `${cleanNote}, borrowed from ${friendName}`
@@ -567,8 +624,9 @@ export default function App() {
   };
 
   /**
-   * Re-allocates settlements chronologically for a loan-funded debt transaction:
+   * Re-allocates settlements chronologically for a credit record (person loan or store credit):
    * - Expense portion is expensed FIRST (creating/updating linked ExpenseEntry items)
+   * - Store credit keeps original category & original note and sets isStoreCreditPayment: true
    * - Extra cash returned beyond the expense portion does NOT create an ExpenseEntry
    * - Any orphaned linked ExpenseEntry items are removed
    */
@@ -577,13 +635,22 @@ export default function App() {
     friends: Friend[],
     expenses: ExpenseEntry[]
   ): { updatedTx: DebtTransaction; nextExpenses: ExpenseEntry[] } => {
+    const friendMap = new Map<string, Friend>(friends.map((f) => [f.id, f]));
+    const creditKind = getCreditKind(rawTx, friendMap);
+    const isStoreCredit = creditKind === 'store_credit';
     const friendName =
-      friends.find((f) => f.id === rawTx.friendId)?.name || (isEn ? 'Friend' : 'বন্ধু');
+      friendMap.get(rawTx.friendId)?.name ||
+      (isStoreCredit ? (isEn ? 'Store' : 'দোকান') : isEn ? 'Friend' : 'বন্ধু');
     const savedCategory = normalizeCategoryId(rawTx.expenseCategory || 'others');
     const totalLoan = Math.max(0, Math.round(rawTx.amount * 100) / 100);
     const expensePortion = getDebtTxExpensePortion({ ...rawTx, amount: totalLoan });
     const extraCashAmount = Math.max(0, Math.round((totalLoan - expensePortion) * 100) / 100);
-    const settleExpNote = buildLoanSettlementExpenseNote(friendName, savedCategory, rawTx.note);
+    const settleExpNote = buildLoanSettlementExpenseNote(
+      friendName,
+      savedCategory,
+      rawTx.note,
+      isStoreCredit
+    );
 
     const sortedSettlements = [...(rawTx.settlements || [])].sort(
       (a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt
@@ -636,6 +703,8 @@ export default function App() {
             note: settleExpNote,
             linkedDebtTxId: rawTx.id,
             linkedDebtSettlementId: st.id,
+            linkedBatchId: st.batchId,
+            isStoreCreditPayment: isStoreCredit,
           };
         } else {
           linkedExpenseId = generateId();
@@ -649,6 +718,8 @@ export default function App() {
             createdAt: st.createdAt,
             linkedDebtTxId: rawTx.id,
             linkedDebtSettlementId: st.id,
+            linkedBatchId: st.batchId,
+            isStoreCreditPayment: isStoreCredit,
           });
         }
         activeLinkedExpenseIds.add(linkedExpenseId);
@@ -685,6 +756,7 @@ export default function App() {
     const updatedTx: DebtTransaction = {
       ...rawTx,
       type: 'took',
+      creditKind,
       amount: totalLoan,
       isLoanExpense: true,
       expensePortion,
@@ -701,7 +773,9 @@ export default function App() {
   };
 
   const handleSaveExpense = (
-    entry: Omit<ExpenseEntry, 'id' | 'createdAt'>,
+    entry: Omit<ExpenseEntry, 'id' | 'createdAt' | 'account'> & {
+      account: ExpensePaymentSource;
+    },
     editId?: string,
     options?: {
       loanFriendId?: string;
@@ -709,8 +783,130 @@ export default function App() {
       loanAmount?: number;
       extraCashAccount?: CashAccountId;
       saveAsTemplate?: boolean;
+      storeId?: string;
+      storeName?: string;
+      dueDate?: string;
+      creditPaymentAccount?: CashAccountId;
+      creditImmediatePaidAmount?: number;
     }
   ) => {
+    // Store credit purchase ("বাকিতে ক্রয়"): creates ONE DebtTransaction under that store.
+    // Supports full credit (no immediate payment) or immediate/partial payment from an account.
+    if (entry.account === 'credit') {
+      const roundedAmount = Math.round(entry.amount * 100) / 100;
+      const cleanDue = options?.dueDate?.trim() || undefined;
+      const immediateAcc = options?.creditPaymentAccount;
+      const rawImmediate = options?.creditImmediatePaidAmount ?? 0;
+      const immediatePaid =
+        immediateAcc && Number.isFinite(rawImmediate) && rawImmediate > 0
+          ? Math.min(roundedAmount, Math.round(rawImmediate * 100) / 100)
+          : 0;
+
+      updateData((prev) => {
+        const now = Date.now();
+        const { friendId, nextFriends } = resolveOrCreateFriend(prev.friends, {
+          friendId: options?.storeId,
+          friendName: options?.storeName,
+          partyType: 'store',
+        });
+
+        const baseStoreTx: DebtTransaction = {
+          id: generateId(),
+          friendId,
+          type: 'took',
+          creditKind: 'store_credit',
+          amount: roundedAmount,
+          expensePortion: roundedAmount,
+          extraCashAmount: 0,
+          account: immediateAcc || prev.settings.lastUsedAccount || 'cash',
+          date: entry.date,
+          dueDate: cleanDue,
+          note: entry.note.trim(),
+          createdAt: now,
+          isLoanExpense: true,
+          expenseCategory: entry.category,
+          settlements:
+            immediateAcc && immediatePaid > 0
+              ? [
+                  {
+                    id: generateId(),
+                    amount: immediatePaid,
+                    account: immediateAcc,
+                    date: entry.date,
+                    createdAt: now,
+                  },
+                ]
+              : [],
+        };
+
+        const cleanedExpenses = editId
+          ? prev.expenses.filter((e) => e.id !== editId)
+          : prev.expenses;
+
+        const { updatedTx: finalStoreTx, nextExpenses } =
+          immediateAcc && immediatePaid > 0
+            ? reconcileLoanExpenseTxAndSettlements(
+                baseStoreTx,
+                nextFriends,
+                cleanedExpenses
+              )
+            : { updatedTx: baseStoreTx, nextExpenses: cleanedExpenses };
+
+        const nextLoans = editId
+          ? (prev.loans || []).filter((l) => l.linkedExpenseId !== editId)
+          : prev.loans || [];
+        const nextUpcoming = editId
+          ? prev.upcoming.map((u) =>
+              u.convertedExpenseId === editId
+                ? { ...u, convertedExpenseId: undefined, convertedDebtTxId: finalStoreTx.id }
+                : u
+            )
+          : prev.upcoming;
+        const nextEstimated = editId
+          ? (prev.estimatedExpenses || []).map((est) =>
+              est.linkedExpenseId === editId
+                ? {
+                    ...est,
+                    completed: false,
+                    actualAmount: undefined,
+                    paidDate: undefined,
+                    paidAccount: undefined,
+                    linkedExpenseId: undefined,
+                  }
+                : est
+            )
+          : prev.estimatedExpenses || [];
+
+        return {
+          ...prev,
+          friends: nextFriends,
+          debtTransactions: [...prev.debtTransactions, finalStoreTx],
+          expenses: nextExpenses,
+          loans: nextLoans,
+          upcoming: nextUpcoming,
+          estimatedExpenses: nextEstimated,
+          settings: {
+            ...prev.settings,
+            lastUsedAccount: immediateAcc || prev.settings.lastUsedAccount,
+            onboardingDismissed: true,
+          },
+        };
+      });
+      notify(
+        immediatePaid > 0
+          ? immediatePaid < roundedAmount
+            ? isEn
+              ? 'Immediate payment recorded & remainder saved as store credit'
+              : 'আংশিক পরিশোধ হয়েছে এবং বাকিটা “বাকিতে ক্রয়” হিসেবে সংরক্ষিত হয়েছে'
+            : isEn
+              ? 'Full purchase paid & recorded'
+              : 'সম্পূর্ণ টাকা পরিশোধসহ ক্রয় সংরক্ষিত হয়েছে'
+          : isEn
+            ? 'Saved as store credit under Debts'
+            : '“বাকিতে ক্রয়” দেনা-পাওনায় সংরক্ষিত হয়েছে'
+      );
+      return;
+    }
     // Loan-funded expense: does NOT create a normal ExpenseEntry.
     // Creates an 'I took' DebtTransaction tagged 'খরচের জন্য ধার' with expensePortion & extraCashAmount.
     if (entry.account === 'loan') {
@@ -733,12 +929,14 @@ export default function App() {
           id: generateId(),
           friendId,
           type: 'took',
+          creditKind: 'person_loan',
           amount: roundedLoan,
           expensePortion: roundedExpense,
           extraCashAmount: extraCash,
           extraCashAccount: extraAcc,
           account: extraAcc || prev.settings.lastUsedAccount || 'cash',
           date: entry.date,
+          dueDate: options?.dueDate?.trim() || undefined,
           note: entry.note.trim(),
           createdAt: now,
           isLoanExpense: true,
@@ -804,6 +1002,7 @@ export default function App() {
     updateData((prev) => {
       const now = Date.now();
       const expId = editId || generateId();
+      const cashAccount = entry.account as CashAccountId;
       const existingExp = editId ? prev.expenses.find((e) => e.id === editId) : undefined;
       let nextLoans = [...(prev.loans || [])];
       let nextRepayments = [...(prev.loanRepayments || [])];
@@ -815,10 +1014,13 @@ export default function App() {
             e.id === editId
               ? {
                   ...entry,
+                  account: cashAccount,
                   id: expId,
                   createdAt: existingExp ? existingExp.createdAt : now,
                   linkedDebtTxId: existingExp?.linkedDebtTxId,
                   linkedDebtSettlementId: existingExp?.linkedDebtSettlementId,
+                  linkedBatchId: existingExp?.linkedBatchId,
+                  isStoreCreditPayment: existingExp?.isStoreCreditPayment,
                   linkedLoanRepaymentId: existingExp?.linkedLoanRepaymentId,
                   linkedLoanId: existingExp?.linkedLoanRepaymentId
                     ? existingExp.linkedLoanId
@@ -834,6 +1036,7 @@ export default function App() {
             ...prev.expenses,
             {
               ...entry,
+              account: cashAccount,
               id: expId,
               createdAt: now,
             },
@@ -845,7 +1048,7 @@ export default function App() {
                 ...u,
                 paidAmount: entry.amount,
                 paidDate: entry.date,
-                paidAccount: entry.account,
+                paidAccount: cashAccount,
                 category: entry.category,
               }
             : u
@@ -858,8 +1061,7 @@ export default function App() {
                 ...est,
                 actualAmount: entry.amount,
                 paidDate: entry.date,
-                paidAccount:
-                  entry.account !== 'loan' ? entry.account : est.paidAccount,
+                paidAccount: cashAccount,
                 category: entry.category,
               }
             : est
@@ -955,7 +1157,12 @@ export default function App() {
       }
 
       let nextTemplates = prev.expenseTemplates || [];
-      if (!editId && options?.saveAsTemplate && entry.account !== 'loan') {
+      if (
+        !editId &&
+        options?.saveAsTemplate &&
+        entry.account !== 'loan' &&
+        entry.account !== 'credit'
+      ) {
         const tplName =
           entry.note.trim() ||
           getCategoryLabel(entry.category, lang, prev.customCategories);
@@ -1228,12 +1435,24 @@ export default function App() {
       amount?: number;
       date?: string;
     }
-  ) => {
+  ): boolean => {
+    const currentTarget = dataRef.current.upcoming.find((u) => u.id === id);
+    if (!currentTarget) return false;
     const today = getTodayISO();
+    const wasCompleted = currentTarget.completed;
+
+    if (!wasCompleted) {
+      const checkAmt = roundMoney(params?.amount ?? currentTarget.amount);
+      const checkDate = params?.date || today;
+      if (!Number.isFinite(checkAmt) || checkAmt <= 0 || !checkDate) return false;
+    }
+
     let msg = '';
+    let changed = false;
     updateData((prev) => {
       const target = prev.upcoming.find((u) => u.id === id);
       if (!target) return prev;
+      changed = true;
 
       if (!target.completed) {
         const usedAcc: CashAccountId =
@@ -1361,7 +1580,18 @@ export default function App() {
         };
       }
     });
-    if (msg) notify(msg);
+    if (!changed) return false;
+    if (!msg) {
+      msg = !wasCompleted
+        ? isEn
+          ? `${currentTarget.name} added to daily expenses`
+          : `${currentTarget.name} দৈনিক খরচে যুক্ত হয়েছে`
+        : isEn
+          ? 'Marked as unpaid and balance restored'
+          : 'অপরিশোধিত অবস্থায় ফেরানো হয়েছে এবং ব্যালেন্স পুনরুদ্ধার হয়েছে';
+    }
+    notify(msg, !wasCompleted ? () => handleToggleUpcomingComplete(id) : undefined);
+    return true;
   };
 
   const handleSaveLoan = (
@@ -1678,13 +1908,25 @@ export default function App() {
       actualAmount?: number;
       date?: string;
     }
-  ) => {
+  ): boolean => {
+    const currentTarget = (dataRef.current.estimatedExpenses || []).find((e) => e.id === id);
+    if (!currentTarget) return false;
     const today = getTodayISO();
+    const wasCompleted = currentTarget.completed;
+
+    if (!wasCompleted) {
+      const checkAmt = roundMoney(params?.actualAmount ?? currentTarget.estimatedAmount);
+      const checkDate = params?.date || today;
+      if (!Number.isFinite(checkAmt) || checkAmt <= 0 || !checkDate) return false;
+    }
+
     let msg = '';
+    let changed = false;
     updateData((prev) => {
       const list = prev.estimatedExpenses || [];
       const target = list.find((e) => e.id === id);
       if (!target) return prev;
+      changed = true;
 
       if (!target.completed) {
         const usedAcc: CashAccountId =
@@ -1758,7 +2000,18 @@ export default function App() {
         };
       }
     });
-    if (msg) notify(msg);
+    if (!changed) return false;
+    if (!msg) {
+      msg = !wasCompleted
+        ? isEn
+          ? `${currentTarget.name} saved to daily expenses`
+          : `${currentTarget.name} দৈনিক খরচে যুক্ত হয়েছে`
+        : isEn
+          ? 'Marked as unspent and balance restored'
+          : 'অপরিশোধিত অবস্থায় ফেরানো হয়েছে এবং ব্যালেন্স পুনরুদ্ধার হয়েছে';
+    }
+    notify(msg, !wasCompleted ? () => handleToggleEstimatedComplete(id) : undefined);
+    return true;
   };
 
   const handleDeleteEstimatedExpense = (id: string) => {
@@ -1942,6 +2195,8 @@ export default function App() {
       actualUnit: BazarUnit;
       actualTotalPrice: number;
       pricePerUnit: number;
+      cylinderSize?: string;
+      deliveryCharge?: number;
     }[];
   }) => {
     const today = getTodayISO();
@@ -1959,6 +2214,8 @@ export default function App() {
           actualUnit: entry.actualUnit,
           actualTotalPrice: entry.actualTotalPrice,
           pricePerUnit: entry.pricePerUnit,
+          cylinderSize: entry.cylinderSize !== undefined ? entry.cylinderSize : it.cylinderSize,
+          deliveryCharge: entry.deliveryCharge !== undefined ? entry.deliveryCharge : it.deliveryCharge,
           shopName: cleanShop !== undefined ? cleanShop : it.shopName,
           isGroupPayment: true,
           boughtAt: it.boughtAt || now,
@@ -1988,6 +2245,8 @@ export default function App() {
           nameBn: target.nameBn,
           nameEn: target.nameEn,
           varietyNote: target.varietyNote,
+          cylinderSize: entry.cylinderSize !== undefined ? entry.cylinderSize : target.cylinderSize,
+          deliveryCharge: entry.deliveryCharge !== undefined ? entry.deliveryCharge : target.deliveryCharge,
           date: today,
           quantity: entry.actualQty,
           unit: entry.actualUnit,
@@ -2069,6 +2328,8 @@ export default function App() {
     actualTotalPrice: number;
     pricePerUnit: number;
     shopName?: string;
+    cylinderSize?: string;
+    deliveryCharge?: number;
   }) => {
     const today = getTodayISO();
     const now = Date.now();
@@ -2088,6 +2349,10 @@ export default function App() {
               actualTotalPrice: payload.actualTotalPrice,
               pricePerUnit: payload.pricePerUnit,
               shopName: payload.shopName,
+              cylinderSize:
+                payload.cylinderSize !== undefined ? payload.cylinderSize : it.cylinderSize,
+              deliveryCharge:
+                payload.deliveryCharge !== undefined ? payload.deliveryCharge : it.deliveryCharge,
               isGroupPayment: false,
               boughtAt: it.boughtAt || now,
             }
@@ -2110,6 +2375,10 @@ export default function App() {
         nameBn: target.nameBn,
         nameEn: target.nameEn,
         varietyNote: target.varietyNote,
+        cylinderSize:
+          payload.cylinderSize !== undefined ? payload.cylinderSize : target.cylinderSize,
+        deliveryCharge:
+          payload.deliveryCharge !== undefined ? payload.deliveryCharge : target.deliveryCharge,
         date: today,
         quantity: payload.actualQty,
         unit: payload.actualUnit,
@@ -2361,31 +2630,42 @@ export default function App() {
             });
           }
         } else {
-          const byL1 = new Map<string, BazarListItem[]>();
+          const byGroup = new Map<string, { l1Id: string; l2Id?: string; items: BazarListItem[] }>();
           for (const it of bought) {
-            const arr = byL1.get(it.l1Id) || [];
-            arr.push(it);
-            byL1.set(it.l1Id, arr);
+            const groupKey = it.l2Id === 'svc_gas_fuel' ? 'svc_gas_fuel' : it.l1Id;
+            const existing = byGroup.get(groupKey);
+            if (existing) {
+              existing.items.push(it);
+            } else {
+              byGroup.set(groupKey, {
+                l1Id: it.l1Id,
+                l2Id: it.l2Id === 'svc_gas_fuel' ? 'svc_gas_fuel' : undefined,
+                items: [it],
+              });
+            }
           }
           let idx = 0;
-          for (const [l1Id, items] of byL1.entries()) {
+          for (const grp of byGroup.values()) {
             const catSum =
               Math.round(
-                items.reduce((s, i) => s + (i.actualTotalPrice || 0), 0) * 100
+                grp.items.reduce((s, i) => s + (i.actualTotalPrice || 0), 0) * 100
               ) / 100;
             if (catSum <= 0) continue;
-            const l1Name = getBazarNodeName(catalog.l1Map.get(l1Id), lang, l1Id);
-            const namesPreview = items
+            const groupLabel =
+              grp.l2Id === 'svc_gas_fuel'
+                ? getBazarNodeName(catalog.l2Map.get('svc_gas_fuel'), lang, isEn ? 'Gas & Fuel' : 'গ্যাস ও জ্বালানি')
+                : getBazarNodeName(catalog.l1Map.get(grp.l1Id), lang, grp.l1Id);
+            const namesPreview = grp.items
               .slice(0, 3)
               .map((b) => (isEn ? b.nameEn || b.name : b.nameBn || b.name))
               .join(', ');
             createdExpenses.push({
               id: generateId(),
               amount: catSum,
-              category: mapBazarL1ToExpenseCategory(l1Id),
+              category: mapBazarL1ToExpenseCategory(grp.l1Id, grp.l2Id),
               account: params.account,
               date: params.date,
-              note: `${l1Name} (${namesPreview}${items.length > 3 ? '…' : ''})`,
+              note: `${groupLabel} (${namesPreview}${grp.items.length > 3 ? '…' : ''})`,
               createdAt: now + idx,
               linkedBazarTripId: tripId,
             });
@@ -2531,6 +2811,7 @@ export default function App() {
         nameBn: i.nameBn,
         nameEn: i.nameEn,
         varietyNote: i.varietyNote,
+        cylinderSize: i.cylinderSize,
         plannedQty: i.plannedQty,
         unit: i.unit,
         estimatedPrice: i.estimatedPrice,
@@ -2938,8 +3219,19 @@ export default function App() {
   const handleReceiveBazarExtraDebt = (
     debtTxId: string,
     params: { amount: number; account: CashAccountId; date: string; note?: string }
-  ) => {
-    let fullySettled = false;
+  ): boolean => {
+    const targetNow = dataRef.current.debtTransactions.find((t) => t.id === debtTxId);
+    if (!targetNow || !targetNow.isBazarExtra) return false;
+    const summaryNow = getBazarExtraDebtSummary(targetNow);
+    const amtNow = Math.min(summaryNow.remaining, roundMoney(params.amount));
+    if (!Number.isFinite(amtNow) || amtNow <= 0 || !params.date) return false;
+
+    const resId = generateId();
+    const fullySettled = Math.max(0, roundMoney(summaryNow.remaining - amtNow)) === 0;
+    const partyName =
+      dataRef.current.friends.find((f) => f.id === targetNow.friendId)?.name ||
+      (isEn ? 'Home' : 'বাড়ি');
+
     updateData((prev) => {
       const tx = prev.debtTransactions.find((t) => t.id === debtTxId);
       if (!tx || !tx.isBazarExtra) return prev;
@@ -2948,7 +3240,7 @@ export default function App() {
       if (amt <= 0) return prev;
 
       const res: BazarDebtResolution = {
-        id: generateId(),
+        id: resId,
         kind: 'receive',
         amount: amt,
         account: params.account,
@@ -2957,8 +3249,6 @@ export default function App() {
         createdAt: Date.now(),
       };
       const nextResolutions = [...(tx.bazarResolutions || []), res];
-      const nextRem = Math.max(0, Math.round((summary.remaining - amt) * 100) / 100);
-      fullySettled = nextRem === 0;
 
       return {
         ...prev,
@@ -2974,19 +3264,33 @@ export default function App() {
     notify(
       fullySettled
         ? isEn
-          ? 'Bazar extra received & settled'
-          : 'পাওনা টাকা অ্যাকাউন্টে যোগ হয়েছে ও সেটেল হয়েছে'
+          ? `Received ${formatTaka(amtNow, { lang })} · ${partyName} (${getAccountLabel(params.account, lang)})`
+          : `পাওনা আদায় ${formatTaka(amtNow, { lang })} · ${partyName} (${getAccountLabel(params.account, lang)})`
         : isEn
-          ? 'Partial Bazar extra received'
-          : 'আংশিক পাওনা অ্যাকাউন্টে যোগ হয়েছে'
+          ? `Partial received ${formatTaka(amtNow, { lang })} · ${partyName} (${getAccountLabel(params.account, lang)})`
+          : `আংশিক আদায় ${formatTaka(amtNow, { lang })} · ${partyName} (${getAccountLabel(params.account, lang)})`,
+      () => handleUndoBazarDebtResolution(debtTxId, resId)
     );
+    return true;
   };
 
   const handleWriteOffBazarExtraDebt = (
     debtTxId: string,
     params: { amount: number; date: string; note?: string }
-  ) => {
-    let fullySettled = false;
+  ): boolean => {
+    const targetNow = dataRef.current.debtTransactions.find((t) => t.id === debtTxId);
+    if (!targetNow || !targetNow.isBazarExtra) return false;
+    const summaryNow = getBazarExtraDebtSummary(targetNow);
+    const amtNow = Math.min(summaryNow.remaining, roundMoney(params.amount));
+    if (!Number.isFinite(amtNow) || amtNow <= 0 || !params.date) return false;
+
+    const resId = generateId();
+    const expId = generateId();
+    const fullySettled = Math.max(0, roundMoney(summaryNow.remaining - amtNow)) === 0;
+    const partyName =
+      dataRef.current.friends.find((f) => f.id === targetNow.friendId)?.name ||
+      (isEn ? 'Home' : 'বাড়ি');
+
     updateData((prev) => {
       const tx = prev.debtTransactions.find((t) => t.id === debtTxId);
       if (!tx || !tx.isBazarExtra) return prev;
@@ -2998,7 +3302,6 @@ export default function App() {
         prev.friends.find((f) => f.id === tx.friendId)?.name ||
         (isEn ? 'Home' : 'বাড়ি');
       const now = Date.now();
-      const expId = generateId();
       const writeoffExp: ExpenseEntry = {
         id: expId,
         amount: amt,
@@ -3014,7 +3317,7 @@ export default function App() {
         isBazarWriteoff: true,
       };
       const res: BazarDebtResolution = {
-        id: generateId(),
+        id: resId,
         kind: 'writeoff',
         amount: amt,
         date: params.date,
@@ -3023,8 +3326,6 @@ export default function App() {
         createdAt: now,
       };
       const nextResolutions = [...(tx.bazarResolutions || []), res];
-      const nextRem = Math.max(0, Math.round((summary.remaining - amt) * 100) / 100);
-      fullySettled = nextRem === 0;
 
       return {
         ...prev,
@@ -3037,12 +3338,14 @@ export default function App() {
     notify(
       fullySettled
         ? isEn
-          ? 'Written off & moved to groceries expenses'
-          : 'ছেড়ে দেওয়া হয়েছে এবং বাজার খরচে যুক্ত হয়েছে'
+          ? `Written off ${formatTaka(amtNow, { lang })} · ${partyName}`
+          : `ছেড়ে দেওয়া হয়েছে ${formatTaka(amtNow, { lang })} · ${partyName}`
         : isEn
-          ? 'Partial write-off added to expenses'
-          : 'আংশিক ছেড়ে দেওয়া খরচ হিসেবে যুক্ত হয়েছে'
+          ? `Partial write-off ${formatTaka(amtNow, { lang })} · ${partyName}`
+          : `আংশিক ছেড়ে দেওয়া হয়েছে ${formatTaka(amtNow, { lang })} · ${partyName}`,
+      () => handleUndoBazarDebtResolution(debtTxId, resId)
     );
+    return true;
   };
 
   const handleUndoBazarDebtResolution = (debtTxId: string, resolutionId: string) => {
@@ -3076,9 +3379,42 @@ export default function App() {
   const handleSettleLoanDebt = (
     debtTxId: string,
     params: { amount: number; account: CashAccountId; date: string }
-  ) => {
-    let settledCompletely = false;
-    let expenseCreatedAmount = 0;
+  ): SettlementReceiptSummary | null => {
+    const currentData = dataRef.current;
+    const targetNow = currentData.debtTransactions.find((t) => t.id === debtTxId);
+    if (!targetNow) return null;
+
+    const prevRemaining = getCreditRemaining(targetNow);
+    const payAmt = Math.min(prevRemaining, roundMoney(params.amount));
+    if (!Number.isFinite(payAmt) || payAmt <= 0 || !params.date) return null;
+
+    const friendMapNow = new Map<string, Friend>(currentData.friends.map((f) => [f.id, f]));
+    const newRem = Math.max(0, roundMoney(prevRemaining - payAmt));
+    const kind = getCreditKind(targetNow, friendMapNow);
+    const partyName =
+      friendMapNow.get(targetNow.friendId)?.name ||
+      (kind === 'store_credit' ? (isEn ? 'Store' : 'দোকান') : isEn ? 'Friend' : 'বন্ধু');
+    const settlementId = generateId();
+    const receipt: SettlementReceiptSummary = {
+      partyName,
+      isStore: kind === 'store_credit',
+      totalPaid: payAmt,
+      account: params.account,
+      date: params.date,
+      items: [
+        {
+          debtTxId: targetNow.id,
+          date: targetNow.date,
+          category: targetNow.expenseCategory || 'others',
+          note: targetNow.note || '',
+          prevRemaining,
+          paidAmount: payAmt,
+          newRemaining: newRem,
+          settledFull: newRem === 0,
+        },
+      ],
+    };
+
     updateData((prev) => {
       const tx = prev.debtTransactions.find((t) => t.id === debtTxId);
       if (!tx) return prev;
@@ -3088,7 +3424,6 @@ export default function App() {
       if (payAmount <= 0) return prev;
 
       const now = Date.now();
-      const settlementId = generateId();
       const nextSettlements = [
         ...(tx.settlements || []),
         {
@@ -3106,10 +3441,6 @@ export default function App() {
         prev.expenses
       );
 
-      const newSettlement = updatedTx.settlements?.find((s) => s.id === settlementId);
-      expenseCreatedAmount = newSettlement?.expensePortionPaid || 0;
-      settledCompletely = Boolean(updatedTx.settledDate);
-
       return {
         ...prev,
         debtTransactions: prev.debtTransactions.map((t) =>
@@ -3122,22 +3453,240 @@ export default function App() {
         },
       };
     });
+
+    const accLabel = getAccountLabel(params.account, lang);
     notify(
-      settledCompletely
-        ? expenseCreatedAmount > 0
-          ? isEn
-            ? 'Settled & expense portion added'
-            : 'সেটেল হয়েছে এবং খরচের অংশ দৈনিক খরচে যুক্ত হয়েছে'
-          : isEn
-            ? 'Settled & extra cash returned'
-            : 'সেটেল হয়েছে ও অতিরিক্ত নগদ পরিশোধিত হয়েছে'
-        : expenseCreatedAmount > 0
-          ? isEn
-            ? 'Partial settle saved & added to expenses'
-            : 'আংশিক সেটেল সংরক্ষিত হয়েছে এবং খরচে যুক্ত হয়েছে'
-          : isEn
-            ? 'Partial extra cash return saved'
-            : 'আংশিক নগদ পরিশোধ সংরক্ষিত হয়েছে'
+      isEn
+        ? `Settled ${formatTaka(payAmt, { lang })} · ${partyName} (${accLabel})`
+        : `সেটেল হয়েছে ${formatTaka(payAmt, { lang })} · ${partyName} (${accLabel})`,
+      () => handleUndoDebtSettlement(debtTxId, settlementId)
+    );
+    return receipt;
+  };
+
+  const handleSmartSettleBatch = (params: {
+    allocations: { debtTxId: string; amount: number }[];
+    account: CashAccountId;
+    date: string;
+  }): SettlementReceiptSummary | null => {
+    if (!params.date) return null;
+    const validAllocations = params.allocations
+      .map((a) => ({ debtTxId: a.debtTxId, amount: roundMoney(a.amount) }))
+      .filter((a) => Number.isFinite(a.amount) && a.amount > 0);
+    if (validAllocations.length === 0) return null;
+
+    const currentData = dataRef.current;
+    const friendMapNow = new Map<string, Friend>(currentData.friends.map((f) => [f.id, f]));
+    const receiptItems: SettlementReceiptItem[] = [];
+    let partyName = '';
+    let isStore = false;
+
+    for (const alloc of validAllocations) {
+      const tx = currentData.debtTransactions.find((t) => t.id === alloc.debtTxId);
+      if (!tx) continue;
+      const prevRem = getCreditRemaining(tx);
+      const payAmt = Math.min(prevRem, alloc.amount);
+      if (payAmt <= 0) continue;
+      const newRem = Math.max(0, roundMoney(prevRem - payAmt));
+      if (!partyName) {
+        const kind = getCreditKind(tx, friendMapNow);
+        isStore = kind === 'store_credit';
+        partyName =
+          friendMapNow.get(tx.friendId)?.name ||
+          (isStore ? (isEn ? 'Store' : 'দোকান') : isEn ? 'Friend' : 'বন্ধু');
+      }
+      receiptItems.push({
+        debtTxId: tx.id,
+        date: tx.date,
+        category: tx.expenseCategory || 'others',
+        note: tx.note || '',
+        prevRemaining: prevRem,
+        paidAmount: payAmt,
+        newRemaining: newRem,
+        settledFull: newRem === 0,
+      });
+    }
+
+    const totalPaid = roundMoney(receiptItems.reduce((s, r) => s + r.paidAmount, 0));
+    if (receiptItems.length === 0 || totalPaid <= 0) return null;
+
+    const isMulti = receiptItems.length >= 2;
+    const batchId = isMulti ? generateId() : undefined;
+    const singleSettlementId = !isMulti ? generateId() : undefined;
+    const singleTxId = receiptItems[0].debtTxId;
+
+    updateData((prev) => {
+      const allocMap = new Map(validAllocations.map((a) => [a.debtTxId, a.amount]));
+      let nextExpenses = [...prev.expenses];
+      const now = Date.now();
+      let idx = 0;
+
+      const nextDebtTxs = prev.debtTransactions.map((tx) => {
+        const reqAmt = allocMap.get(tx.id);
+        if (!reqAmt || reqAmt <= 0) return tx;
+        const rem = getCreditRemaining(tx);
+        const payAmt = Math.min(rem, reqAmt);
+        if (payAmt <= 0) return tx;
+
+        const nextSettlements = [
+          ...(tx.settlements || []),
+          {
+            id: singleSettlementId && tx.id === singleTxId ? singleSettlementId : generateId(),
+            amount: payAmt,
+            account: params.account,
+            date: params.date,
+            batchId,
+            createdAt: now + idx++,
+          },
+        ];
+
+        const { updatedTx, nextExpenses: reconciled } = reconcileLoanExpenseTxAndSettlements(
+          { ...tx, settlements: nextSettlements },
+          prev.friends,
+          nextExpenses
+        );
+        nextExpenses = reconciled;
+        return updatedTx;
+      });
+
+      return {
+        ...prev,
+        debtTransactions: nextDebtTxs,
+        expenses: nextExpenses,
+        settings: {
+          ...prev.settings,
+          lastUsedAccount: params.account,
+        },
+      };
+    });
+
+    const accLabel = getAccountLabel(params.account, lang);
+    notify(
+      isEn
+        ? `Settled ${formatTaka(totalPaid, { lang })} · ${partyName} (${accLabel})`
+        : `সেটেল হয়েছে ${formatTaka(totalPaid, { lang })} · ${partyName} (${accLabel})`,
+      batchId
+        ? () => handleUndoSettlementBatch(batchId)
+        : singleSettlementId
+          ? () => handleUndoDebtSettlement(singleTxId, singleSettlementId)
+          : undefined
+    );
+
+    return {
+      partyName,
+      isStore,
+      totalPaid,
+      account: params.account,
+      date: params.date,
+      batchId,
+      items: receiptItems,
+    };
+  };
+
+  const handleUndoSettlementBatch = (batchId: string) => {
+    updateData((prev) => {
+      let nextExpenses = prev.expenses.filter((e) => e.linkedBatchId !== batchId);
+      const nextDebtTxs = prev.debtTransactions.map((tx) => {
+        const hasBatch = (tx.settlements || []).some((s) => s.batchId === batchId);
+        if (!hasBatch) return tx;
+        const removedExpIds = new Set(
+          (tx.settlements || [])
+            .filter((s) => s.batchId === batchId && s.linkedExpenseId)
+            .map((s) => s.linkedExpenseId!)
+        );
+        nextExpenses = nextExpenses.filter((e) => !removedExpIds.has(e.id));
+        const remainingSettlements = (tx.settlements || []).filter(
+          (s) => s.batchId !== batchId
+        );
+        const { updatedTx, nextExpenses: reconciled } =
+          reconcileLoanExpenseTxAndSettlements(
+            { ...tx, settlements: remainingSettlements },
+            prev.friends,
+            nextExpenses
+          );
+        nextExpenses = reconciled;
+        return updatedTx;
+      });
+
+      return {
+        ...prev,
+        debtTransactions: nextDebtTxs,
+        expenses: nextExpenses,
+      };
+    });
+    notify(
+      isEn
+        ? 'Batch settlement undone & balance restored'
+        : 'গ্রুপ সেটেলমেন্ট বাতিল ও ব্যালেন্স ফেরানো হয়েছে'
+    );
+  };
+
+  const handleUpdateSingleSettlement = (
+    debtTxId: string,
+    settlementId: string,
+    updates: { amount: number; account: CashAccountId; date: string }
+  ) => {
+    const cleanAmt = roundMoney(updates.amount);
+    if (cleanAmt <= 0) return;
+
+    updateData((prev) => {
+      const tx = prev.debtTransactions.find((t) => t.id === debtTxId);
+      if (!tx) return prev;
+      const otherPaid = (tx.settlements || [])
+        .filter((s) => s.id !== settlementId)
+        .reduce((sum, s) => sum + s.amount, 0);
+      const maxAllowed = Math.max(0.01, roundMoney(tx.amount - otherPaid));
+      const clampedAmt = Math.min(maxAllowed, cleanAmt);
+
+      const nextSettlements = (tx.settlements || []).map((s) =>
+        s.id === settlementId
+          ? {
+              ...s,
+              amount: clampedAmt,
+              account: updates.account,
+              date: updates.date,
+            }
+          : s
+      );
+
+      const { updatedTx, nextExpenses } = reconcileLoanExpenseTxAndSettlements(
+        { ...tx, settlements: nextSettlements },
+        prev.friends,
+        prev.expenses
+      );
+
+      return {
+        ...prev,
+        debtTransactions: prev.debtTransactions.map((t) =>
+          t.id === debtTxId ? updatedTx : t
+        ),
+        expenses: nextExpenses,
+      };
+    });
+    notify(isEn ? 'Settlement updated' : 'পরিশোধ আপডেট হয়েছে');
+  };
+
+  const handleRepairDataManual = (): DataRepairResult => {
+    const snapshot: HisabData = JSON.parse(JSON.stringify(data));
+    const res = repairDuplicateData(snapshot);
+    if (res.totalFixes > 0) {
+      setPreRepairBackup(snapshot);
+      setData(res.data);
+    }
+    setLastRepairResult(res);
+    notify(isEn ? res.summaryEn : res.summaryBn);
+    return res;
+  };
+
+  const handleUndoDataRepair = () => {
+    if (!preRepairBackup) return;
+    setData(preRepairBackup);
+    setPreRepairBackup(null);
+    setLastRepairResult(null);
+    notify(
+      isEn
+        ? 'Restored data to pre-repair state'
+        : 'ঠিক করার আগের অবস্থায় ফিরিয়ে আনা হয়েছে'
     );
   };
 
@@ -3427,6 +3976,9 @@ export default function App() {
     }
 
     const stepBack = (): boolean => {
+      if (tryPopDialogBackHandler()) {
+        return true;
+      }
       const overlays = overlaysRef.current;
       if (overlays.reportPdfOpen) {
         setReportPdfState((prev) => ({ ...prev, open: false }));
@@ -3475,6 +4027,7 @@ export default function App() {
     };
 
     const handlePopState = () => {
+      const hadNestedDialog = hasDialogOnBackStack();
       const overlays = overlaysRef.current;
       const hadOverlay =
         overlays.reportPdfOpen ||
@@ -3483,7 +4036,13 @@ export default function App() {
         overlays.expenseSheetOpen ||
         overlays.moreMenuOpen;
       const handled = stepBack();
-      if (hadOverlay && handled) {
+      if ((hadOverlay || hadNestedDialog) && handled && hasDialogOnBackStack()) {
+        try {
+          window.history.pushState({ hisabDialog: true, hisabTab: activeTabRef.current }, '');
+        } catch {
+          // ignore
+        }
+      } else if (hadOverlay && handled) {
         try {
           window.history.pushState({ hisabTab: activeTabRef.current }, '');
         } catch {
@@ -3561,15 +4120,6 @@ export default function App() {
     );
   }
 
-  const showQuickAddFab =
-    (activeTab === 'home' || activeTab === 'expenses' || activeTab === 'accounts') &&
-    !moreMenuOpen &&
-    !expenseSheetOpen &&
-    !searchOpen &&
-    !reportImageState.open &&
-    !reportPdfState.open &&
-    !isKeyboardOpen;
-
   return (
     <div
       id="app"
@@ -3583,10 +4133,10 @@ export default function App() {
       }
     >
       <header
-        className={`shrink-0 z-30 pt-safe transition-colors duration-200 ${
+        className={`shrink-0 z-30 pt-safe transition-colors duration-200 backdrop-blur-md border-b ${
           activeTab === 'home'
-            ? 'bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-white border-b border-pink-500/20 shadow-xs'
-            : 'bg-white/95 dark:bg-[#1C1923]/95 backdrop-blur-md border-b border-[#ECECF1] dark:border-[#2A2536]'
+            ? 'bg-[#FFF8FB]/95 dark:bg-[#1C1923]/95 border-[#F9DCE9] dark:border-[#2A2536]'
+            : 'bg-white/95 dark:bg-[#1C1923]/95 border-[#ECECF1] dark:border-[#2A2536]'
         }`}
       >
         <div className="max-w-5xl mx-auto px-3 sm:px-4 h-12 md:h-14 flex items-center justify-between gap-2">
@@ -3594,11 +4144,7 @@ export default function App() {
             type="button"
             onClick={() => navigateToTab('home')}
             style={{ whiteSpace: 'nowrap', lineHeight: 1.4, letterSpacing: 0 }}
-            className={`text-lg md:text-xl font-black tracking-tight whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pink-400 rounded-lg px-1 transition-colors ${
-              activeTab === 'home'
-                ? 'text-white'
-                : 'text-[#E2136E] dark:text-[#FF4D94]'
-            }`}
+            className="text-lg md:text-xl font-black tracking-tight whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pink-400 rounded-lg px-1 transition-colors text-[#E2136E] dark:text-[#FF4D94]"
           >
             {isEn ? 'Hisab' : 'হিসাব'}
           </button>
@@ -3609,11 +4155,7 @@ export default function App() {
               type="button"
               onClick={() => setSearchOpen(true)}
               aria-label={isEn ? 'Global Search' : 'সার্চ করুন'}
-              className={`min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl transition-colors ${
-                activeTab === 'home'
-                  ? 'text-white hover:bg-white/20'
-                  : 'text-[#7A8190] dark:text-[#9CA3AF] hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
+              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl transition-colors text-[#7A8190] dark:text-[#9CA3AF] hover:bg-slate-100 dark:hover:bg-slate-800"
             >
               <Search className="w-[18px] h-[18px]" />
             </button>
@@ -3621,11 +4163,7 @@ export default function App() {
               type="button"
               onClick={() => handleChangeLanguage(isEn ? 'bn' : 'en')}
               aria-label={isEn ? 'Switch to Bengali' : 'Switch to English'}
-              className={`min-h-[38px] px-2.5 rounded-xl border text-xs font-bold whitespace-nowrap transition-colors ${
-                activeTab === 'home'
-                  ? 'border-white/30 text-white hover:bg-white/20'
-                  : 'border-[#ECECF1] dark:border-[#2A2536] text-[#1F2430] dark:text-[#F1EEF5] hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
+              className="min-h-[38px] px-2.5 rounded-xl border text-xs font-bold whitespace-nowrap transition-colors border-[#ECECF1] dark:border-[#2A2536] text-[#1F2430] dark:text-[#F1EEF5] hover:bg-slate-100 dark:hover:bg-slate-800"
             >
               {isEn ? 'বাং' : 'EN'}
             </button>
@@ -3641,11 +4179,7 @@ export default function App() {
                     ? 'Switch to dark mode'
                     : 'ডার্ক মোড চালু করুন'
               }
-              className={`min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl transition-colors ${
-                activeTab === 'home'
-                  ? 'text-white hover:bg-white/20'
-                  : 'text-[#7A8190] dark:text-[#9CA3AF] hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
+              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl transition-colors text-[#7A8190] dark:text-[#9CA3AF] hover:bg-slate-100 dark:hover:bg-slate-800"
             >
               {data.settings.theme === 'dark' ? (
                 <Sun className="w-[18px] h-[18px]" />
@@ -3660,9 +4194,7 @@ export default function App() {
               className={`min-h-[40px] px-2.5 flex items-center gap-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-colors ${
                 activeTab === 'settings'
                   ? 'bg-[#FDE7F1] dark:bg-[#E2136E]/20 text-[#E2136E] dark:text-[#FF4D94]'
-                  : activeTab === 'home'
-                    ? 'text-white hover:bg-white/20'
-                    : 'text-[#1F2430] dark:text-[#F1EEF5] hover:bg-slate-100 dark:hover:bg-slate-800'
+                  : 'text-[#1F2430] dark:text-[#F1EEF5] hover:bg-slate-100 dark:hover:bg-slate-800'
               }`}
             >
               <Settings className="w-[18px] h-[18px] shrink-0" />
@@ -3737,6 +4269,11 @@ export default function App() {
                   settings: { ...prev.settings, onboardingDismissed: true },
                 }));
               }}
+              onSettleLoanDebt={handleSettleLoanDebt}
+              onSmartSettleBatch={handleSmartSettleBatch}
+              onUndoSettlementBatch={handleUndoSettlementBatch}
+              onUndoDebtSettlement={handleUndoDebtSettlement}
+              onUpdateSingleSettlement={handleUpdateSingleSettlement}
               onNotify={notify}
             />
           )}
@@ -3758,7 +4295,10 @@ export default function App() {
               }}
               onDelete={handleDeleteExpense}
               onSettleLoanDebt={handleSettleLoanDebt}
+              onSmartSettleBatch={handleSmartSettleBatch}
               onUndoDebtSettlement={handleUndoDebtSettlement}
+              onUndoSettlementBatch={handleUndoSettlementBatch}
+              onUpdateSingleSettlement={handleUpdateSingleSettlement}
               onSaveDebtTransaction={handleSaveDebtTransaction}
               onDeleteDebtTransaction={handleDeleteDebtTransaction}
               onCreateCustomCategory={handleCreateCustomCategory}
@@ -3849,7 +4389,10 @@ export default function App() {
               onSaveDebtTransaction={handleSaveDebtTransaction}
               onDeleteDebtTransaction={handleDeleteDebtTransaction}
               onSettleLoanDebt={handleSettleLoanDebt}
+              onSmartSettleBatch={handleSmartSettleBatch}
               onUndoDebtSettlement={handleUndoDebtSettlement}
+              onUndoSettlementBatch={handleUndoSettlementBatch}
+              onUpdateSingleSettlement={handleUpdateSingleSettlement}
               onReceiveBazarExtraDebt={handleReceiveBazarExtraDebt}
               onWriteOffBazarExtraDebt={handleWriteOffBazarExtraDebt}
               onUndoBazarDebtResolution={handleUndoBazarDebtResolution}
@@ -3898,9 +4441,28 @@ export default function App() {
               onUpdateReportPageUrl={handleUpdateReportPageUrl}
               onCreateCustomCategory={handleCreateCustomCategory}
               onDeleteCustomCategory={handleDeleteCustomCategory}
+              onRepairData={handleRepairDataManual}
+              onUndoDataRepair={handleUndoDataRepair}
+              hasRepairBackup={Boolean(preRepairBackup)}
+              lastRepairResult={lastRepairResult}
               onRestoreData={(restored) => {
-                setData(restored);
+                setData({
+                  ...restored,
+                  settings: {
+                    ...restored.settings,
+                    lastBackupDate: getTodayISO(),
+                  },
+                });
                 setSelectedMonth(getCurrentMonthKey());
+              }}
+              onBackupExported={() => {
+                updateData((prev) => ({
+                  ...prev,
+                  settings: {
+                    ...prev.settings,
+                    lastBackupDate: getTodayISO(),
+                  },
+                }));
               }}
               onLoadSampleData={() => {
                 setData((prev) => createSampleData(prev.settings));
@@ -3922,29 +4484,20 @@ export default function App() {
         </div>
       </main>
 
-      {/* Single Persistent Floating Quick-Add "+" Button above BottomNav */}
-      {showQuickAddFab && (
-        <button
-          type="button"
-          onClick={() => {
-            setEditingExpense(null);
-            setExpenseQuickMode(true);
-            setExpenseSheetOpen(true);
-          }}
-          aria-label={isEn ? 'Quick add expense' : 'দ্রুত খরচ যোগ করুন'}
-          style={{ bottom: 'calc(4.85rem + env(safe-area-inset-bottom, 0px))' }}
-          className="fixed right-4 md:right-6 z-[75] w-14 h-14 rounded-full bg-gradient-to-tr from-[#E2136E] to-[#FF4D94] hover:brightness-105 active:scale-95 text-white shadow-[0_6px_22px_rgba(226,19,110,0.42)] border-2 border-white dark:border-[#1C1923] flex items-center justify-center transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#E2136E]"
-        >
-          <Plus className="w-7 h-7 stroke-[2.5]" />
-        </button>
-      )}
-
       <QuickExpenseSheet
         isOpen={expenseSheetOpen}
         lang={lang}
         defaultAccount={data.settings.lastUsedAccount || 'cash'}
         balances={accountBalances}
         friends={data.friends}
+        bazarShopNames={Array.from(
+          new Set(
+            [
+              ...(data.bazarList || []).map((b) => b.shopName?.trim() || ''),
+              ...(data.bazarPurchaseLog || []).map((r) => r.shopName?.trim() || ''),
+            ].filter(Boolean)
+          )
+        )}
         customCategories={data.customCategories}
         onCreateCustomCategory={handleCreateCustomCategory}
         onClose={() => {

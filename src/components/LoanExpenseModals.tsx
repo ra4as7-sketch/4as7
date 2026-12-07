@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -12,6 +12,7 @@ import {
   CashAccountId,
   CategoryGroupId,
   CustomCategory,
+  DebtSettlement,
   DebtTransaction,
   ExpenseCategory,
   Friend,
@@ -30,6 +31,12 @@ import {
   getTodayISO,
   parseNumericInput,
 } from '../utils/bengali';
+import {
+  getCreditKind,
+  getDueDateUrgency,
+  SettlementReceiptSummary,
+} from '../utils/creditRecords';
+import { useDialogBackAndCooldown } from '../utils/dialogBackStack';
 import { AccountSelector } from './AccountSelector';
 import { CategoryPicker } from './CategoryPicker';
 
@@ -52,7 +59,7 @@ interface SettleLoanExpenseModalProps {
   onConfirmSettle: (
     debtTxId: string,
     params: { amount: number; account: CashAccountId; date: string }
-  ) => void;
+  ) => SettlementReceiptSummary | boolean | null | void;
 }
 
 export const SettleLoanExpenseModal: React.FC<SettleLoanExpenseModalProps> = ({
@@ -66,24 +73,54 @@ export const SettleLoanExpenseModal: React.FC<SettleLoanExpenseModalProps> = ({
   onConfirmSettle,
 }) => {
   const isEn = lang === 'en';
-  const today = getTodayISO();
   const [amountStr, setAmountStr] = useState('');
   const [account, setAccount] = useState<CashAccountId>(defaultAccount || 'cash');
-  const [date, setDate] = useState(today);
+  const [date, setDate] = useState(() => getTodayISO());
   const [error, setError] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const openedTxIdRef = useRef<string | null>(null);
+  const isSubmittingRef = useRef(false);
 
   useEffect(() => {
-    if (!tx) return;
-    const rem = getDebtTxRemaining(tx);
-    setAmountStr(String(rem));
-    setAccount(defaultAccount || 'cash');
-    setDate(getTodayISO());
-    setError('');
+    if (!tx) {
+      openedTxIdRef.current = null;
+      isSubmittingRef.current = false;
+      setIsSubmitting(false);
+      setAmountStr('');
+      setAccount(defaultAccount || 'cash');
+      setDate(getTodayISO());
+      setError('');
+      return;
+    }
+
+    if (openedTxIdRef.current !== tx.id) {
+      openedTxIdRef.current = tx.id;
+      isSubmittingRef.current = false;
+      setIsSubmitting(false);
+      const rem = getDebtTxRemaining(tx);
+      setAmountStr(rem > 0 ? String(rem) : '');
+      setAccount(defaultAccount || 'cash');
+      setDate(getTodayISO());
+      setError('');
+    }
   }, [tx, defaultAccount]);
+
+  useDialogBackAndCooldown(
+    Boolean(tx),
+    () => {
+      if (!isSubmittingRef.current) onClose();
+    },
+    !isSubmitting
+  );
 
   if (!tx) return null;
 
-  const friendName = friends.find((f) => f.id === tx.friendId)?.name || (isEn ? 'Friend' : 'বন্ধু');
+  const friendMap = new Map<string, Friend>(friends.map((f) => [f.id, f]));
+  const isStoreCredit = getCreditKind(tx, friendMap) === 'store_credit';
+  const friendName =
+    friendMap.get(tx.friendId)?.name ||
+    (isStoreCredit ? (isEn ? 'Store' : 'দোকান') : isEn ? 'Friend' : 'বন্ধু');
   const maxRemaining = getDebtTxRemaining(tx);
   const expPortion = getDebtTxExpensePortion(tx);
   const extraCash = getDebtTxExtraCash(tx);
@@ -97,6 +134,8 @@ export const SettleLoanExpenseModal: React.FC<SettleLoanExpenseModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmittingRef.current) return;
+
     if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
       setError(isEn ? 'Enter a positive amount' : 'সঠিক ধনাত্মক টাকার পরিমাণ লিখুন');
       return;
@@ -113,27 +152,77 @@ export const SettleLoanExpenseModal: React.FC<SettleLoanExpenseModalProps> = ({
       setError(isEn ? 'Select a settle date' : 'সেটেল তারিখ নির্বাচন করুন');
       return;
     }
-    onConfirmSettle(tx.id, {
-      amount: Math.min(maxRemaining, Math.round(parsedAmount * 100) / 100),
-      account,
-      date,
-    });
-    onClose();
+
+    isSubmittingRef.current = true;
+    setIsSubmitting(true);
+    setError('');
+
+    try {
+      const res = onConfirmSettle(tx.id, {
+        amount: Math.min(maxRemaining, Math.round(parsedAmount * 100) / 100),
+        account,
+        date,
+      });
+
+      if (res === null || res === false) {
+        isSubmittingRef.current = false;
+        setIsSubmitting(false);
+        setError(
+          isEn
+            ? 'Unable to save settlement. Please verify the amount and try again.'
+            : 'সেটেলমেন্ট সংরক্ষণ করা যায়নি। পরিমাণ যাচাই করে আবার চেষ্টা করুন।'
+        );
+        return;
+      }
+
+      onClose();
+    } catch {
+      isSubmittingRef.current = false;
+      setIsSubmitting(false);
+      setError(
+        isEn
+          ? 'Something went wrong while saving settlement.'
+          : 'সেটেলমেন্ট সংরক্ষণ করতে সমস্যা হয়েছে।'
+      );
+    }
   };
 
   return (
     <div
-      className="fixed modal-above-nav z-[60] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          e.stopPropagation();
+          if (!isSubmittingRef.current) onClose();
+        }
+      }}
+      className="fixed modal-above-nav z-[65] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
-      aria-label={isEn ? 'Settle Borrowed Expense' : 'খরচের ধার সেটেল করুন'}
+      aria-label={
+        isStoreCredit
+          ? isEn
+            ? 'Settle Store Credit'
+            : 'বাকিতে ক্রয় সেটেল করুন'
+          : isEn
+            ? 'Settle Borrowed Expense'
+            : 'খরচের ধার সেটেল করুন'
+      }
     >
-      <div className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl animate-wallet-in">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl animate-wallet-in"
+      >
         <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-3 sm:hidden" />
         <div className="flex items-center justify-between mb-3">
           <div>
             <h3 className="text-lg font-extrabold text-[#1F2430] dark:text-[#F1EEF5]">
-              {isEn ? 'Settle Loan Expense' : 'ঋণের খরচ সেটেল করুন'}
+              {isStoreCredit
+                ? isEn
+                  ? 'Settle Store Credit'
+                  : 'বাকিতে ক্রয় সেটেল করুন'
+                : isEn
+                  ? 'Settle Loan Expense'
+                  : 'ঋণের খরচ সেটেল করুন'}
             </h3>
             <p className="text-xs text-[#7A8190] dark:text-[#9CA3AF]">
               {friendName} · {getCategoryLabel(tx.expenseCategory || 'others', lang, customCategories)}
@@ -231,9 +320,13 @@ export const SettleLoanExpenseModal: React.FC<SettleLoanExpenseModalProps> = ({
             <div className="text-xs rounded-xl bg-[#FDE7F1]/50 dark:bg-[#E2136E]/10 border border-[#E2136E]/20 px-3 py-2.5 space-y-1 text-[#1F2430] dark:text-[#F1EEF5] tabular-nums">
               {expPortionPreview > 0 && (
                 <p>
-                  {isEn
-                    ? `• Records ${formatTaka(expPortionPreview, { lang })} as “${getCategoryLabel(tx.expenseCategory || 'others', lang, customCategories)}” expense (tagged Loan Repaid) on ${date}.`
-                    : `• “${getCategoryLabel(tx.expenseCategory || 'others', lang, customCategories)}” ক্যাটাগরিতে ${formatTaka(expPortionPreview, { lang })} খরচ যুক্ত হবে (ট্যাগ: ঋণ পরিশোধ)।`}
+                  {isStoreCredit
+                    ? isEn
+                      ? `• Records ${formatTaka(expPortionPreview, { lang })} as “${getCategoryLabel(tx.expenseCategory || 'others', lang, customCategories)}” expense (tagged Buy on Credit) on ${date}.`
+                      : `• “${getCategoryLabel(tx.expenseCategory || 'others', lang, customCategories)}” ক্যাটাগরিতে ${formatTaka(expPortionPreview, { lang })} খরচ যুক্ত হবে (ট্যাগ: বাকিতে ক্রয়)।`
+                    : isEn
+                      ? `• Records ${formatTaka(expPortionPreview, { lang })} as “${getCategoryLabel(tx.expenseCategory || 'others', lang, customCategories)}” expense (tagged Loan Repaid) on ${date}.`
+                      : `• “${getCategoryLabel(tx.expenseCategory || 'others', lang, customCategories)}” ক্যাটাগরিতে ${formatTaka(expPortionPreview, { lang })} খরচ যুক্ত হবে (ট্যাগ: ঋণ পরিশোধ)।`}
                 </p>
               )}
               {extraCashPreview > 0 && (
@@ -252,15 +345,23 @@ export const SettleLoanExpenseModal: React.FC<SettleLoanExpenseModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 wallet-btn-secondary text-sm"
+              disabled={isSubmitting}
+              className="flex-1 wallet-btn-secondary text-sm disabled:opacity-50"
             >
               {isEn ? 'Cancel' : 'বাতিল'}
             </button>
             <button
               type="submit"
-              className="flex-[2] wallet-btn-primary text-sm"
+              disabled={isSubmitting}
+              className="flex-[2] wallet-btn-primary text-sm disabled:opacity-60"
             >
-              {isEn ? 'Confirm Settle' : 'সেটেল নিশ্চিত করুন'}
+              {isSubmitting
+                ? isEn
+                  ? 'Saving...'
+                  : 'সংরক্ষণ হচ্ছে...'
+                : isEn
+                  ? 'Confirm Settle'
+                  : 'সেটেল নিশ্চিত করুন'}
             </button>
           </div>
         </form>
@@ -276,9 +377,14 @@ interface LoanExpenseDetailModalProps {
   lang: Language;
   onClose: () => void;
   onOpenSettle: (tx: DebtTransaction) => void;
-  onOpenEdit: (tx: DebtTransaction) => void;
-  onRequestDelete: (tx: DebtTransaction) => void;
-  onUndoSettlement: (debtTxId: string, settlementId: string) => void;
+  onOpenEdit?: (tx: DebtTransaction) => void;
+  onRequestDelete?: (tx: DebtTransaction) => void;
+  onUndoSettlement?: (debtTxId: string, settlementId: string) => void;
+  onUpdateSingleSettlement?: (
+    debtTxId: string,
+    settlementId: string,
+    updates: { amount: number; account: CashAccountId; date: string }
+  ) => void;
 }
 
 export const LoanExpenseDetailModal: React.FC<LoanExpenseDetailModalProps> = ({
@@ -291,10 +397,27 @@ export const LoanExpenseDetailModal: React.FC<LoanExpenseDetailModalProps> = ({
   onOpenEdit,
   onRequestDelete,
   onUndoSettlement,
+  onUpdateSingleSettlement,
 }) => {
+  const [editingSt, setEditingSt] = useState<DebtSettlement | null>(null);
+  const [editStAmt, setEditStAmt] = useState('');
+  const [editStAcc, setEditStAcc] = useState<CashAccountId>('cash');
+  const [editStDate, setEditStDate] = useState('');
+  const [confirmBatchTarget, setConfirmBatchTarget] = useState<
+    { kind: 'undo'; st: DebtSettlement } | { kind: 'edit'; st: DebtSettlement } | null
+  >(null);
+
+  useDialogBackAndCooldown(Boolean(tx), onClose, true);
+
   if (!tx) return null;
   const isEn = lang === 'en';
-  const friendName = friends.find((f) => f.id === tx.friendId)?.name || (isEn ? 'Friend' : 'বন্ধু');
+  const friendMap = new Map<string, Friend>(friends.map((f) => [f.id, f]));
+  const isStoreCredit = getCreditKind(tx, friendMap) === 'store_credit';
+  const friendName =
+    friendMap.get(tx.friendId)?.name ||
+    (isStoreCredit ? (isEn ? 'Store' : 'দোকান') : isEn ? 'Friend' : 'বন্ধু');
+  const today = getTodayISO();
+  const urgency = getDueDateUrgency(tx.dueDate, today);
   const catLabel = getCategoryLabel(tx.expenseCategory || 'others', lang, customCategories);
   const expPortion = getDebtTxExpensePortion(tx);
   const extraCash = getDebtTxExtraCash(tx);
@@ -320,18 +443,34 @@ export const LoanExpenseDetailModal: React.FC<LoanExpenseDetailModalProps> = ({
 
   return (
     <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          e.stopPropagation();
+          onClose();
+        }
+      }}
       className="fixed modal-above-nav z-[60] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-label={isEn ? 'Loan Expense Details' : 'ঋণে করা খরচের বিবরণ'}
     >
-      <div className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl space-y-4 animate-wallet-in">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl space-y-4 animate-wallet-in"
+      >
         <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto -mb-1 sm:hidden" />
 
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <p className="text-xs font-bold text-[#7C5CFC] dark:text-[#A78BFA]">
-              {isEn ? 'Borrowed for expense' : 'খরচের জন্য ধার'} · {statusText}
+              {isStoreCredit
+                ? isEn
+                  ? 'Buy on Credit'
+                  : 'বাকিতে ক্রয়'
+                : isEn
+                  ? 'Borrowed for expense'
+                  : 'খরচের জন্য ধার'}{' '}
+              · {statusText}
             </p>
             <h3 className="text-lg font-extrabold text-[#1F2430] dark:text-[#F1EEF5] mt-0.5 break-words">
               {tx.note || catLabel}
@@ -339,6 +478,28 @@ export const LoanExpenseDetailModal: React.FC<LoanExpenseDetailModalProps> = ({
             <p className="text-xs text-[#7A8190] dark:text-[#9CA3AF] mt-0.5">
               {friendName} · {catLabel} · {formatBengaliDate(tx.date, true, lang)}
             </p>
+            {tx.dueDate && !isSettled && (
+              <p
+                className={`text-[11px] font-bold mt-1 ${
+                  urgency.state === 'overdue'
+                    ? 'text-red-600 dark:text-red-400'
+                    : urgency.state === 'due_soon'
+                      ? 'text-[#E8590C] dark:text-[#FB923C]'
+                      : 'text-[#7A8190] dark:text-[#9CA3AF]'
+                }`}
+              >
+                {isEn ? 'Due' : 'পরিশোধের তারিখ'}: {formatBengaliDate(tx.dueDate, false, lang)}
+                {urgency.state === 'overdue'
+                  ? isEn
+                    ? ' (Overdue)'
+                    : ' (সময় পার হয়েছে)'
+                  : urgency.state === 'due_soon'
+                    ? isEn
+                      ? ' (Due soon)'
+                      : ' (কাছাকাছি)'
+                    : ''}
+              </p>
+            )}
           </div>
           <button
             type="button"
@@ -445,17 +606,141 @@ export const LoanExpenseDetailModal: React.FC<LoanExpenseDetailModalProps> = ({
                             : ` · খরচ: ${formatTaka(expPaid, { lang })}`)}
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => onUndoSettlement(tx.id, st.id)}
-                      className="inline-flex items-center gap-1 min-h-[38px] px-2.5 rounded-lg text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 whitespace-nowrap shrink-0"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                      <span>{isEn ? 'Undo' : 'পূর্বাবস্থায় ফেরান'}</span>
-                    </button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {onUpdateSingleSettlement && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (st.batchId) {
+                              setConfirmBatchTarget({ kind: 'edit', st });
+                            } else {
+                              setEditingSt(st);
+                              setEditStAmt(String(st.amount));
+                              setEditStAcc(st.account);
+                              setEditStDate(st.date);
+                            }
+                          }}
+                          className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+                          aria-label={isEn ? 'Edit settlement' : 'সম্পাদনা'}
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                      {onUndoSettlement && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (st.batchId) {
+                              setConfirmBatchTarget({ kind: 'undo', st });
+                            } else {
+                              onUndoSettlement(tx.id, st.id);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 min-h-[38px] px-2.5 rounded-lg text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 whitespace-nowrap shrink-0"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>{isEn ? 'Undo' : 'পূর্বাবস্থায় ফেরান'}</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 );
               })}
+            </div>
+          )}
+
+          {confirmBatchTarget && (
+            <div className="rounded-xl bg-amber-500/12 border border-amber-500/35 p-3 space-y-2">
+              <p className="text-xs font-semibold text-amber-900 dark:text-amber-200">
+                {isEn
+                  ? 'This payment was part of a group settlement. Confirm changing this single record?'
+                  : 'এই পেমেন্টটি একটি গ্রুপ সেটেলমেন্টের অংশ। শুধু এই রেকর্ডটি পরিবর্তন করতে চান?'}
+              </p>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmBatchTarget(null)}
+                  className="flex-1 min-h-[36px] rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200"
+                >
+                  {isEn ? 'Cancel' : 'না'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = confirmBatchTarget;
+                    setConfirmBatchTarget(null);
+                    if (target.kind === 'undo') {
+                      onUndoSettlement?.(tx.id, target.st.id);
+                    } else {
+                      setEditingSt(target.st);
+                      setEditStAmt(String(target.st.amount));
+                      setEditStAcc(target.st.account);
+                      setEditStDate(target.st.date);
+                    }
+                  }}
+                  className="flex-1 min-h-[36px] rounded-lg bg-[#E2136E] text-white text-xs font-bold"
+                >
+                  {isEn ? 'Yes, Proceed' : 'হ্যাঁ, করুন'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {editingSt && onUpdateSingleSettlement && (
+            <div className="rounded-xl bg-[#FDE7F1]/50 dark:bg-[#E2136E]/10 border border-[#E2136E]/25 p-3 space-y-2.5">
+              <p className="text-xs font-bold text-[#E2136E] dark:text-[#FF4D94]">
+                {isEn ? 'Edit Settlement Payment' : 'পরিশোধ সম্পাদনা'}
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={editStAmt}
+                  onChange={(e) => setEditStAmt(e.target.value)}
+                  className="min-h-[38px] px-2.5 rounded-lg bg-white dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-xs font-bold tabular-nums"
+                />
+                <input
+                  type="date"
+                  value={editStDate}
+                  onChange={(e) => setEditStDate(e.target.value)}
+                  className="min-h-[38px] px-2.5 rounded-lg bg-white dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-xs"
+                />
+              </div>
+              <select
+                value={editStAcc}
+                onChange={(e) => setEditStAcc(e.target.value as CashAccountId)}
+                className="w-full min-h-[38px] px-2.5 rounded-lg bg-white dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-xs font-semibold"
+              >
+                <option value="bkash">{getAccountLabel('bkash', lang)}</option>
+                <option value="bank">{getAccountLabel('bank', lang)}</option>
+                <option value="cash">{getAccountLabel('cash', lang)}</option>
+              </select>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingSt(null)}
+                  className="flex-1 min-h-[36px] rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-bold"
+                >
+                  {isEn ? 'Cancel' : 'বাতিল'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const amt = parseNumericInput(editStAmt);
+                    if (Number.isFinite(amt) && amt > 0 && editStDate) {
+                      onUpdateSingleSettlement(tx.id, editingSt.id, {
+                        amount: amt,
+                        account: editStAcc,
+                        date: editStDate,
+                      });
+                      setEditingSt(null);
+                    }
+                  }}
+                  className="flex-1 min-h-[36px] rounded-lg bg-[#E2136E] text-white text-xs font-bold"
+                >
+                  {isEn ? 'Save' : 'সেভ'}
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -475,28 +760,32 @@ export const LoanExpenseDetailModal: React.FC<LoanExpenseDetailModalProps> = ({
               <span>{isEn ? 'Settle' : 'সেটেল করুন'}</span>
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              onOpenEdit(tx);
-            }}
-            className="min-h-[44px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 text-sm font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-center gap-1.5 whitespace-nowrap"
-          >
-            <Pencil className="w-4 h-4" />
-            <span>{isEn ? 'Edit' : 'সম্পাদনা'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              onRequestDelete(tx);
-            }}
-            className="min-h-[44px] px-4 rounded-xl border border-red-300 dark:border-red-800 text-sm font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 flex items-center justify-center gap-1.5 whitespace-nowrap"
-          >
-            <Trash2 className="w-4 h-4" />
-            <span>{isEn ? 'Delete' : 'মুছুন'}</span>
-          </button>
+          {onOpenEdit && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenEdit(tx);
+              }}
+              className="min-h-[44px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 text-sm font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-center gap-1.5 whitespace-nowrap"
+            >
+              <Pencil className="w-4 h-4" />
+              <span>{isEn ? 'Edit' : 'সম্পাদনা'}</span>
+            </button>
+          )}
+          {onRequestDelete && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onRequestDelete(tx);
+              }}
+              className="min-h-[44px] px-4 rounded-xl border border-red-300 dark:border-red-800 text-sm font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 flex items-center justify-center gap-1.5 whitespace-nowrap"
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>{isEn ? 'Delete' : 'মুছুন'}</span>
+            </button>
+          )}
         </div>
       </div>
     </div>
@@ -539,6 +828,7 @@ export const EditLoanExpenseModal: React.FC<EditLoanExpenseModalProps> = ({
   const [extraCashAccount, setExtraCashAccount] = useState<CashAccountId>('cash');
   const [category, setCategory] = useState<ExpenseCategory>('food');
   const [date, setDate] = useState('');
+  const [dueDate, setDueDate] = useState('');
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
 
@@ -550,12 +840,17 @@ export const EditLoanExpenseModal: React.FC<EditLoanExpenseModalProps> = ({
     setExtraCashAccount(tx.extraCashAccount || tx.account || 'cash');
     setCategory(tx.expenseCategory || 'food');
     setDate(tx.date);
+    setDueDate(tx.dueDate || '');
     setNote(tx.note || '');
     setError('');
   }, [tx]);
 
+  useDialogBackAndCooldown(Boolean(tx), onClose, true);
+
   if (!tx) return null;
 
+  const friendMap = new Map<string, Friend>(friends.map((f) => [f.id, f]));
+  const isStoreCredit = getCreditKind(tx, friendMap) === 'store_credit';
   const parsedExp = parseNumericInput(expenseAmountStr);
   const parsedLoan = parseNumericInput(loanAmountStr);
   const extraCash =
@@ -568,7 +863,15 @@ export const EditLoanExpenseModal: React.FC<EditLoanExpenseModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!friendId) {
-      setError(isEn ? 'Select a lender' : 'ধারদাতা নির্বাচন করুন');
+      setError(
+        isStoreCredit
+          ? isEn
+            ? 'Select a store'
+            : 'দোকান নির্বাচন করুন'
+          : isEn
+            ? 'Select a lender'
+            : 'ধারদাতা নির্বাচন করুন'
+      );
       return;
     }
     if (!Number.isFinite(parsedExp) || parsedExp <= 0) {
@@ -599,9 +902,11 @@ export const EditLoanExpenseModal: React.FC<EditLoanExpenseModalProps> = ({
     const payload: Omit<DebtTransaction, 'id' | 'createdAt' | 'linkedExpenseId' | 'linkedIncomeId'> = {
       friendId,
       type: 'took',
+      creditKind: isStoreCredit ? 'store_credit' : 'person_loan',
       amount: roundedLoan,
       account: tx.account || 'cash',
       date,
+      dueDate: dueDate.trim() || undefined,
       note: note.trim(),
       isLoanExpense: true,
       expenseCategory: category,
@@ -618,12 +923,21 @@ export const EditLoanExpenseModal: React.FC<EditLoanExpenseModalProps> = ({
 
   return (
     <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          e.stopPropagation();
+          onClose();
+        }
+      }}
       className="fixed modal-above-nav z-[60] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-label={isEn ? 'Edit Loan Expense' : 'ঋণে করা খরচ সম্পাদনা'}
     >
-      <div className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl animate-wallet-in">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl animate-wallet-in"
+      >
         <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-3 sm:hidden" />
         <div className="flex items-center justify-between mb-4">
           <h3 className="text-lg font-extrabold text-[#1F2430] dark:text-[#F1EEF5]">
@@ -716,7 +1030,7 @@ export const EditLoanExpenseModal: React.FC<EditLoanExpenseModalProps> = ({
             label={isEn ? 'Category' : 'ক্যাটাগরি'}
           />
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block text-xs font-medium text-[#7A8190] dark:text-[#9CA3AF] mb-1">
                 {isEn ? 'Date' : 'তারিখ'}
@@ -725,6 +1039,17 @@ export const EditLoanExpenseModal: React.FC<EditLoanExpenseModalProps> = ({
                 type="date"
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
+                className="w-full min-h-[44px] px-3 rounded-xl bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-[#1F2430] dark:text-[#F1EEF5]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#7A8190] dark:text-[#9CA3AF] mb-1">
+                {isEn ? 'Due Date' : 'পরিশোধের তারিখ'}
+              </label>
+              <input
+                type="date"
+                value={dueDate}
+                onChange={(e) => setDueDate(e.target.value)}
                 className="w-full min-h-[44px] px-3 rounded-xl bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-[#1F2430] dark:text-[#F1EEF5]"
               />
             </div>
@@ -777,17 +1102,28 @@ export const ConfirmSettledLoanActionModal: React.FC<ConfirmSettledLoanActionMod
   onCancel,
   onConfirm,
 }) => {
+  useDialogBackAndCooldown(Boolean(pendingConfirm), onCancel, true);
+
   if (!pendingConfirm) return null;
   const isEn = lang === 'en';
 
   return (
     <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          e.stopPropagation();
+          onCancel();
+        }
+      }}
       className="fixed modal-above-nav z-[60] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-label={isEn ? 'Confirm Action' : 'নিশ্চিত করুন'}
     >
-      <div className="w-full sm:max-w-sm max-h-full overflow-y-auto rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl space-y-4 animate-wallet-in">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full sm:max-w-sm max-h-full overflow-y-auto rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl space-y-4 animate-wallet-in"
+      >
         <div className="flex items-start gap-3">
           <div className="w-10 h-10 rounded-full bg-amber-500/15 flex items-center justify-center shrink-0">
             <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400" />

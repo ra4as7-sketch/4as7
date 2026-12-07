@@ -5,6 +5,7 @@ import {
   Bus,
   Coffee,
   Cpu,
+  Flame,
   Gift,
   HeartHandshake,
   Home,
@@ -42,6 +43,8 @@ export const CategoryIcon: React.FC<CategoryIconProps> = ({
     switch (def.id) {
       case 'tea_coffee':
         return <Coffee className={className} />;
+      case 'gas_cylinder':
+        return <Flame className={className} />;
       case 'bus_fare':
       case 'auto_fare':
       case 'cng_fare':

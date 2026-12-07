@@ -64,6 +64,7 @@ interface HomeDailyExpensesCardProps {
   }) => string;
   onViewAllWithFilters: (filters: ExpensesNavigationFilters) => void;
   onOpenLoanExpensesSection: () => void;
+  hideNavLinks?: boolean;
 }
 
 export const HomeDailyExpensesCard: React.FC<HomeDailyExpensesCardProps> = ({
@@ -79,6 +80,7 @@ export const HomeDailyExpensesCard: React.FC<HomeDailyExpensesCardProps> = ({
   onCreateCustomCategory,
   onViewAllWithFilters,
   onOpenLoanExpensesSection,
+  hideNavLinks = false,
 }) => {
   const lang = data.settings.language;
   const isEn = lang === 'en';
@@ -310,6 +312,11 @@ export const HomeDailyExpensesCard: React.FC<HomeDailyExpensesCardProps> = ({
                     · {isEn ? 'Written off' : 'ছেড়ে দেওয়া'}
                   </span>
                 )}
+                {exp.isStoreCreditPayment && (
+                  <span className="text-[11px] font-semibold text-[#E8590C] dark:text-[#FB923C] shrink-0">
+                    · {isEn ? 'Buy on Credit' : 'বাকিতে ক্রয়'}
+                  </span>
+                )}
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                 {exp.note ? `${catLabel} · ` : ''}
@@ -367,15 +374,17 @@ export const HomeDailyExpensesCard: React.FC<HomeDailyExpensesCardProps> = ({
           </span>
         </button>
 
-        <button
-          type="button"
-          onClick={onOpenQuickAdd}
-          aria-label={isEn ? 'Add daily expense' : 'নতুন খরচ যোগ করুন'}
-          className="min-h-[42px] min-w-[42px] px-3.5 rounded-[12px] bg-gradient-to-r from-[#E2136E] to-[#FF4D94] hover:brightness-105 text-white text-xs font-bold flex items-center justify-center gap-1 shrink-0 shadow-xs"
-        >
-          <Plus className="w-4 h-4" />
-          <span className="hidden sm:inline">{isEn ? 'Add' : 'যোগ'}</span>
-        </button>
+        {!hideNavLinks && (
+          <button
+            type="button"
+            onClick={onOpenQuickAdd}
+            aria-label={isEn ? 'Add daily expense' : 'নতুন খরচ যোগ করুন'}
+            className="min-h-[42px] min-w-[42px] px-3.5 rounded-[12px] bg-gradient-to-r from-[#E2136E] to-[#FF4D94] hover:brightness-105 text-white text-xs font-bold flex items-center justify-center gap-1 shrink-0 shadow-xs"
+          >
+            <Plus className="w-4 h-4" />
+            <span className="hidden sm:inline">{isEn ? 'Add' : 'যোগ'}</span>
+          </button>
+        )}
       </div>
 
       {/* One-Tap Expense Template Chips directly under quick "+" row */}
@@ -529,9 +538,9 @@ export const HomeDailyExpensesCard: React.FC<HomeDailyExpensesCardProps> = ({
             </div>
           )}
 
-          {/* Footer: "সব দেখুন" + small unsettled loan expenses link */}
+          {/* Footer */}
           <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-            {unsettledLoanTotal > 0 ? (
+            {!hideNavLinks && unsettledLoanTotal > 0 ? (
               <button
                 type="button"
                 onClick={onOpenLoanExpensesSection}
@@ -547,27 +556,29 @@ export const HomeDailyExpensesCard: React.FC<HomeDailyExpensesCardProps> = ({
               </span>
             )}
 
-            <button
-              type="button"
-              onClick={() =>
-                onViewAllWithFilters({
-                  section: 'daily',
-                  category: categoryFilter,
-                  account: accountFilter,
-                  specificDate:
-                    period === 'today'
-                      ? today
-                      : period === 'yesterday'
-                        ? yesterday
-                        : period === 'custom'
-                          ? customDate
-                          : undefined,
-                })
-              }
-              className="min-h-[36px] px-2 text-xs font-bold text-[#E2136E] dark:text-[#FF4D94] hover:underline ml-auto"
-            >
-              {isEn ? 'See All →' : 'সব দেখুন →'}
-            </button>
+            {!hideNavLinks && (
+              <button
+                type="button"
+                onClick={() =>
+                  onViewAllWithFilters({
+                    section: 'daily',
+                    category: categoryFilter,
+                    account: accountFilter,
+                    specificDate:
+                      period === 'today'
+                        ? today
+                        : period === 'yesterday'
+                          ? yesterday
+                          : period === 'custom'
+                            ? customDate
+                            : undefined,
+                  })
+                }
+                className="min-h-[36px] px-2 text-xs font-bold text-[#E2136E] dark:text-[#FF4D94] hover:underline ml-auto"
+              >
+                {isEn ? 'See All →' : 'সব দেখুন →'}
+              </button>
+            )}
           </div>
         </div>
       )}
