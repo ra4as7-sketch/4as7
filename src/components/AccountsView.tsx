@@ -2,6 +2,8 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeftRight,
+  ChevronLeft,
+  ChevronRight,
   CreditCard,
   History,
   Landmark,
@@ -27,17 +29,23 @@ import {
   computeLoanTotals,
   computeUnsettledLoanDebtsTotal,
   formatBengaliDate,
+  formatBengaliMonthYear,
   formatDigits,
   formatTaka,
   getAccountLabel,
+  getCurrentMonthKey,
   getMonthKeyFromDate,
+  getNextMonthKey,
+  getPrevMonthKey,
   getTodayISO,
   parseNumericInput,
 } from '../utils/bengali';
 import { getIncomeSourceLabel, INCOME_SOURCES } from '../utils/categories';
+import { computeMonthBalances } from '../utils/balanceCarryForward';
 import { AccountHistoryModal } from './AccountHistoryModal';
 import { AccountSelector } from './AccountSelector';
 import { LoansModal } from './LoansModal';
+
 
 interface AccountsViewProps {
   data: HisabData;
@@ -73,12 +81,20 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
   const isEn = lang === 'en';
   const today = getTodayISO();
 
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => getCurrentMonthKey());
+  const isCurrentMonth = selectedMonth === getCurrentMonthKey();
+  const monthBalances = useMemo(
+    () => computeMonthBalances(data, selectedMonth),
+    [data, selectedMonth]
+  );
+
   const balances = useMemo(() => computeAccountBalances(data), [data]);
   const totalAccountBalance = balances.bkash + balances.bank + balances.cash;
   const loanStats = useMemo(() => computeLoanTotals(data), [data]);
   const unsettledLoanDebts = useMemo(() => computeUnsettledLoanDebtsTotal(data), [data]);
   const totalCombinedLoanOutstanding =
     Math.round((loanStats.totalOutstanding + unsettledLoanDebts) * 100) / 100;
+
 
   const recentTransfers = useMemo(
     () =>
@@ -282,13 +298,56 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
         </button>
       </div>
 
+      {/* Month Selector */}
+      <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-[16px] bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] shadow-xs">
+        <button
+          type="button"
+          onClick={() => setSelectedMonth((m) => getPrevMonthKey(m))}
+          className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-xl text-[#7A8190] hover:text-[#1F2430] dark:hover:text-white hover:bg-[#F6F6F8] dark:hover:bg-[#121018] transition-colors"
+          aria-label={isEn ? 'Previous Month' : 'পূর্ববর্তী মাস'}
+        >
+          <ChevronLeft className="w-5 h-5" />
+        </button>
+
+        <div className="flex items-center gap-2">
+          <span className="text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5]">
+            {formatBengaliMonthYear(selectedMonth, lang)}
+          </span>
+          {!isCurrentMonth && (
+            <button
+              type="button"
+              onClick={() => setSelectedMonth(getCurrentMonthKey())}
+              className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#E2136E]/10 text-[#E2136E] dark:text-[#FF4D94] hover:bg-[#E2136E]/20"
+            >
+              {isEn ? 'Current Month' : 'চলতি মাস'}
+            </button>
+          )}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setSelectedMonth((m) => getNextMonthKey(m))}
+          className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-xl text-[#7A8190] hover:text-[#1F2430] dark:hover:text-white hover:bg-[#F6F6F8] dark:hover:bg-[#121018] transition-colors"
+          aria-label={isEn ? 'Next Month' : 'পরবর্তী মাস'}
+        >
+          <ChevronRight className="w-5 h-5" />
+        </button>
+      </div>
+
       {/* Primary Total & Cash Accounts Card */}
       <section className="wallet-card p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <p className="text-xs font-medium text-[#7A8190] dark:text-slate-400">
-              {isEn ? 'Total Available Balance (Excl. Loan)' : 'মোট ব্যালেন্স (বিকাশ, ব্যাংক ও নগদ)'}
-            </p>
+            <div className="flex items-center gap-2">
+              <p className="text-xs font-medium text-[#7A8190] dark:text-slate-400">
+                {isEn ? 'Today\'s Live Balance' : 'আজকের লাইভ ব্যালেন্স'}
+              </p>
+              {!isCurrentMonth && (
+                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-amber-500/10 text-amber-700 dark:text-amber-300">
+                  {isEn ? 'Today' : 'আজকের'}
+                </span>
+              )}
+            </div>
             <p
               className={`mt-1 text-3xl font-bold tabular-nums ${
                 totalAccountBalance < 0
@@ -326,10 +385,50 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
           </div>
         </div>
 
+        {/* Monthly Carry Forward Flow Banner */}
+        <div className="p-3 rounded-[14px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-1.5">
+            <span className="text-[#7A8190] dark:text-slate-400 font-medium">
+              {isEn ? 'Month Opening:' : 'মাসের শুরুতে:'}
+            </span>
+            <span className="font-bold text-[#1F2430] dark:text-[#F1EEF5] tabular-nums">
+              {formatTaka(monthBalances.totalOpening, { lang })}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <span className="text-[#7A8190] dark:text-slate-400 font-medium">
+              {isEn ? 'Net Movement:' : 'নিট নড়াচড়া:'}
+            </span>
+            <span
+              className={`font-bold tabular-nums ${
+                monthBalances.totalClosing - monthBalances.totalOpening >= 0
+                  ? 'text-[#1FA971] dark:text-[#34D399]'
+                  : 'text-[#E8590C] dark:text-[#FB923C]'
+              }`}
+            >
+              {formatTaka(monthBalances.totalClosing - monthBalances.totalOpening, {
+                showSign: true,
+                lang,
+              })}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <span className="text-[#7A8190] dark:text-slate-400 font-medium">
+              {isEn ? 'Month Closing:' : 'মাসের শেষে:'}
+            </span>
+            <span className="font-bold text-[#1F2430] dark:text-[#F1EEF5] tabular-nums">
+              {formatTaka(monthBalances.totalClosing, { lang })}
+            </span>
+          </div>
+        </div>
+
+        {/* 3 Cash Accounts Cards with Month Breakdown */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           {CASH_ACCOUNTS.map((acc) => {
-            const bal = balances[acc];
-            const opening = data.openingBalances[acc] || 0;
+            const liveBal = balances[acc];
+            const accDetail = monthBalances.byAccount[acc];
             return (
               <button
                 key={acc}
@@ -348,24 +447,30 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
                     {isEn ? 'History →' : 'ইতিহাস →'}
                   </span>
                 </div>
-                <p
-                  className={`text-xl font-bold tabular-nums ${
-                    bal < 0
-                      ? 'text-[#E8590C] dark:text-[#FB923C]'
-                      : 'text-[#1F2430] dark:text-[#F1EEF5]'
-                  }`}
-                >
-                  {formatTaka(bal, { lang })}
-                </p>
-                <p className="text-[11px] text-[#7A8190] dark:text-slate-400 tabular-nums">
-                  {isEn ? 'Opening: ' : 'শুরুর ব্যালেন্স: '}
-                  {formatTaka(opening, { lang })}
-                </p>
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-[11px] text-[#7A8190] dark:text-slate-400">
+                    {isEn ? 'Month Close:' : 'মাসের শেষ:'}
+                  </span>
+                  <span
+                    className={`text-base font-bold tabular-nums ${
+                      accDetail.closing < 0
+                        ? 'text-[#E8590C] dark:text-[#FB923C]'
+                        : 'text-[#1F2430] dark:text-[#F1EEF5]'
+                    }`}
+                  >
+                    {formatTaka(accDetail.closing, { lang })}
+                  </span>
+                </div>
+                <div className="pt-1 border-t border-[#ECECF1]/70 dark:border-[#2A2536]/70 flex items-center justify-between text-[11px] text-[#7A8190] dark:text-slate-400 tabular-nums">
+                  <span>{isEn ? 'Open: ' : 'শুরু: '}{formatTaka(accDetail.opening, { lang })}</span>
+                  <span>{isEn ? 'Live: ' : 'লাইভ: '}{formatTaka(liveBal, { lang })}</span>
+                </div>
               </button>
             );
           })}
         </div>
       </section>
+
 
       {/* Loan Liability Card */}
       <section className="rounded-[18px] bg-[#7C5CFC]/8 dark:bg-[#7C5CFC]/15 border border-[#7C5CFC]/25 p-4 space-y-3">
@@ -883,6 +988,7 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
       <AccountHistoryModal
         isOpen={historyModalState.open}
         initialAccount={historyModalState.account}
+        initialMonth={selectedMonth}
         data={data}
         balances={balances}
         onClose={() => setHistoryModalState((prev) => ({ ...prev, open: false }))}
@@ -891,3 +997,4 @@ export const AccountsView: React.FC<AccountsViewProps> = ({
     </div>
   );
 };
+

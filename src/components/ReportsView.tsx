@@ -38,6 +38,7 @@ import {
 } from '../utils/categories';
 import { CategoryIcon } from './CategoryIcon';
 import { MonthEndSummaryModal } from './MonthEndSummaryModal';
+import { computeMonthBalances } from '../utils/balanceCarryForward';
 
 interface ReportsViewProps {
   data: HisabData;
@@ -47,6 +48,7 @@ interface ReportsViewProps {
   onChangeMonth: (monthKey: string) => void;
   onOpenReportImage?: () => void;
   onOpenReportPdf?: () => void;
+  onToggleCloseMonth?: (monthKey: string) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -58,6 +60,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   onChangeMonth,
   onOpenReportImage,
   onOpenReportPdf,
+  onToggleCloseMonth,
   onNotify,
 }) => {
   const isEn = lang === 'en';
@@ -141,6 +144,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
   const loanStats = useMemo(() => computeLoanTotals(data), [data]);
   const noSpendStats = useMemo(() => computeNoSpendStats(data, today), [data, today]);
+  const monthBalances = useMemo(
+    () => computeMonthBalances(data, selectedMonth),
+    [data, selectedMonth]
+  );
 
   const pieSlices = useMemo(() => {
     const radius = 70;
@@ -288,6 +295,73 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           <span className="truncate">{isEn ? 'Month Summary' : 'মাসের সারসংক্ষেপ'}</span>
         </button>
       </div>
+
+      {/* Monthly Balance Flow Card (Automatic Carry-Forward) */}
+      <section className="wallet-card p-4 sm:p-5 space-y-3">
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5]">
+              {isEn ? 'Monthly Balance Flow (Opening → Closing)' : 'মাসিক ব্যালেন্স প্রবাহ (শুরু ও শেষ)'}
+            </h2>
+            <p className="text-xs text-[#7A8190] dark:text-slate-400">
+              {isEn ? 'Automatic carry-forward of previous month balance' : 'আগের মাসের শেষ ব্যালেন্সই এ মাসের শুরু (অটোমেটিক)'}
+            </p>
+          </div>
+          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#E2136E]/10 text-[#E2136E] dark:text-[#FF4D94]">
+            {isEn ? 'Auto Carry-Forward' : 'অটো ক্যারি'}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center text-xs">
+          <div className="p-2 rounded-xl bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536]">
+            <span className="text-[#7A8190] dark:text-slate-400 text-[11px] block">{isEn ? 'Opening' : 'শুরুতে'}</span>
+            <span className="font-bold text-[#1F2430] dark:text-[#F1EEF5] tabular-nums text-sm">
+              {formatTaka(monthBalances.totalOpening, { lang })}
+            </span>
+          </div>
+          <div className="p-2 rounded-xl bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536]">
+            <span className="text-[#7A8190] dark:text-slate-400 text-[11px] block">{isEn ? '+ Income' : '+ মোট আয়'}</span>
+            <span className="font-bold text-[#1FA971] dark:text-[#34D399] tabular-nums text-sm">
+              +{formatTaka(monthBalances.totalIncome, { lang })}
+            </span>
+          </div>
+          <div className="p-2 rounded-xl bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536]">
+            <span className="text-[#7A8190] dark:text-slate-400 text-[11px] block">{isEn ? '- Expense' : '- মোট খরচ'}</span>
+            <span className="font-bold text-[#E8590C] dark:text-[#FB923C] tabular-nums text-sm">
+              -{formatTaka(monthBalances.totalExpense, { lang })}
+            </span>
+          </div>
+          <div className="p-2 rounded-xl bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536]">
+            <span className="text-[#7A8190] dark:text-slate-400 text-[11px] block">{isEn ? '± Movements' : '± নড়াচড়া'}</span>
+            <span className="font-bold text-[#1F2430] dark:text-[#F1EEF5] tabular-nums text-sm">
+              {formatTaka(monthBalances.totalTransfersNet + monthBalances.totalMovementsNet, { showSign: true, lang })}
+            </span>
+          </div>
+          <div className="col-span-2 sm:col-span-1 p-2 rounded-xl bg-[#FDE7F1]/50 dark:bg-[#E2136E]/10 border border-[#E2136E]/20">
+            <span className="text-[#B80F5A] dark:text-[#FF8EC3] text-[11px] block font-semibold">{isEn ? 'Closing' : 'শেষে'}</span>
+            <span className="font-bold text-[#E2136E] dark:text-[#FF4D94] tabular-nums text-sm">
+              {formatTaka(monthBalances.totalClosing, { lang })}
+            </span>
+          </div>
+        </div>
+
+        {/* Account breakdown row */}
+        <div className="grid grid-cols-3 gap-2 pt-1 border-t border-[#ECECF1] dark:border-[#2A2536] text-[11px]">
+          {(['bkash', 'bank', 'cash'] as const).map((acc) => {
+            const b = monthBalances.byAccount[acc];
+            return (
+              <div key={acc} className="p-1.5 rounded-lg bg-slate-50 dark:bg-[#16131F] text-center space-y-0.5">
+                <span className="text-[#7A8190] dark:text-slate-400 font-medium block">
+                  {getAccountLabel(acc, lang)}
+                </span>
+                <span className="font-bold tabular-nums text-[#1F2430] dark:text-slate-200 block">
+                  {formatTaka(b.opening, { lang })} → {formatTaka(b.closing, { lang })}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      </section>
 
       {monthExpenses.length === 0 ? (
         <div className="wallet-card p-8 text-center space-y-2">
@@ -776,6 +850,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         monthKey={selectedMonth}
         data={data}
         onClose={() => setSummaryOpen(false)}
+        onToggleCloseMonth={onToggleCloseMonth}
         onNotify={onNotify}
       />
     </div>

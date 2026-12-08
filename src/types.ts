@@ -65,7 +65,56 @@ export interface ExpenseEntry {
   linkedEstimatedId?: string;
   linkedBazarTripId?: string;
   isBazarWriteoff?: boolean;
+  noteMeta?: SystemNoteMeta;
 }
+
+export type SystemNoteMeta =
+  | {
+      kind: 'loan_settlement';
+      partyName: string;
+      category: ExpenseCategory;
+      origNote?: string;
+      isStoreCredit?: boolean;
+    }
+  | {
+      kind: 'debt_repayment';
+      partyName: string;
+      origNote?: string;
+    }
+  | {
+      kind: 'debt_split';
+      origNote: string;
+      totalPeople: number;
+    }
+  | {
+      kind: 'expense_split_my_share';
+      origNote: string;
+    }
+  | {
+      kind: 'bazar_extra';
+      partyName: string;
+      itemsPreview: string;
+    }
+  | {
+      kind: 'bazar_writeoff';
+      partyName: string;
+      origNote?: string;
+    }
+  | {
+      kind: 'bazar_leftover_income';
+      fromWhom: string;
+    }
+  | {
+      kind: 'bazar_trip_expense';
+      tripNote?: string;
+      itemsPreview: string;
+    }
+  | {
+      kind: 'bazar_group_expense';
+      groupNameBn: string;
+      groupNameEn: string;
+      itemsPreview: string;
+    };
 
 export interface ExpenseTemplate {
   id: string;
@@ -106,6 +155,7 @@ export interface IncomeEntry {
   source?: string;
   linkedDebtTxId?: string;
   linkedBazarTripId?: string;
+  noteMeta?: SystemNoteMeta;
 }
 
 export interface TransferEntry {
@@ -195,12 +245,13 @@ export interface Friend {
   id: string;
   name: string;
   partyType?: PartyType;
+  hiddenFromSuggestions?: boolean;
   createdAt: number;
 }
 
 export type DebtTransactionType = 'gave' | 'took' | 'repayment_received' | 'repayment_paid';
 export type CreditRecordKind = 'person_loan' | 'store_credit';
-export type CreditSettlementStatus = 'unpaid' | 'partial' | 'settled';
+export type CreditSettlementStatus = 'unpaid' | 'partial' | 'settled' | 'cancelled';
 
 export interface DebtSettlement {
   id: string;
@@ -246,10 +297,27 @@ export interface DebtTransaction {
   extraCashAccount?: CashAccountId; // cash account that received extraCashAmount
   settlements?: DebtSettlement[];
   settledDate?: string; // YYYY-MM-DD derived cache when fully settled
+  cancelledAmount?: number; // write-off / cancelled remaining amount
+  cancelledDate?: string; // YYYY-MM-DD when remaining was cancelled
   // Bazar extra spending debt (receivable from Home/fromWhom)
   isBazarExtra?: boolean;
   linkedBazarTripId?: string;
   bazarResolutions?: BazarDebtResolution[];
+  noteMeta?: SystemNoteMeta;
+}
+
+export interface TrashEntry {
+  id: string;
+  deletedAt: number;
+  expiresAt: number;
+  kind: 'debt_tx' | 'debt_batch' | 'party_bundle';
+  labelBn: string;
+  labelEn: string;
+  friends: Friend[];
+  debtTransactions: DebtTransaction[];
+  expenses: ExpenseEntry[];
+  incomes: IncomeEntry[];
+  restoredUpcomingIds?: string[];
 }
 
 export type Language = 'bn' | 'en';
@@ -277,6 +345,7 @@ export interface AppSettings {
   reminders: ReminderSettings;
   reportPageUrl: string;
   lastBackupDate?: string; // YYYY-MM-DD
+  budgetCarryForward?: boolean;
 }
 
 // =============================================================================
@@ -483,5 +552,7 @@ export interface HisabData {
   bazarMonthlyBudgets: Record<string, number>;
   bazarItemMeta: Record<string, BazarItemMeta>;
   bazarCustomNodes: BazarCustomNodes;
+  trash?: TrashEntry[];
+  closedMonths?: Record<string, boolean>;
   settings: AppSettings;
 }

@@ -36,14 +36,22 @@ export function getCreditPaid(tx: DebtTransaction): number {
   return Math.max(0, Math.min(tx.amount, roundMoney(rawSum)));
 }
 
+export function getCreditCancelledAmount(tx: DebtTransaction): number {
+  const rawCancelled = Number(tx.cancelledAmount) || 0;
+  if (rawCancelled <= 0) return 0;
+  const paid = getCreditPaid(tx);
+  return Math.max(0, Math.min(roundMoney(tx.amount - paid), roundMoney(rawCancelled)));
+}
+
 export function getCreditRemaining(tx: DebtTransaction): number {
-  return Math.max(0, roundMoney(tx.amount - getCreditPaid(tx)));
+  return Math.max(0, roundMoney(tx.amount - getCreditPaid(tx) - getCreditCancelledAmount(tx)));
 }
 
 export function getCreditStatus(tx: DebtTransaction): CreditSettlementStatus {
   const paid = getCreditPaid(tx);
+  const cancelled = getCreditCancelledAmount(tx);
   const remaining = getCreditRemaining(tx);
-  if (remaining <= 0) return 'settled';
+  if (remaining <= 0) return cancelled > 0 ? 'cancelled' : 'settled';
   if (paid > 0) return 'partial';
   return 'unpaid';
 }
@@ -52,6 +60,7 @@ export function getCreditStatusLabel(
   status: CreditSettlementStatus,
   lang: Language = 'bn'
 ): string {
+  if (status === 'cancelled') return lang === 'en' ? 'Cancelled' : 'বাতিল';
   if (status === 'settled') return lang === 'en' ? 'Settled' : 'সেটেল হয়েছে';
   if (status === 'partial') return lang === 'en' ? 'Partially settled' : 'আংশিক সেটেল';
   return lang === 'en' ? 'Unpaid' : 'বাকি';

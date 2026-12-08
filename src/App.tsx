@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Moon, Search, Settings, Sun } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { Lock, Moon, Search, Settings, Sun } from 'lucide-react';
 import {
   AccountId,
   BazarCatalogLevel1,
@@ -56,9 +56,11 @@ import {
   getDebtTxExpensePortion,
   getMonthKeyFromDate,
   getNextMonthKey,
+  getPrevMonthKey,
   getTodayISO,
   normalizeCategoryId,
 } from './utils/bengali';
+
 import {
   getCreditKind,
   getCreditRemaining,
@@ -75,6 +77,8 @@ import {
   resolveBazarCatalog,
 } from './utils/bazarCatalog';
 import { syncAppNotifications } from './utils/notifications';
+import { settleControllerReducer, INITIAL_SETTLE_STATE } from './utils/settleController';
+import { UnifiedSettleModal } from './components/UnifiedSettleModal';
 import { BottomNav } from './components/BottomNav';
 import { MoreMenuSheet } from './components/MoreMenuSheet';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAComponents';
@@ -124,6 +128,7 @@ export default function App() {
   }>({ open: false, kind: 'monthly' });
 
   const [toast, setToast] = useState<{ msg: string; onUndo?: () => void } | null>(null);
+  const [settleState, settleDispatch] = useReducer(settleControllerReducer, INITIAL_SETTLE_STATE);
   const [preRepairBackup, setPreRepairBackup] = useState<HisabData | null>(null);
   const [lastRepairResult, setLastRepairResult] = useState<DataRepairResult | null>(null);
 
@@ -261,6 +266,107 @@ export default function App() {
       },
     }));
   };
+
+  const handleToggleBudgetCarryForward = () => {
+    const nextVal = !data.settings.budgetCarryForward;
+    updateData((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        budgetCarryForward: nextVal,
+      },
+    }));
+    notify(
+      nextVal
+        ? isEn
+          ? 'Unspent budget carry-forward enabled'
+          : 'বাকি বাজেট পরবর্তী মাসে যোগ করার সুবিধা চালু হয়েছে'
+        : isEn
+          ? 'Unspent budget carry-forward disabled'
+          : 'বাকি বাজেট পরবর্তী মাসে যোগ করার সুবিধা বন্ধ করা হয়েছে'
+    );
+  };
+
+  const handleToggleCloseMonth = (monthKey: string) => {
+    const isCurrentlyClosed = Boolean(data.closedMonths?.[monthKey]);
+    updateData((prev) => {
+      const nextClosed = { ...(prev.closedMonths || {}) };
+      if (isCurrentlyClosed) {
+        delete nextClosed[monthKey];
+      } else {
+        nextClosed[monthKey] = true;
+      }
+      return {
+        ...prev,
+        closedMonths: nextClosed,
+      };
+    });
+    notify(
+      isCurrentlyClosed
+        ? isEn
+          ? `Month ${monthKey} reopened`
+          : `${monthKey} মাস পুনরায় খোলা হয়েছে`
+        : isEn
+          ? `Month ${monthKey} closed & frozen`
+          : `${monthKey} মাস সফলভাবে বন্ধ করা হয়েছে`
+    );
+  };
+
+  const handleCopyPreviousMonthBudget = (targetMonthKey: string) => {
+    const prevM = getPrevMonthKey(targetMonthKey);
+    const prevRec = data.months[prevM];
+    if (!prevRec || prevRec.budget <= 0) {
+      notify(isEn ? 'No budget found in previous month' : 'গত মাসে কোনো বাজেট নির্ধারণ করা ছিল না');
+      return;
+    }
+    updateData((prev) => ({
+      ...prev,
+      months: {
+        ...prev.months,
+        [targetMonthKey]: {
+          budget: prevRec.budget,
+          categoryBudgets: { ...prevRec.categoryBudgets },
+        },
+      },
+    }));
+    notify(
+      isEn
+        ? `Budget copied from ${prevM}`
+        : `গত মাসের (${prevM}) বাজেট সফলভাবে কপি হয়েছে`
+    );
+  };
+
+  const [closedMonthPrompt, setClosedMonthPrompt] = useState<{
+    isOpen: boolean;
+    title: string;
+    message: string;
+    onConfirm: () => void;
+  } | null>(null);
+
+  const checkClosedMonthWarning = (
+    dateISO: string,
+    actionDesc: string,
+    onProceed: () => void
+  ): boolean => {
+    const mKey = getMonthKeyFromDate(dateISO);
+    if (data.closedMonths?.[mKey]) {
+      setClosedMonthPrompt({
+        isOpen: true,
+        title: isEn ? 'This Month is Closed' : 'এই মাস বন্ধ করা আছে',
+        message: isEn
+          ? `The month ${mKey} is marked as closed. Modifying or deleting this record will update this month's balance and subsequent carry-forwards. Do you still want to ${actionDesc}?`
+          : `এই মাস (${mKey}) বন্ধ/ফ্রিজ করা আছে। এটি পরিবর্তন বা মুছে ফেললে মাসের হিসাব ও পরবর্তী মাসের ক্যারি-ফরওয়ার্ড বদলে যাবে। তবুও কি ${actionDesc} করতে চান?`,
+        onConfirm: () => {
+          setClosedMonthPrompt(null);
+          onProceed();
+        },
+      });
+      return true;
+    }
+    onProceed();
+    return false;
+  };
+
 
   const handleToggleDailyCardExpanded = () => {
     updateData((prev) => ({
@@ -488,11 +594,23 @@ export default function App() {
   };
 
   const handleDeleteTransfer = (id: string) => {
-    updateData((prev) => ({
-      ...prev,
-      transfers: prev.transfers.filter((t) => t.id !== id),
-    }));
-    notify(isEn ? 'Transfer deleted' : 'ট্রান্সফার মুছে ফেলা হয়েছে');
+    const targetTransfer = data.transfers.find((t) => t.id === id);
+    const doDelete = () => {
+      updateData((prev) => ({
+        ...prev,
+        transfers: prev.transfers.filter((t) => t.id !== id),
+      }));
+      notify(isEn ? 'Transfer deleted' : 'ট্রান্সফার মুছে ফেলা হয়েছে');
+    };
+    if (targetTransfer) {
+      const intercepted = checkClosedMonthWarning(
+        targetTransfer.date,
+        isEn ? 'delete this transfer' : 'ট্রান্সফারটি মুছে ফেলতে',
+        doDelete
+      );
+      if (intercepted) return;
+    }
+    doDelete();
   };
 
   const handleUpdateMonthBudget = (
@@ -528,19 +646,31 @@ export default function App() {
   };
 
   const handleDeleteIncome = (id: string) => {
-    updateData((prev) => {
-      const targetIncome = prev.incomes.find((i) => i.id === id);
-      const linkedTxId = targetIncome?.linkedDebtTxId;
-      return {
-        ...prev,
-        incomes: prev.incomes.filter((i) => i.id !== id),
-        debtTransactions: prev.debtTransactions.filter(
-          (t) => t.id !== linkedTxId && t.linkedIncomeId !== id
-        ),
-      };
-    });
-    notify(isEn ? 'Income entry deleted' : 'আয়ের তথ্য মুছে ফেলা হয়েছে');
+    const targetIncome = data.incomes.find((i) => i.id === id);
+    const doDelete = () => {
+      updateData((prev) => {
+        const linkedTxId = targetIncome?.linkedDebtTxId;
+        return {
+          ...prev,
+          incomes: prev.incomes.filter((i) => i.id !== id),
+          debtTransactions: prev.debtTransactions.filter(
+            (t) => t.id !== linkedTxId && t.linkedIncomeId !== id
+          ),
+        };
+      });
+      notify(isEn ? 'Income entry deleted' : 'আয়ের তথ্য মুছে ফেলা হয়েছে');
+    };
+    if (targetIncome) {
+      const intercepted = checkClosedMonthWarning(
+        targetIncome.date,
+        isEn ? 'delete this income' : 'আয় মুছে ফেলতে',
+        doDelete
+      );
+      if (intercepted) return;
+    }
+    doDelete();
   };
+
 
   const resolveOrCreateFriend = (
     friends: Friend[],
@@ -1208,7 +1338,8 @@ export default function App() {
 
   const handleDeleteExpense = (id: string) => {
     const deletedExp = data.expenses.find((e) => e.id === id);
-    const canOfferUndo = Boolean(
+    const performDelete = () => {
+      const canOfferUndo = Boolean(
       deletedExp &&
         !deletedExp.linkedDebtTxId &&
         !deletedExp.linkedDebtSettlementId &&
@@ -1323,6 +1454,18 @@ export default function App() {
       notify(isEn ? 'Expense deleted' : 'খরচ মুছে ফেলা হয়েছে');
     }
   };
+
+  if (deletedExp) {
+    const intercepted = checkClosedMonthWarning(
+      deletedExp.date,
+      isEn ? 'delete this expense' : 'খরচটি মুছে ফেলতে',
+      performDelete
+    );
+    if (intercepted) return;
+  }
+  performDelete();
+};
+
 
   const handleSaveUpcoming = (
     item: Omit<UpcomingItem, 'id' | 'createdAt' | 'completed'>,
@@ -4139,7 +4282,7 @@ export default function App() {
             : 'bg-white/95 dark:bg-[#1C1923]/95 border-[#ECECF1] dark:border-[#2A2536]'
         }`}
       >
-        <div className="max-w-5xl mx-auto px-3 sm:px-4 h-12 md:h-14 flex items-center justify-between gap-2">
+        <div className="max-w-[480px] w-full mx-auto px-4 h-12 md:h-14 flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => navigateToTab('home')}
@@ -4214,7 +4357,7 @@ export default function App() {
           isBackgroundLocked ? '!overflow-y-hidden' : ''
         }`}
       >
-        <div className="max-w-5xl mx-auto px-3 sm:px-4 pt-4">
+        <div className="max-w-[480px] w-full mx-auto px-4 pt-4">
           {activeTab === 'home' && (
             <HomeView
               data={data}
@@ -4274,6 +4417,7 @@ export default function App() {
               onUndoSettlementBatch={handleUndoSettlementBatch}
               onUndoDebtSettlement={handleUndoDebtSettlement}
               onUpdateSingleSettlement={handleUpdateSingleSettlement}
+              onCopyPreviousMonthBudget={handleCopyPreviousMonthBudget}
               onNotify={notify}
             />
           )}
@@ -4415,6 +4559,7 @@ export default function App() {
               onOpenReportPdf={() =>
                 setReportPdfState({ open: true, kind: 'monthly' })
               }
+              onToggleCloseMonth={handleToggleCloseMonth}
               onNotify={notify}
             />
           )}
@@ -4434,7 +4579,9 @@ export default function App() {
               data={data}
               onToggleTheme={handleToggleTheme}
               onToggleCountExpensesInBudget={handleToggleCountExpensesInBudget}
+              onToggleBudgetCarryForward={handleToggleBudgetCarryForward}
               onChangeLanguage={handleChangeLanguage}
+
               onUpdatePin={handleUpdatePin}
               onUpdateLowBalanceSettings={handleUpdateLowBalanceSettings}
               onUpdateReminderSettings={handleUpdateReminderSettings}
@@ -4585,6 +4732,58 @@ export default function App() {
           )}
         </div>
       )}
+
+      <UnifiedSettleModal
+        state={settleState}
+        dispatch={settleDispatch}
+        debtTransactions={data.debtTransactions}
+        friends={data.friends}
+        customCategories={data.customCategories}
+        balances={accountBalances}
+        defaultAccount={data.settings.lastUsedAccount}
+        lang={lang}
+        onConfirmSingle={handleSettleLoanDebt}
+        onConfirmBatch={handleSmartSettleBatch}
+      />
+
+      {closedMonthPrompt?.isOpen && (
+        <div
+          className="fixed modal-above-nav z-[80] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-sm rounded-[20px] bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl space-y-3.5 animate-wallet-in">
+            <div className="flex items-center gap-2.5 text-[#E8590C] dark:text-[#FB923C]">
+              <div className="w-9 h-9 rounded-full bg-[#E8590C]/15 flex items-center justify-center shrink-0">
+                <Lock className="w-4 h-4" />
+              </div>
+              <h3 className="text-base font-bold text-[#1F2430] dark:text-[#F1EEF5]">
+                {closedMonthPrompt.title}
+              </h3>
+            </div>
+            <p className="text-xs text-[#7A8190] dark:text-slate-300 leading-relaxed">
+              {closedMonthPrompt.message}
+            </p>
+            <div className="flex gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setClosedMonthPrompt(null)}
+                className="flex-1 min-h-[44px] wallet-btn-secondary text-xs"
+              >
+                {isEn ? 'Cancel' : 'বাতিল'}
+              </button>
+              <button
+                type="button"
+                onClick={closedMonthPrompt.onConfirm}
+                className="flex-1 min-h-[44px] rounded-[14px] bg-[#E8590C] hover:bg-[#D94E04] text-xs font-bold text-white shadow-xs transition-colors"
+              >
+                {isEn ? 'Yes, Proceed' : 'হ্যাঁ, বদলান'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
+
 }

@@ -19,6 +19,11 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import {
+  runDataConsistencyCheck,
+  ConsistencyCheckResult,
+} from '../utils/balanceCarryForward';
+import { runSettleControllerSelfTest } from '../utils/settleController';
 import { REPORT_PAGE_URL, normalizeReportPageUrl } from '../config/reportViewer';
 import { openReportLinkExternally } from '../utils/reportLinkOpener';
 import { isNativeCapacitor } from '../utils/notifications';
@@ -51,7 +56,9 @@ interface SettingsContentProps {
   data: HisabData;
   onToggleTheme: () => void;
   onToggleCountExpensesInBudget: () => void;
+  onToggleBudgetCarryForward?: () => void;
   onChangeLanguage: (lang: Language) => void;
+
   onUpdatePin: (enabled: boolean, pinHash: string) => void;
   onUpdateLowBalanceSettings: (
     total: number,
@@ -87,6 +94,7 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
   data,
   onToggleTheme,
   onToggleCountExpensesInBudget,
+  onToggleBudgetCarryForward,
   onChangeLanguage,
   onUpdatePin,
   onUpdateLowBalanceSettings,
@@ -111,6 +119,10 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
   const [confirmReset, setConfirmReset] = useState(false);
   const [confirmSample, setConfirmSample] = useState(false);
 
+  // Consistency check
+  const [consistencyResult, setConsistencyResult] = useState<ConsistencyCheckResult | null>(null);
+  const [checkingConsistency, setCheckingConsistency] = useState(false);
+
   // Low balance alert inputs
   const [lowTotalStr, setLowTotalStr] = useState('');
   const [lowAccStrs, setLowAccStrs] = useState<Record<CashAccountId, string>>({
@@ -129,6 +141,12 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
   const [reportUrlInput, setReportUrlInput] = useState(
     data.settings.reportPageUrl || REPORT_PAGE_URL
   );
+
+  const [selfTestResult, setSelfTestResult] = useState<{
+    allPassed: boolean;
+    results: { entryPoint: string; labelBn: string; labelEn: string; ok: boolean; stepsTrace: string[]; finalStep: string }[];
+  } | null>(null);
+
 
   useEffect(() => {
     setLowTotalStr(data.settings.lowBalanceTotal > 0 ? String(data.settings.lowBalanceTotal) : '');
@@ -427,6 +445,51 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
                   : 'বন্ধ'}
             </button>
           </div>
+
+          {/* Budget Carry Forward Toggle */}
+          <div className="p-3.5 rounded-[18px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-full bg-[#1FA971]/10 flex items-center justify-center shrink-0">
+                <RotateCcw className="w-4 h-4 text-[#1FA971] dark:text-[#34D399]" />
+              </div>
+              <div>
+                <p className="text-sm font-semibold text-[#1F2430] dark:text-[#F1EEF5]">
+                  {isEn ? 'Carry Forward Leftover Budget' : 'বাকি বাজেট পরের মাসে যোগ করুন'}
+                </p>
+                <p className="text-xs text-[#7A8190] dark:text-slate-400">
+                  {data.settings.budgetCarryForward
+                    ? isEn
+                      ? 'On: Unspent budget automatically rolls over to the next month'
+                      : 'চালু: চলতি মাসের অবশিষ্টাংশ পরবর্তী মাসের বাজেটে যোগ হবে'
+                    : isEn
+                      ? 'Off: Each month starts with its own clean budget (default)'
+                      : 'বন্ধ: প্রতি মাসের বাজেট আলাদা থাকে (ডিফল্ট)'}
+                </p>
+              </div>
+            </div>
+            {onToggleBudgetCarryForward && (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={Boolean(data.settings.budgetCarryForward)}
+                onClick={onToggleBudgetCarryForward}
+                className={`min-h-[40px] px-3.5 rounded-xl text-xs font-bold transition-colors shrink-0 ${
+                  data.settings.budgetCarryForward
+                    ? 'bg-[#1FA971] text-white'
+                    : 'bg-slate-200 dark:bg-[#2A2536] text-[#1F2430] dark:text-slate-200 hover:bg-slate-300'
+                }`}
+              >
+                {data.settings.budgetCarryForward
+                  ? isEn
+                    ? 'On'
+                    : 'চালু'
+                  : isEn
+                    ? 'Off'
+                    : 'বন্ধ'}
+              </button>
+            )}
+          </div>
+
 
           {/* Low Balance Alert Thresholds */}
           <form
@@ -853,6 +916,76 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
             </div>
           </div>
 
+          {/* Data Consistency Check ("ডেটা মিল চেক") */}
+          <div className="p-3.5 rounded-[18px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] space-y-2.5">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-[#1FA971] dark:text-[#34D399] shrink-0" />
+              <p className="text-sm font-semibold text-[#1F2430] dark:text-[#F1EEF5]">
+                {isEn ? 'Data Consistency Check (Balance Audit)' : 'ডেটা মিল চেক (ব্যালেন্স অডিট)'}
+              </p>
+            </div>
+            <p className="text-xs text-[#7A8190] dark:text-slate-400">
+              {isEn
+                ? 'Verify that every month\'s closing balance equals the next month\'s opening balance and matches today\'s live balance.'
+                : 'প্রতি মাসের শেষ ব্যালেন্সের সাথে পরের মাসের শুরুর ব্যালেন্সের নিখুঁত মিল এবং আজকের লাইভ ব্যালেন্স যাচাই করুন।'}
+            </p>
+            {consistencyResult && (
+              <div
+                className={`rounded-xl p-3 border text-xs space-y-1.5 ${
+                  consistencyResult.allConsistent
+                    ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-800 dark:text-emerald-300'
+                    : 'bg-amber-500/10 border-amber-500/25 text-amber-800 dark:text-amber-300'
+                }`}
+              >
+                <p className="font-bold">
+                  {consistencyResult.allConsistent
+                    ? isEn
+                      ? '✓ All balances and carry-forwards are 100% consistent!'
+                      : '✓ সব মাসের ব্যালেন্স ও ক্যারি-ফরওয়ার্ড সম্পূর্ণ নির্ভুল ও মিলেছে!'
+                    : isEn
+                      ? '⚠ Some balance mismatches detected:'
+                      : '⚠ কিছু ব্যালেন্সে অমিল পাওয়া গেছে:'}
+                </p>
+                <div className="space-y-1">
+                  {(isEn ? consistencyResult.messagesEn : consistencyResult.messages).map(
+                    (msg, idx) => (
+                      <p key={idx} className="tabular-nums">
+                        {msg}
+                      </p>
+                    )
+                  )}
+                </div>
+              </div>
+            )}
+            <div className="pt-1">
+              <button
+                type="button"
+                disabled={checkingConsistency}
+                onClick={() => {
+                  setCheckingConsistency(true);
+                  setTimeout(() => {
+                    const res = runDataConsistencyCheck(data);
+                    setConsistencyResult(res);
+                    setCheckingConsistency(false);
+                  }, 120);
+                }}
+                className="w-full min-h-[40px] px-3 rounded-xl border border-[#ECECF1] dark:border-[#2A2536] bg-white dark:bg-[#1C1923] text-xs font-semibold text-[#1F2430] dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/5 flex items-center justify-center gap-1.5 transition-colors"
+              >
+                <ShieldCheck className="w-3.5 h-3.5 text-[#1FA971] dark:text-[#34D399]" />
+                <span>
+                  {checkingConsistency
+                    ? isEn
+                      ? 'Checking...'
+                      : 'চেক করা হচ্ছে...'
+                    : isEn
+                      ? 'Run Data Consistency Check'
+                      : 'ডেটা মিল চেক করুন'}
+                </span>
+              </button>
+            </div>
+          </div>
+
+
           {/* Backup & Restore */}
           <div className="p-3.5 rounded-[18px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] space-y-2.5">
             <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
@@ -973,6 +1106,54 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
                   >
                     {isEn ? 'Yes, Delete All' : 'হ্যাঁ, সব মুছুন'}
                   </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Developer Self-Test Section */}
+          <div className="rounded-2xl bg-slate-50 dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Wrench className="w-4 h-4 text-[#7C5CFC]" />
+                <h4 className="text-xs font-bold text-[#1F2430] dark:text-[#F1EEF5]">
+                  {isEn ? 'Developer Settle & Data Self-Test' : 'ডেভেলপার সেটেল ও ডাটা সেলফ-টেস্ট'}
+                </h4>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const res = runSettleControllerSelfTest();
+                  setSelfTestResult(res);
+                  if (res.allPassed) {
+                    onNotify(isEn ? 'All settle controller tests passed successfully!' : 'সব সেটেল টেস্ট সফলভাবে পাস করেছে!');
+                  } else {
+                    onNotify(isEn ? 'Some settle tests failed!' : 'কিছু সেটেল টেস্ট ব্যর্থ হয়েছে!');
+                  }
+                }}
+                className="min-h-[36px] px-3 rounded-xl bg-[#7C5CFC]/15 border border-[#7C5CFC]/30 text-xs font-bold text-[#7C5CFC] hover:bg-[#7C5CFC]/25"
+              >
+                {isEn ? 'Run Test' : 'টেস্ট রান করুন'}
+              </button>
+            </div>
+            {selfTestResult && (
+              <div className="space-y-2 pt-2 border-t border-[#ECECF1] dark:border-[#2A2536]">
+                <div className={`text-xs font-bold px-2.5 py-1.5 rounded-lg ${selfTestResult.allPassed ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-red-500/15 text-red-700 dark:text-red-300'}`}>
+                  {selfTestResult.allPassed
+                    ? (isEn ? '✓ All 4 Settle Flows Passed Cleanly without Reopening' : '✓ ৪টি সেটেল ফ্লোই সঠিকভাবে বন্ধ হয়েছে (রিওপেন হয়নি)')
+                    : (isEn ? '✗ Test issues detected' : '✗ টেস্টে ত্রুটি পাওয়া গেছে')}
+                </div>
+                <div className="space-y-1">
+                  {selfTestResult.results.map((r, idx) => (
+                    <div key={idx} className="flex items-center justify-between text-[11px] bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] px-2.5 py-1.5 rounded-lg">
+                      <span className="font-semibold text-[#1F2430] dark:text-slate-300">
+                        {isEn ? r.labelEn : r.labelBn}
+                      </span>
+                      <span className={r.ok ? 'text-emerald-600 font-bold' : 'text-red-600 font-bold'}>
+                        {r.ok ? (isEn ? 'Passed' : 'পাস') : (isEn ? 'Failed' : 'ফেইল')}
+                      </span>
+                    </div>
+                  ))}
                 </div>
               </div>
             )}

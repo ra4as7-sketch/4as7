@@ -136,6 +136,7 @@ export function createEmptyData(): HisabData {
       renamedNodes: {},
       hiddenNodeIds: [],
     },
+    trash: [],
     settings,
   };
 }
@@ -563,10 +564,21 @@ export function applyMonthRollover(data: HisabData): HisabData {
     const prevRecord = updated.months[cursor] || createEmptyMonthRecord();
 
     if (!updated.months[nextM]) {
-      updated.months[nextM] = {
-        budget: prevRecord.budget,
-        categoryBudgets: { ...prevRecord.categoryBudgets },
-      };
+      if (updated.settings.budgetCarryForward) {
+        const prevExpenses = (updated.expenses || [])
+          .filter((e) => e.date.startsWith(cursor) && !e.isBazarWriteoff)
+          .reduce((s, e) => s + e.amount, 0);
+        const leftover = Math.max(0, (prevRecord.budget || 0) - prevExpenses);
+        updated.months[nextM] = {
+          budget: (prevRecord.budget || 0) + leftover,
+          categoryBudgets: { ...prevRecord.categoryBudgets },
+        };
+      } else {
+        updated.months[nextM] = {
+          budget: 0,
+          categoryBudgets: {},
+        };
+      }
     }
 
     const existingForNext = updated.upcoming.filter((u) => u.monthKey === nextM);
@@ -874,6 +886,15 @@ function normalizeLoadedData(raw: Partial<HisabData>): HisabData {
     bazarItemMeta:
       raw.bazarItemMeta && typeof raw.bazarItemMeta === 'object' ? raw.bazarItemMeta : {},
     bazarCustomNodes,
+    trash: Array.isArray(raw.trash)
+      ? raw.trash.filter(
+          (entry) =>
+            entry &&
+            typeof entry.id === 'string' &&
+            typeof entry.expiresAt === 'number' &&
+            entry.expiresAt > Date.now()
+        )
+      : [],
     settings: {
       theme:
         raw.settings?.theme === 'dark'

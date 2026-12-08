@@ -32,7 +32,9 @@ import {
   getTodayISO,
   normalizeCategoryId,
 } from './bengali';
+import { computeMonthBalances } from './balanceCarryForward';
 import { matchesExpenseCategoryFilter } from './exports';
+
 import {
   BazarReportPayload,
   CompactBazarItem,
@@ -525,6 +527,7 @@ function buildMonthlyPayload(
   const monthKey = opts.monthKey;
   const summary = computeMonthSummary(data, monthKey);
   const budgetProg = computeMonthBudgetProgress(data, monthKey);
+  const monthBalances = computeMonthBalances(data, monthKey);
 
   const monthExpenses = data.expenses
     .filter(
@@ -595,7 +598,10 @@ function buildMonthlyPayload(
       netChg: summary.netBalanceChange,
       sav: summary.netSavings,
       noSpend: summary.noSpendDaysCount,
+      open: monthBalances.totalOpening,
+      close: monthBalances.totalClosing,
     },
+
     budget: {
       b: budgetProg.budget,
       est: budgetProg.estimatedTotal,
@@ -1150,43 +1156,94 @@ function renderMonthlyFromPayload(
   const filteredSpent = monthExpenses.reduce((s, e) => s + e.amt, 0);
   const balanceChange = summary.netChg;
 
-  const summaryHtml = renderSummaryCardsHtml([
-    {
-      label: isEn ? 'Total Income' : 'মোট আয়',
-      value: formatTaka(summary.inc, { lang }),
-      color: '#0F766E',
-      highlight: true,
-    },
-    {
-      label:
-        payload.cf && payload.cf !== 'all'
-          ? isEn
-            ? 'Filtered Expense'
-            : 'ফিল্টারকৃত খরচ'
-          : payload.part
+  const summaryCards = [];
+  if (summary.open !== undefined && summary.close !== undefined) {
+    summaryCards.push(
+      {
+        label: isEn ? 'Opening Balance' : 'মাসের শুরুর ব্যালেন্স',
+        value: formatTaka(summary.open, { lang }),
+        color: '#6366F1',
+      },
+      {
+        label: isEn ? 'Total Income' : 'মোট আয়',
+        value: formatTaka(summary.inc, { lang }),
+        color: '#0F766E',
+      },
+      {
+        label:
+          payload.cf && payload.cf !== 'all'
             ? isEn
-              ? 'Part Expense'
-              : 'এই অংশের খরচ'
-            : isEn
-              ? 'Total Expense'
-              : 'মোট খরচ',
-      value: formatTaka(filteredSpent, { lang }),
-      sub:
-        (payload.cf && payload.cf !== 'all') || payload.part
-          ? `${isEn ? 'Month Total: ' : 'মাসের মোট: '}${formatTaka(summary.exp, { lang })}`
-          : undefined,
-    },
-    {
-      label: isEn ? 'Balance Change' : 'ব্যালেন্স পরিবর্তন',
-      value: formatTaka(balanceChange, { showSign: true, lang }),
-      color: balanceChange >= 0 ? '#059669' : '#DC2626',
-      sub: `${isEn ? 'Net Savings: ' : 'নিট সঞ্চয়: '}${formatTaka(summary.sav, { lang })}`,
-    },
-    {
-      label: isEn ? 'No-Spend Days' : 'খরচ ছাড়া দিন',
-      value: formatDigits(summary.noSpend, lang),
-    },
-  ]);
+              ? 'Filtered Expense'
+              : 'ফিল্টারকৃত খরচ'
+            : payload.part
+              ? isEn
+                ? 'Part Expense'
+                : 'এই অংশের খরচ'
+              : isEn
+                ? 'Total Expense'
+                : 'মোট খরচ',
+        value: formatTaka(filteredSpent, { lang }),
+        color: '#DC2626',
+        sub:
+          (payload.cf && payload.cf !== 'all') || payload.part
+            ? `${isEn ? 'Month Total: ' : 'মাসের মোট: '}${formatTaka(summary.exp, { lang })}`
+            : undefined,
+      },
+      {
+        label: isEn ? 'Closing Balance' : 'মাসের শেষ ব্যালেন্স',
+        value: formatTaka(summary.close, { lang }),
+        color: summary.close >= 0 ? '#059669' : '#DC2626',
+        highlight: true,
+        sub: `${isEn ? 'Net Change: ' : 'নিট পরিবর্তন: '}${formatTaka(balanceChange, { showSign: true, lang })}`,
+      },
+      {
+        label: isEn ? 'No-Spend Days' : 'খরচ ছাড়া দিন',
+        value: formatDigits(summary.noSpend, lang),
+        sub: `${isEn ? 'Net Savings: ' : 'নিট সঞ্চয়: '}${formatTaka(summary.sav, { lang })}`,
+      }
+    );
+  } else {
+    summaryCards.push(
+      {
+        label: isEn ? 'Total Income' : 'মোট আয়',
+        value: formatTaka(summary.inc, { lang }),
+        color: '#0F766E',
+        highlight: true,
+      },
+      {
+        label:
+          payload.cf && payload.cf !== 'all'
+            ? isEn
+              ? 'Filtered Expense'
+              : 'ফিল্টারকৃত খরচ'
+            : payload.part
+              ? isEn
+                ? 'Part Expense'
+                : 'এই অংশের খরচ'
+              : isEn
+                ? 'Total Expense'
+                : 'মোট খরচ',
+        value: formatTaka(filteredSpent, { lang }),
+        sub:
+          (payload.cf && payload.cf !== 'all') || payload.part
+            ? `${isEn ? 'Month Total: ' : 'মাসের মোট: '}${formatTaka(summary.exp, { lang })}`
+            : undefined,
+      },
+      {
+        label: isEn ? 'Balance Change' : 'ব্যালেন্স পরিবর্তন',
+        value: formatTaka(balanceChange, { showSign: true, lang }),
+        color: balanceChange >= 0 ? '#059669' : '#DC2626',
+        sub: `${isEn ? 'Net Savings: ' : 'নিট সঞ্চয়: '}${formatTaka(summary.sav, { lang })}`,
+      },
+      {
+        label: isEn ? 'No-Spend Days' : 'খরচ ছাড়া দিন',
+        value: formatDigits(summary.noSpend, lang),
+      }
+    );
+  }
+
+  const summaryHtml = renderSummaryCardsHtml(summaryCards);
+
 
   let budgetHtml = '';
   if (budgetProg.b > 0 || budgetProg.est > 0 || budgetProg.act > 0) {

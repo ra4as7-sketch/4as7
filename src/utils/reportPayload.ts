@@ -114,7 +114,10 @@ export interface MonthlyReportPayload {
     netChg: number;
     sav: number;
     noSpend: number;
+    open?: number;
+    close?: number;
   };
+
   budget: {
     b: number;
     est: number;

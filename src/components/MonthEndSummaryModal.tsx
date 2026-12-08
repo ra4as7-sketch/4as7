@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Share2, TrendingDown, TrendingUp, X } from 'lucide-react';
+import { Lock, LockOpen, Share2, TrendingDown, TrendingUp, X } from 'lucide-react';
 import { HisabData } from '../types';
 import {
   computeMonthSummary,
@@ -8,9 +8,11 @@ import {
   formatDigits,
   formatPercent,
   formatTaka,
+  getAccountLabel,
   getCategoryLabel,
 } from '../utils/bengali';
 import { exportMonthSummaryImage } from '../utils/exports';
+import { computeMonthBalances } from '../utils/balanceCarryForward';
 import { CategoryIcon } from './CategoryIcon';
 
 interface MonthEndSummaryModalProps {
@@ -19,6 +21,7 @@ interface MonthEndSummaryModalProps {
   data: HisabData;
   onClose: () => void;
   onNotify: (msg: string) => void;
+  onToggleCloseMonth?: (monthKey: string) => void;
 }
 
 export const MonthEndSummaryModal: React.FC<MonthEndSummaryModalProps> = ({
@@ -27,15 +30,24 @@ export const MonthEndSummaryModal: React.FC<MonthEndSummaryModalProps> = ({
   data,
   onClose,
   onNotify,
+  onToggleCloseMonth,
 }) => {
   const lang = data.settings.language;
   const isEn = lang === 'en';
   const [sharing, setSharing] = useState(false);
+  const [confirmLockOpen, setConfirmLockOpen] = useState(false);
 
   const summary = useMemo(
     () => computeMonthSummary(data, monthKey),
     [data, monthKey]
   );
+
+  const balancesSummary = useMemo(
+    () => computeMonthBalances(data, monthKey),
+    [data, monthKey]
+  );
+
+  const isMonthClosed = Boolean(data.closedMonths?.[monthKey]);
 
   if (!isOpen) return null;
 
@@ -64,9 +76,17 @@ export const MonthEndSummaryModal: React.FC<MonthEndSummaryModalProps> = ({
       <div className="w-full sm:max-w-lg max-h-full flex flex-col rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] shadow-2xl overflow-hidden animate-wallet-in">
         <div className="p-5 pb-3 border-b border-[#ECECF1] dark:border-[#2A2536] flex items-start justify-between gap-2">
           <div>
-            <p className="text-xs font-bold text-[#E2136E] dark:text-[#FF4D94]">
-              {isEn ? 'Month-End Summary' : 'মাস শেষের সারসংক্ষেপ'}
-            </p>
+            <div className="flex items-center gap-2">
+              <p className="text-xs font-bold text-[#E2136E] dark:text-[#FF4D94]">
+                {isEn ? 'Month-End Summary' : 'মাস শেষের সারসংক্ষেপ'}
+              </p>
+              {isMonthClosed && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-bold">
+                  <Lock className="w-3 h-3" />
+                  <span>{isEn ? 'Closed & Locked' : 'মাস বন্ধ/লকড'}</span>
+                </span>
+              )}
+            </div>
             <h2 className="text-lg font-bold text-[#1F2430] dark:text-[#F1EEF5]">
               {formatBengaliMonthYear(monthKey, lang)}
             </h2>
@@ -82,6 +102,78 @@ export const MonthEndSummaryModal: React.FC<MonthEndSummaryModalProps> = ({
         </div>
 
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
+          {/* Monthly Opening & Closing Balance Flow Block */}
+          <div className="rounded-[16px] bg-gradient-to-br from-[#FFF5F9] to-[#F6F6F8] dark:from-[#251522] dark:to-[#171320] border border-[#E2136E]/20 p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#B80F5A] dark:text-[#FF8EC3]">
+                {isEn ? 'Balance Flow & Automatic Carry-Forward' : 'ব্যালেন্স প্রবাহ ও অটো ক্যারি-ফরওয়ার্ড'}
+              </h3>
+              <span className="text-[11px] font-semibold text-[#7A8190] dark:text-slate-400">
+                {isEn ? 'Automatic' : 'স্বয়ংক্রিয়'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <div className="p-2.5 rounded-xl bg-white/80 dark:bg-[#1C1923]/80 border border-[#ECECF1] dark:border-[#2A2536]">
+                <span className="text-[#7A8190] dark:text-slate-400 block text-[11px]">
+                  {isEn ? 'Opening Balance' : 'শুরুর ব্যালেন্স'}
+                </span>
+                <span className="text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5] tabular-nums">
+                  {formatTaka(balancesSummary.totalOpening, { lang })}
+                </span>
+              </div>
+              <div className="p-2.5 rounded-xl bg-white/80 dark:bg-[#1C1923]/80 border border-[#ECECF1] dark:border-[#2A2536]">
+                <span className="text-[#7A8190] dark:text-slate-400 block text-[11px]">
+                  {isEn ? 'Closing Balance' : 'শেষ ব্যালেন্স'}
+                </span>
+                <span className="text-sm font-bold text-[#E2136E] dark:text-[#FF4D94] tabular-nums">
+                  {formatTaka(balancesSummary.totalClosing, { lang })}
+                </span>
+              </div>
+            </div>
+
+            <div className="text-xs space-y-1.5 pt-1 border-t border-[#E2136E]/15">
+              <div className="flex justify-between items-center text-[#7A8190] dark:text-slate-400">
+                <span>{isEn ? '+ Total Income' : '+ মোট আয়'}</span>
+                <span className="font-bold text-[#1FA971] dark:text-[#34D399] tabular-nums">
+                  +{formatTaka(balancesSummary.totalIncome, { lang })}
+                </span>
+              </div>
+              <div className="flex justify-between items-center text-[#7A8190] dark:text-slate-400">
+                <span>{isEn ? '- Total Expense' : '- মোট খরচ'}</span>
+                <span className="font-bold text-[#E8590C] dark:text-[#FB923C] tabular-nums">
+                  -{formatTaka(balancesSummary.totalExpense, { lang })}
+                </span>
+              </div>
+              <div className="flex justify-between items-center text-[#7A8190] dark:text-slate-400">
+                <span>{isEn ? '± Movements & Transfers' : '± ট্রান্সফার ও অন্যান্য নড়াচড়া'}</span>
+                <span className="font-bold tabular-nums text-[#1F2430] dark:text-[#F1EEF5]">
+                  {formatTaka(balancesSummary.totalTransfersNet + balancesSummary.totalMovementsNet, { showSign: true, lang })}
+                </span>
+              </div>
+            </div>
+
+            {/* Per-Account Breakdown */}
+            <div className="pt-2 border-t border-[#E2136E]/15 space-y-1">
+              <p className="text-[11px] font-bold text-[#1F2430] dark:text-slate-300">
+                {isEn ? 'Account Breakdown (Start → End):' : 'অ্যাকাউন্টভিত্তিক (শুরু → শেষ):'}
+              </p>
+              {(['bkash', 'bank', 'cash'] as const).map((acc) => {
+                const b = balancesSummary.byAccount[acc];
+                return (
+                  <div key={acc} className="flex items-center justify-between text-[11px] py-0.5">
+                    <span className="text-[#7A8190] dark:text-slate-400">
+                      {getAccountLabel(acc, lang)}
+                    </span>
+                    <span className="font-bold tabular-nums text-[#1F2430] dark:text-[#F1EEF5]">
+                      {formatTaka(b.opening, { lang })} → {formatTaka(b.closing, { lang })}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Core 4 Metrics */}
           <div className="grid grid-cols-2 gap-2.5">
             <div className="p-3.5 rounded-[14px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536]">
@@ -122,6 +214,65 @@ export const MonthEndSummaryModal: React.FC<MonthEndSummaryModalProps> = ({
                 {formatTaka(summary.netBalanceChange, { showSign: true, lang })}
               </p>
             </div>
+          </div>
+
+          {/* Month Lock / Close Section */}
+          <div className="p-3 rounded-[14px] bg-slate-50 dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] space-y-2">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-xs font-bold text-[#1F2430] dark:text-[#F1EEF5]">
+                  {isEn ? 'Month Lock Status' : 'মাস বন্ধ/লক স্ট্যাটাস'}
+                </p>
+                <p className="text-[11px] text-[#7A8190] dark:text-slate-400">
+                  {isMonthClosed
+                    ? (isEn ? 'This month is frozen for edits.' : 'এই মাসটি বন্ধ ও সুরক্ষিত আছে।')
+                    : (isEn ? 'Freeze this month to protect records.' : 'হিসাব চূড়ান্ত হলে মাসটি বন্ধ করতে পারেন।')}
+                </p>
+              </div>
+              {onToggleCloseMonth && !confirmLockOpen && (
+                <button
+                  type="button"
+                  onClick={() => setConfirmLockOpen(true)}
+                  className={`min-h-[36px] px-3 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors ${
+                    isMonthClosed
+                      ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 hover:bg-amber-500/25'
+                      : 'bg-[#E2136E]/10 text-[#E2136E] dark:text-[#FF4D94] hover:bg-[#E2136E]/20'
+                  }`}
+                >
+                  {isMonthClosed ? <LockOpen className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+                  <span>{isMonthClosed ? (isEn ? 'Reopen Month' : 'মাস খুলুন') : (isEn ? 'Close Month' : 'মাস বন্ধ করুন')}</span>
+                </button>
+              )}
+            </div>
+
+            {confirmLockOpen && (
+              <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-2">
+                <p className="text-xs text-amber-800 dark:text-amber-300">
+                  {isMonthClosed
+                    ? (isEn ? 'Reopen this month for editing?' : 'এই মাসটি আবার এডিটের জন্য খুলতে চান?')
+                    : (isEn ? 'Freeze this month? Editing transactions in this month will ask for confirmation.' : 'এই মাস বন্ধ করতে চান? বন্ধ মাসে এডিট বা ডিলিট করার সময় সতর্কতা চাওয়া হবে।')}
+                </p>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmLockOpen(false)}
+                    className="flex-1 min-h-[36px] rounded-lg border border-[#ECECF1] dark:border-[#2A2536] text-xs font-medium"
+                  >
+                    {isEn ? 'Cancel' : 'বাতিল'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onToggleCloseMonth?.(monthKey);
+                      setConfirmLockOpen(false);
+                    }}
+                    className="flex-1 min-h-[36px] rounded-lg bg-[#E2136E] text-white text-xs font-bold"
+                  >
+                    {isEn ? 'Confirm' : 'নিশ্চিত করুন'}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Highlights: Peak day, No-spend days, vs prev month */}

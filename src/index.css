@@ -75,6 +75,7 @@
     overscroll-behavior: none;
     touch-action: manipulation;
     -webkit-text-size-adjust: 100%;
+    background-color: var(--color-bg);
   }
 
   html {
@@ -97,6 +98,7 @@
     height: 100vh;
     height: 100dvh;
     overflow: hidden;
+    background-color: var(--color-bg);
   }
 
   input,
@@ -145,13 +147,23 @@
 }
 
 .app-shell {
-  width: 100vw;
-  max-width: 100%;
+  width: 100%;
+  max-width: 480px;
+  margin: 0 auto;
   height: 100vh;
   height: 100dvh;
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  background-color: var(--color-bg);
+  box-shadow: 0 0 32px rgba(0, 0, 0, 0.12);
+}
+
+@media (max-width: 480px) {
+  .app-shell {
+    max-width: 100%;
+    box-shadow: none;
+  }
 }
 
 .app-main {
