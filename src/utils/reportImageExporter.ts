@@ -1,5 +1,4 @@
-import { toCanvas } from 'html-to-image';
-import html2canvas from 'html2canvas';
+import { toPng } from 'html-to-image';
 import JSZip from 'jszip';
 import { Language } from '../types';
 import { formatDigits } from './bengali';
@@ -7,14 +6,6 @@ import { A4_PAGE_HEIGHT, A4_PAGE_WIDTH } from './reportPaginator';
 
 export type ImageQualityKey = 'standard' | 'high' | 'ultra';
 export type ImageFormatKey = 'png' | 'jpeg';
-
-export interface DeviceRenderProfile {
-  deviceMemoryGb: number | null;
-  isMobile: boolean;
-  isLowMemory: boolean;
-  defaultQuality: ImageQualityKey;
-  allowUltra: boolean;
-}
 
 export interface RenderedReportImage {
   pageIndex: number; // 1-based
@@ -36,7 +27,6 @@ export interface RenderReportImagesOptions {
   lang: Language;
   quality: ImageQualityKey;
   format: ImageFormatKey;
-  singleLongImage: boolean;
   onProgress?: (message: string, current: number, total: number) => void;
   onRetryWarning?: (message: string) => void;
 }
@@ -144,29 +134,6 @@ export function getEmbeddedNotoBengaliFontCss(): Promise<string> {
   return cachedFontEmbedCssPromise;
 }
 
-export function detectDeviceRenderProfile(): DeviceRenderProfile {
-  const nav = typeof navigator !== 'undefined' ? (navigator as Navigator & { deviceMemory?: number }) : null;
-  const deviceMemoryGb =
-    nav && typeof nav.deviceMemory === 'number' && nav.deviceMemory > 0
-      ? nav.deviceMemory
-      : null;
-  const ua = nav?.userAgent || '';
-  const isMobile =
-    /Android|iPhone|iPad|iPod|Mobile/i.test(ua) ||
-    (typeof window !== 'undefined' && window.innerWidth <= 768);
-  const isLowMemory =
-    (deviceMemoryGb !== null && deviceMemoryGb <= 2) ||
-    (isMobile && deviceMemoryGb !== null && deviceMemoryGb < 4);
-
-  return {
-    deviceMemoryGb,
-    isMobile,
-    isLowMemory,
-    defaultQuality: isLowMemory ? 'standard' : 'high',
-    allowUltra: !isMobile || (deviceMemoryGb !== null && deviceMemoryGb >= 4),
-  };
-}
-
 export function normalizeHisabFilePrefix(filenameBase: string): string {
   const cleaned = String(filenameBase || 'Hisab-report')
     .trim()
@@ -270,6 +237,15 @@ function isCanvasMostlyBlank(canvas: HTMLCanvasElement): boolean {
   return true;
 }
 
+function decodeImageDataUrl(dataUrl: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Failed to decode generated page PNG'));
+    img.src = dataUrl;
+  });
+}
+
 function canvasToVerifiedBlob(
   canvas: HTMLCanvasElement,
   mimeType: 'image/png' | 'image/jpeg'
@@ -323,13 +299,14 @@ function mountUnscaledRenderHost(pageEl: HTMLElement): {
   return { host, clone };
 }
 
-async function renderSinglePageToCanvasWithFallback(
+async function renderSinglePageToBlobWithFallback(
   pageEl: HTMLElement,
   scaleChain: number[],
   fontEmbedCSS: string,
+  mimeType: 'image/png' | 'image/jpeg',
   lang: Language,
   onRetryWarning?: (message: string) => void
-): Promise<{ canvas: HTMLCanvasElement; scaleUsed: number }> {
+): Promise<{ blob: Blob; width: number; height: number; scaleUsed: number }> {
   const { host, clone } = mountUnscaledRenderHost(pageEl);
   let warningEmitted = false;
 
@@ -338,11 +315,13 @@ async function renderSinglePageToCanvasWithFallback(
       warningEmitted = true;
       onRetryWarning(
         lang === 'en'
-          ? 'ছবি তৈরি হয়নি, কোয়ালিটি কমিয়ে আবার চেষ্টা করছি... (Retrying lower scale)'
+          ? 'Retrying at lower quality to fit device memory...'
           : 'ছবি তৈরি হয়নি, কোয়ালিটি কমিয়ে আবার চেষ্টা করছি...'
       );
     }
   };
+
+  let lastError: unknown = null;
 
   try {
     await waitForReportAssetsAndFonts(clone);
@@ -357,7 +336,7 @@ async function renderSinglePageToCanvasWithFallback(
 
       let canvas: HTMLCanvasElement | null = null;
       try {
-        canvas = await toCanvas(clone, {
+        const pngDataUrl = await toPng(clone, {
           width: A4_PAGE_WIDTH,
           height: A4_PAGE_HEIGHT,
           pixelRatio: scale,
@@ -373,14 +352,38 @@ async function renderSinglePageToCanvasWithFallback(
           },
         });
 
-        if (!isCanvasWithinLimits(canvas.width, canvas.height)) {
-          throw new Error('Rendered canvas exceeded browser safety bounds');
+        const img = await decodeImageDataUrl(pngDataUrl);
+        const w = img.naturalWidth || targetW;
+        const h = img.naturalHeight || targetH;
+        if (!isCanvasWithinLimits(w, h)) {
+          img.src = '';
+          throw new Error('Rendered image exceeded browser canvas bounds');
         }
+
+        canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        if (!ctx) {
+          img.src = '';
+          throw new Error('Canvas 2D context unavailable');
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        img.src = '';
+
         if (isCanvasMostlyBlank(canvas)) {
-          throw new Error('Rendered canvas appears blank');
+          throw new Error('Rendered page image appears blank');
         }
-        return { canvas, scaleUsed: scale };
-      } catch {
+
+        const blob = await canvasToVerifiedBlob(canvas, mimeType);
+        releaseCanvasMemory(canvas);
+        canvas = null;
+
+        return { blob, width: w, height: h, scaleUsed: scale };
+      } catch (err) {
+        lastError = err;
         releaseCanvasMemory(canvas);
         if (i < scaleChain.length - 1) {
           notifyRetry();
@@ -389,30 +392,7 @@ async function renderSinglePageToCanvasWithFallback(
       }
     }
 
-    // Final safety fallback via html2canvas at scale 1.5
-    notifyRetry();
-    await yieldForPaint(40);
-    let fallbackCanvas: HTMLCanvasElement | null = null;
-    try {
-      fallbackCanvas = await html2canvas(clone, {
-        scale: 1.5,
-        width: A4_PAGE_WIDTH,
-        height: A4_PAGE_HEIGHT,
-        backgroundColor: '#ffffff',
-        useCORS: true,
-        logging: false,
-      });
-      if (!isCanvasWithinLimits(fallbackCanvas.width, fallbackCanvas.height)) {
-        throw new Error('Fallback canvas exceeded limits');
-      }
-      if (isCanvasMostlyBlank(fallbackCanvas)) {
-        throw new Error('Fallback canvas appears blank');
-      }
-      return { canvas: fallbackCanvas, scaleUsed: 1.5 };
-    } catch (err) {
-      releaseCanvasMemory(fallbackCanvas);
-      throw err instanceof Error ? err : new Error('Image rendering failed');
-    }
+    throw lastError instanceof Error ? lastError : new Error('Image rendering failed');
   } finally {
     if (host.parentNode) {
       host.parentNode.removeChild(host);
@@ -429,7 +409,6 @@ export async function renderReportImages(
     lang,
     quality,
     format,
-    singleLongImage,
     onProgress,
     onRetryWarning,
   } = opts;
@@ -446,91 +425,6 @@ export async function renderReportImages(
   await waitForReportAssetsAndFonts();
 
   const total = pages.length;
-
-  // Single long image flow (only allowed for <= 3 pages and height < 8000 at 1x)
-  if (singleLongImage && total <= 3 && total * A4_PAGE_HEIGHT < MAX_CANVAS_SIDE) {
-    const longScaleCandidates = [2, 1.5];
-    let lastError: unknown = null;
-
-    for (let sIdx = 0; sIdx < longScaleCandidates.length; sIdx++) {
-      const targetScale = longScaleCandidates[sIdx];
-      const outW = Math.round(A4_PAGE_WIDTH * targetScale);
-      const outH = Math.round(total * A4_PAGE_HEIGHT * targetScale);
-      if (!isCanvasWithinLimits(outW, outH)) {
-        continue;
-      }
-
-      const stitchedCanvas = document.createElement('canvas');
-      stitchedCanvas.width = outW;
-      stitchedCanvas.height = outH;
-      const outCtx = stitchedCanvas.getContext('2d');
-      if (!outCtx) {
-        releaseCanvasMemory(stitchedCanvas);
-        continue;
-      }
-      outCtx.fillStyle = '#ffffff';
-      outCtx.fillRect(0, 0, outW, outH);
-
-      try {
-        for (let i = 0; i < total; i++) {
-          const progressText =
-            lang === 'en'
-              ? `Generating page ${i + 1}/${total}...`
-              : `পেজ ${formatDigits(i + 1, 'bn')}/${formatDigits(total, 'bn')} তৈরি হচ্ছে...`;
-          onProgress?.(progressText, i + 1, total);
-          await yieldForPaint(16);
-
-          const { canvas: pageCanvas } = await renderSinglePageToCanvasWithFallback(
-            pages[i],
-            [targetScale, 1.5],
-            fontEmbedCSS,
-            lang,
-            onRetryWarning
-          );
-          try {
-            outCtx.drawImage(
-              pageCanvas,
-              0,
-              Math.round(i * A4_PAGE_HEIGHT * targetScale),
-              outW,
-              Math.round(A4_PAGE_HEIGHT * targetScale)
-            );
-          } finally {
-            releaseCanvasMemory(pageCanvas);
-          }
-        }
-
-        const blob = await canvasToVerifiedBlob(stitchedCanvas, mimeType);
-        const objectUrl = URL.createObjectURL(blob);
-        releaseCanvasMemory(stitchedCanvas);
-
-        return [
-          {
-            pageIndex: 1,
-            totalPages: 1,
-            width: outW,
-            height: outH,
-            scaleUsed: targetScale,
-            format,
-            mimeType,
-            blob,
-            objectUrl,
-            fileName: `${filePrefix}.${ext}`,
-            zipEntryName: `page-1.${ext}`,
-          },
-        ];
-      } catch (err) {
-        lastError = err;
-        releaseCanvasMemory(stitchedCanvas);
-        if (sIdx < longScaleCandidates.length - 1) {
-          onRetryWarning?.('ছবি তৈরি হয়নি, কোয়ালিটি কমিয়ে আবার চেষ্টা করছি...');
-        }
-      }
-    }
-    throw lastError instanceof Error ? lastError : new Error('Long image export failed');
-  }
-
-  // Standard page-by-page sequential rendering (releases every canvas immediately)
   const scaleChain = getScaleChainForQuality(quality);
   const results: RenderedReportImage[] = [];
 
@@ -538,31 +432,23 @@ export async function renderReportImages(
     for (let i = 0; i < total; i++) {
       const progressText =
         lang === 'en'
-          ? `Generating page ${i + 1}/${total}...`
-          : `পেজ ${formatDigits(i + 1, 'bn')}/${formatDigits(total, 'bn')} তৈরি হচ্ছে...`;
+          ? `Generating image... page ${i + 1}/${total}`
+          : `ছবি তৈরি হচ্ছে... পেজ ${formatDigits(i + 1, 'bn')}/${formatDigits(total, 'bn')}`;
       onProgress?.(progressText, i + 1, total);
       await yieldForPaint(16);
 
-      const { canvas, scaleUsed } = await renderSinglePageToCanvasWithFallback(
+      const { blob, width, height, scaleUsed } = await renderSinglePageToBlobWithFallback(
         pages[i],
         scaleChain,
         fontEmbedCSS,
+        mimeType,
         lang,
         onRetryWarning
       );
 
-      const width = canvas.width;
-      const height = canvas.height;
-      let blob: Blob;
-      try {
-        blob = await canvasToVerifiedBlob(canvas, mimeType);
-      } finally {
-        releaseCanvasMemory(canvas);
-      }
-
       const objectUrl = URL.createObjectURL(blob);
       const fileName =
-        total === 1 ? `${filePrefix}.${ext}` : `page-${i + 1}.${ext}`;
+        total === 1 ? `${filePrefix}.${ext}` : `${filePrefix}-page-${i + 1}.${ext}`;
 
       results.push({
         pageIndex: i + 1,
@@ -580,7 +466,6 @@ export async function renderReportImages(
     }
     return results;
   } catch (err) {
-    // Clean up any partial object URLs on failure
     revokeRenderedImageUrls(results);
     throw err;
   }
@@ -596,7 +481,10 @@ export function revokeRenderedImageUrls(images: RenderedReportImage[]): void {
   }
 }
 
-export function downloadBlobViaAnchor(blob: Blob, fileName: string): void {
+export function downloadBlobViaAnchor(blob: Blob, fileName: string): boolean {
+  if (!blob || blob.size === 0) {
+    throw new Error('Cannot download an empty file');
+  }
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -613,6 +501,7 @@ export function downloadBlobViaAnchor(blob: Blob, fileName: string): void {
       // Ignore
     }
   }, 2500);
+  return true;
 }
 
 export async function downloadAllPagesZip(

@@ -64,6 +64,7 @@ interface HomeDailyExpensesCardProps {
   }) => string;
   onViewAllWithFilters: (filters: ExpensesNavigationFilters) => void;
   onOpenLoanExpensesSection: () => void;
+  hideNavLinks?: boolean;
 }
 
 export const HomeDailyExpensesCard: React.FC<HomeDailyExpensesCardProps> = ({
@@ -79,6 +80,7 @@ export const HomeDailyExpensesCard: React.FC<HomeDailyExpensesCardProps> = ({
   onCreateCustomCategory,
   onViewAllWithFilters,
   onOpenLoanExpensesSection,
+  hideNavLinks = false,
 }) => {
   const lang = data.settings.language;
   const isEn = lang === 'en';
@@ -273,7 +275,7 @@ export const HomeDailyExpensesCard: React.FC<HomeDailyExpensesCardProps> = ({
             setSwipeOffsetId(null);
             setSwipeDx(0);
           }}
-          className="relative touch-pan-y bg-white dark:bg-[#131A22] py-2.5 flex items-center justify-between gap-2.5 transition-transform duration-150"
+          className="relative touch-pan-y bg-white dark:bg-[#1C1923] py-2.5 flex items-center justify-between gap-2.5 transition-transform duration-150"
         >
           <button
             type="button"
@@ -287,27 +289,32 @@ export const HomeDailyExpensesCard: React.FC<HomeDailyExpensesCardProps> = ({
             />
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5 min-w-0">
-                <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                <p className="text-sm font-semibold text-[#1F2430] dark:text-[#F1EEF5] truncate">
                   {exp.note || catLabel}
                 </p>
                 {exp.linkedUpcomingId && (
-                  <span className="text-[11px] font-semibold text-teal-700 dark:text-teal-400 shrink-0">
+                  <span className="text-[11px] font-semibold text-[#E2136E] dark:text-[#FF4D94] shrink-0">
                     · {isEn ? 'From Upcoming' : 'আপকামিং থেকে'}
                   </span>
                 )}
                 {exp.linkedEstimatedId && (
-                  <span className="text-[11px] font-semibold text-teal-700 dark:text-teal-400 shrink-0">
+                  <span className="text-[11px] font-semibold text-[#E2136E] dark:text-[#FF4D94] shrink-0">
                     · {isEn ? 'From Estimated' : 'সম্ভাব্য খরচ থেকে'}
                   </span>
                 )}
                 {exp.linkedBazarTripId && (
-                  <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 shrink-0">
+                  <span className="text-[11px] font-semibold text-[#1FA971] dark:text-[#34D399] shrink-0">
                     · {isEn ? 'Bazar' : 'বাজার'}
                   </span>
                 )}
                 {exp.isBazarWriteoff && (
                   <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 shrink-0">
                     · {isEn ? 'Written off' : 'ছেড়ে দেওয়া'}
+                  </span>
+                )}
+                {exp.isStoreCreditPayment && (
+                  <span className="text-[11px] font-semibold text-[#E8590C] dark:text-[#FB923C] shrink-0">
+                    · {isEn ? 'Buy on Credit' : 'বাকিতে ক্রয়'}
                   </span>
                 )}
               </div>
@@ -342,7 +349,7 @@ export const HomeDailyExpensesCard: React.FC<HomeDailyExpensesCardProps> = ({
   return (
     <section
       aria-label={isEn ? 'Daily Expenses' : 'দৈনিক খরচ'}
-      className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-3"
+      className="rounded-[18px] bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] p-4 sm:p-5 space-y-3 shadow-[0_4px_16px_rgba(226,19,110,0.06)]"
     >
       {/* Card Header + Period Total + Expand/Collapse */}
       <div className="flex items-center justify-between gap-2">
@@ -354,28 +361,30 @@ export const HomeDailyExpensesCard: React.FC<HomeDailyExpensesCardProps> = ({
         >
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-baseline gap-x-2">
-              <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+              <h2 className="text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5]">
                 {isEn ? 'Daily Expenses' : 'দৈনিক খরচ'}
               </h2>
-              <span className="text-xs font-bold text-teal-700 dark:text-teal-400 tabular-nums">
+              <span className="text-xs font-extrabold text-[#E2136E] dark:text-[#FF4D94] tabular-nums">
                 {periodHeading} {formatTaka(periodTotal, { lang })}
               </span>
             </div>
           </div>
-          <span className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0">
+          <span className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-xl text-[#7A8190] hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0">
             {expanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
           </span>
         </button>
 
-        <button
-          type="button"
-          onClick={onOpenQuickAdd}
-          aria-label={isEn ? 'Add daily expense' : 'নতুন খরচ যোগ করুন'}
-          className="min-h-[42px] min-w-[42px] px-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold flex items-center justify-center gap-1 shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-          <span className="hidden sm:inline">{isEn ? 'Add' : 'যোগ'}</span>
-        </button>
+        {!hideNavLinks && (
+          <button
+            type="button"
+            onClick={onOpenQuickAdd}
+            aria-label={isEn ? 'Add daily expense' : 'নতুন খরচ যোগ করুন'}
+            className="min-h-[42px] min-w-[42px] px-3.5 rounded-[12px] bg-gradient-to-r from-[#E2136E] to-[#FF4D94] hover:brightness-105 text-white text-xs font-bold flex items-center justify-center gap-1 shrink-0 shadow-xs"
+          >
+            <Plus className="w-4 h-4" />
+            <span className="hidden sm:inline">{isEn ? 'Add' : 'যোগ'}</span>
+          </button>
+        )}
       </div>
 
       {/* One-Tap Expense Template Chips directly under quick "+" row */}
@@ -415,11 +424,11 @@ export const HomeDailyExpensesCard: React.FC<HomeDailyExpensesCardProps> = ({
                 ? 'Tap to add · Hold to edit or delete'
                 : 'ট্যাপ করলে যোগ হবে · ধরে রাখলে এডিট/ডিলিট'
             }
-            className="min-h-[38px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 hover:border-teal-600/50 text-xs font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5 whitespace-nowrap shrink-0 tabular-nums"
+            className="min-h-[38px] px-3 rounded-xl bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] hover:border-[#E2136E]/50 text-xs font-semibold text-[#1F2430] dark:text-[#F1EEF5] flex items-center gap-1.5 whitespace-nowrap shrink-0 tabular-nums"
           >
-            <Zap className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+            <Zap className="w-3.5 h-3.5 text-[#F5A524] shrink-0" />
             <span>{tpl.name}</span>
-            <span className="text-teal-700 dark:text-teal-400">
+            <span className="text-[#E2136E] dark:text-[#FF4D94] font-bold">
               {formatTaka(tpl.amount, { lang })}
             </span>
           </button>
@@ -428,7 +437,7 @@ export const HomeDailyExpensesCard: React.FC<HomeDailyExpensesCardProps> = ({
         <button
           type="button"
           onClick={() => openTemplateModal()}
-          className="min-h-[38px] px-2.5 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-400 hover:border-teal-600 hover:text-teal-700 dark:hover:text-teal-400 flex items-center gap-1 whitespace-nowrap shrink-0"
+          className="min-h-[38px] px-2.5 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 text-xs font-medium text-[#7A8190] dark:text-[#9CA3AF] hover:border-[#E2136E] hover:text-[#E2136E] dark:hover:text-[#FF4D94] flex items-center gap-1 whitespace-nowrap shrink-0"
         >
           <Plus className="w-3.5 h-3.5" />
           <span>{isEn ? 'Template' : 'দ্রুত বাটন'}</span>
@@ -444,7 +453,7 @@ export const HomeDailyExpensesCard: React.FC<HomeDailyExpensesCardProps> = ({
               aria-label={isEn ? 'Period filter' : 'সময়ের ফিল্টার'}
               value={period}
               onChange={(e) => setPeriod(e.target.value as DailyCardPeriod)}
-              className="min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200"
+              className="min-h-[42px] px-3 rounded-xl bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-xs font-semibold text-[#1F2430] dark:text-[#F1EEF5]"
             >
               <option value="today">{isEn ? 'Today' : 'আজ'}</option>
               <option value="yesterday">{isEn ? 'Yesterday' : 'গতকাল'}</option>
@@ -457,7 +466,7 @@ export const HomeDailyExpensesCard: React.FC<HomeDailyExpensesCardProps> = ({
               aria-label={isEn ? 'Category filter' : 'ক্যাটাগরি ফিল্টার'}
               value={categoryFilter}
               onChange={(e) => setCategoryFilter(e.target.value)}
-              className="min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200"
+              className="min-h-[42px] px-3 rounded-xl bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-xs font-semibold text-[#1F2430] dark:text-[#F1EEF5]"
             >
               <option value="all">{isEn ? 'All Categories' : 'সব ক্যাটাগরি'}</option>
               <optgroup label={isEn ? 'Category Groups' : 'ক্যাটাগরি গ্রুপ'}>
@@ -480,7 +489,7 @@ export const HomeDailyExpensesCard: React.FC<HomeDailyExpensesCardProps> = ({
               aria-label={isEn ? 'Account filter' : 'অ্যাকাউন্ট ফিল্টার'}
               value={accountFilter}
               onChange={(e) => setAccountFilter(e.target.value as 'all' | CashAccountId)}
-              className="min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200"
+              className="min-h-[42px] px-3 rounded-xl bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-xs font-semibold text-[#1F2430] dark:text-[#F1EEF5]"
             >
               <option value="all">{isEn ? 'All Accounts' : 'সব অ্যাকাউন্ট'}</option>
               {CASH_ACCOUNTS.map((acc) => (
@@ -497,7 +506,7 @@ export const HomeDailyExpensesCard: React.FC<HomeDailyExpensesCardProps> = ({
                 type="date"
                 value={customDate}
                 onChange={(e) => setCustomDate(e.target.value)}
-                className="w-full sm:w-auto min-h-[42px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100"
+                className="w-full sm:w-auto min-h-[42px] px-3 rounded-xl bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-xs text-[#1F2430] dark:text-[#F1EEF5]"
               />
             </div>
           )}
@@ -529,9 +538,9 @@ export const HomeDailyExpensesCard: React.FC<HomeDailyExpensesCardProps> = ({
             </div>
           )}
 
-          {/* Footer: "সব দেখুন" + small unsettled loan expenses link */}
+          {/* Footer */}
           <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-            {unsettledLoanTotal > 0 ? (
+            {!hideNavLinks && unsettledLoanTotal > 0 ? (
               <button
                 type="button"
                 onClick={onOpenLoanExpensesSection}
@@ -547,27 +556,29 @@ export const HomeDailyExpensesCard: React.FC<HomeDailyExpensesCardProps> = ({
               </span>
             )}
 
-            <button
-              type="button"
-              onClick={() =>
-                onViewAllWithFilters({
-                  section: 'daily',
-                  category: categoryFilter,
-                  account: accountFilter,
-                  specificDate:
-                    period === 'today'
-                      ? today
-                      : period === 'yesterday'
-                        ? yesterday
-                        : period === 'custom'
-                          ? customDate
-                          : undefined,
-                })
-              }
-              className="min-h-[36px] px-2 text-xs font-semibold text-teal-700 dark:text-teal-400 hover:underline ml-auto"
-            >
-              {isEn ? 'See All →' : 'সব দেখুন →'}
-            </button>
+            {!hideNavLinks && (
+              <button
+                type="button"
+                onClick={() =>
+                  onViewAllWithFilters({
+                    section: 'daily',
+                    category: categoryFilter,
+                    account: accountFilter,
+                    specificDate:
+                      period === 'today'
+                        ? today
+                        : period === 'yesterday'
+                          ? yesterday
+                          : period === 'custom'
+                            ? customDate
+                            : undefined,
+                  })
+                }
+                className="min-h-[36px] px-2 text-xs font-bold text-[#E2136E] dark:text-[#FF4D94] hover:underline ml-auto"
+              >
+                {isEn ? 'See All →' : 'সব দেখুন →'}
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -580,10 +591,10 @@ export const HomeDailyExpensesCard: React.FC<HomeDailyExpensesCardProps> = ({
           aria-modal="true"
           aria-label={isEn ? 'Quick Expense Template' : 'দ্রুত খরচ টেমপ্লেট'}
         >
-          <div className="w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#131A22] border-t sm:border border-slate-200 dark:border-slate-800 p-5 shadow-2xl">
+          <div className="w-full sm:max-w-md rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl animate-wallet-in">
             <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-3 sm:hidden" />
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+              <h3 className="text-lg font-extrabold text-[#1F2430] dark:text-[#F1EEF5]">
                 {editingTpl
                   ? isEn
                     ? 'Edit Quick Template'
@@ -595,7 +606,7 @@ export const HomeDailyExpensesCard: React.FC<HomeDailyExpensesCardProps> = ({
               <button
                 type="button"
                 onClick={() => setTemplateModalOpen(false)}
-                className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-[#7A8190] hover:bg-slate-100 dark:hover:bg-slate-800"
                 aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
               >
                 <X className="w-5 h-5" />
@@ -605,7 +616,7 @@ export const HomeDailyExpensesCard: React.FC<HomeDailyExpensesCardProps> = ({
             <form onSubmit={handleSaveTplForm} className="space-y-3.5">
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  <label className="block text-xs font-medium text-[#7A8190] dark:text-[#9CA3AF] mb-1">
                     {isEn ? 'Label' : 'নাম'}
                   </label>
                   <input
@@ -617,11 +628,11 @@ export const HomeDailyExpensesCard: React.FC<HomeDailyExpensesCardProps> = ({
                       setTplName(e.target.value);
                       setTplError('');
                     }}
-                    className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+                    className="w-full min-h-[44px] px-3 rounded-xl bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-[#1F2430] dark:text-[#F1EEF5]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  <label className="block text-xs font-medium text-[#7A8190] dark:text-[#9CA3AF] mb-1">
                     {isEn ? 'Amount (৳)' : 'টাকা (৳)'}
                   </label>
                   <input
@@ -633,7 +644,7 @@ export const HomeDailyExpensesCard: React.FC<HomeDailyExpensesCardProps> = ({
                       setTplAmountStr(e.target.value);
                       setTplError('');
                     }}
-                    className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-base font-bold text-slate-900 dark:text-slate-100 tabular-nums"
+                    className="w-full min-h-[44px] px-3 rounded-xl bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-base font-extrabold text-[#1F2430] dark:text-[#F1EEF5] tabular-nums"
                   />
                 </div>
               </div>
@@ -670,7 +681,7 @@ export const HomeDailyExpensesCard: React.FC<HomeDailyExpensesCardProps> = ({
                       onDeleteTemplate(editingTpl.id);
                       setTemplateModalOpen(false);
                     }}
-                    className="min-h-[46px] px-3.5 rounded-xl border border-red-300 dark:border-red-800 text-xs font-semibold text-red-600 dark:text-red-400"
+                    className="min-h-[48px] px-3.5 rounded-[14px] border border-red-300 dark:border-red-800 text-xs font-semibold text-red-600 dark:text-red-400"
                   >
                     {isEn ? 'Delete' : 'মুছুন'}
                   </button>
@@ -678,13 +689,13 @@ export const HomeDailyExpensesCard: React.FC<HomeDailyExpensesCardProps> = ({
                 <button
                   type="button"
                   onClick={() => setTemplateModalOpen(false)}
-                  className="flex-1 min-h-[46px] rounded-xl border border-slate-300 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-300"
+                  className="flex-1 wallet-btn-secondary text-sm"
                 >
                   {isEn ? 'Cancel' : 'বাতিল'}
                 </button>
                 <button
                   type="submit"
-                  className="flex-[2] min-h-[46px] rounded-xl bg-teal-700 hover:bg-teal-800 text-sm font-semibold text-white"
+                  className="flex-[2] wallet-btn-primary text-sm"
                 >
                   {editingTpl ? (isEn ? 'Update' : 'আপডেট') : isEn ? 'Save' : 'সংরক্ষণ'}
                 </button>

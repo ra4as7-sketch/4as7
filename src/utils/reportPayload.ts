@@ -114,7 +114,10 @@ export interface MonthlyReportPayload {
     netChg: number;
     sav: number;
     noSpend: number;
+    open?: number;
+    close?: number;
   };
+
   budget: {
     b: number;
     est: number;
@@ -304,8 +307,9 @@ function isValidPayload(obj: unknown): obj is CompactReportPayload {
 }
 
 export async function decompressBase64UrlToPayload(
-  token: string
+  token?: string | null
 ): Promise<CompactReportPayload | null> {
+  if (!token || typeof token !== 'string') return null;
   const clean = token.trim();
   if (!clean) return null;
 

@@ -11,6 +11,7 @@ import {
   FolderOpen,
   GripVertical,
   History,
+  Image as ImageIcon,
   Plus,
   ShoppingBasket,
   SlidersHorizontal,
@@ -132,7 +133,8 @@ interface BazarViewProps {
   }) => { id: string; l1Id?: string; l2Id?: string };
   onRenameNode: (nodeId: string, nameBn: string, nameEn: string) => void;
   onToggleHideNode: (nodeId: string) => void;
-  onOpenPdfReport?: () => void;
+  onOpenReportImage?: () => void;
+  onOpenReportPdf?: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -155,7 +157,8 @@ export const BazarView: React.FC<BazarViewProps> = ({
   onSaveCustomNode,
   onRenameNode,
   onToggleHideNode,
-  onOpenPdfReport,
+  onOpenReportImage,
+  onOpenReportPdf,
   onNotify,
 }) => {
   const lang = data.settings.language;
@@ -699,23 +702,36 @@ export const BazarView: React.FC<BazarViewProps> = ({
       {/* Header & Sub-navigation */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          <ShoppingBasket className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-          <h1 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+          <div className="w-8 h-8 rounded-full bg-[#FDE7F1] dark:bg-[#E2136E]/15 text-[#E2136E] dark:text-[#FF4D94] flex items-center justify-center shrink-0">
+            <ShoppingBasket className="w-4 h-4" />
+          </div>
+          <h1 className="text-lg font-bold text-[#1F2430] dark:text-[#F1EEF5]">
             {isEn ? 'Bazar' : 'বাজার'}
           </h1>
-          {onOpenPdfReport && (
+          {onOpenReportImage && (
             <button
               type="button"
-              onClick={onOpenPdfReport}
-              className="min-h-[34px] px-2.5 rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1 shrink-0"
+              onClick={onOpenReportImage}
+              className="min-h-[34px] px-2.5 rounded-xl bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-xs font-semibold text-[#1F2430] dark:text-[#F1EEF5] hover:bg-[#FDE7F1]/50 dark:hover:bg-[#2A2536] inline-flex items-center gap-1 shrink-0"
             >
-              <FileText className="w-3.5 h-3.5 text-red-600 dark:text-red-400 shrink-0" />
-              <span>{isEn ? 'PDF Report' : 'PDF রিপোর্ট'}</span>
+              <ImageIcon className="w-3.5 h-3.5 text-[#E2136E] dark:text-[#FF4D94] shrink-0" />
+              <span>{isEn ? 'Create report image' : 'রিপোর্ট ছবি করুন'}</span>
+            </button>
+          )}
+          {onOpenReportPdf && (
+            <button
+              type="button"
+              onClick={onOpenReportPdf}
+              aria-label={isEn ? 'Create PDF' : 'PDF তৈরি করুন'}
+              className="min-h-[34px] px-2.5 rounded-xl bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-xs font-bold text-[#1F2430] dark:text-[#F1EEF5] hover:bg-[#FDE7F1]/50 dark:hover:bg-[#2A2536] inline-flex items-center gap-1 shrink-0"
+            >
+              <FileText className="w-3.5 h-3.5 text-[#E2136E] dark:text-[#FF4D94] shrink-0" />
+              <span>PDF</span>
             </button>
           )}
         </div>
 
-        <div className="flex items-center gap-1 max-w-full overflow-x-auto rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-1">
+        <div className="flex items-center gap-1 max-w-full overflow-x-auto rounded-[14px] bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] p-1">
           {(
             [
               { id: 'list', labelBn: 'লিস্ট', labelEn: 'List' },
@@ -727,10 +743,10 @@ export const BazarView: React.FC<BazarViewProps> = ({
               key={t.id}
               type="button"
               onClick={() => setSubTab(t.id)}
-              className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+              className={`min-h-[36px] px-3 rounded-[10px] text-xs font-semibold transition-colors whitespace-nowrap ${
                 subTab === t.id
-                  ? 'bg-teal-700 text-white'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  ? 'bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-white shadow-xs'
+                  : 'text-[#7A8190] dark:text-slate-300 hover:bg-[#F6F6F8] dark:hover:bg-[#2A2536]'
               }`}
             >
               {isEn ? t.labelEn : t.labelBn}
@@ -760,19 +776,19 @@ export const BazarView: React.FC<BazarViewProps> = ({
       {subTab === 'list' && (
         <div className="space-y-4">
           {/* Bazar Budget Card ("বাজারের বাজেট / নিয়ে যাওয়া টাকা") */}
-          <section className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+          <section className="wallet-card p-4 space-y-3">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <Wallet className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0" />
-                  <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                  <Wallet className="w-4 h-4 text-[#E2136E] dark:text-[#FF4D94] shrink-0" />
+                  <h2 className="text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5]">
                     {isEn ? 'Bazar Budget' : 'বাজারের বাজেট'}
                   </h2>
                   <span
                     className={`px-2 py-0.5 rounded-lg text-[10px] font-bold ${
                       budgetSourceType === 'home_budget'
-                        ? 'bg-teal-700/12 text-teal-800 dark:text-teal-300'
-                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                        ? 'bg-[#FDE7F1] dark:bg-[#E2136E]/15 text-[#B80F5A] dark:text-[#FF4D94]'
+                        : 'bg-[#F6F6F8] dark:bg-[#121018] text-[#1F2430] dark:text-slate-300'
                     }`}
                   >
                     {budgetSourceType === 'home_budget'
@@ -784,12 +800,12 @@ export const BazarView: React.FC<BazarViewProps> = ({
                         : `নিজের: ${getAccountLabel(data.bazarBudget?.account || 'cash', lang)}`}
                   </span>
                   {data.bazarBudget?.note && (
-                    <span className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                    <span className="text-xs text-[#7A8190] dark:text-slate-400 truncate">
                       · {data.bazarBudget.note}
                     </span>
                   )}
                 </div>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                <p className="text-[11px] text-[#7A8190] dark:text-slate-400 mt-0.5">
                   {budgetSourceType === 'home_budget'
                     ? isEn
                       ? 'Separate from your personal balance & daily expenses'
@@ -803,7 +819,7 @@ export const BazarView: React.FC<BazarViewProps> = ({
               <button
                 type="button"
                 onClick={() => setBudgetModalOpen(true)}
-                className="min-h-[36px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F14] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                className="min-h-[36px] px-3 rounded-xl border border-[#ECECF1] dark:border-[#2A2536] bg-[#F6F6F8] dark:bg-[#121018] text-xs font-semibold text-[#1F2430] dark:text-[#F1EEF5] hover:bg-[#FDE7F1]/50 dark:hover:bg-[#2A2536] flex items-center gap-1.5 whitespace-nowrap shrink-0"
               >
                 <SlidersHorizontal className="w-3.5 h-3.5" />
                 <span>
@@ -945,14 +961,14 @@ export const BazarView: React.FC<BazarViewProps> = ({
                     {formatPercent(currentMonthlyPct, lang)})
                   </span>
                 </div>
-                <div className="h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                <div className="h-1.5 w-full rounded-full bg-[#ECECF1] dark:bg-[#2A2536] overflow-hidden">
                   <div
                     className={`h-full rounded-full ${
                       currentMonthlyPct >= 100
-                        ? 'bg-red-600'
+                        ? 'bg-[#E8590C]'
                         : currentMonthlyPct >= 80
-                          ? 'bg-amber-500'
-                          : 'bg-teal-600'
+                          ? 'bg-[#F5A524]'
+                          : 'bg-[#E2136E]'
                     }`}
                     style={{ width: `${Math.min(100, currentMonthlyPct)}%` }}
                   />
@@ -966,7 +982,7 @@ export const BazarView: React.FC<BazarViewProps> = ({
             <button
               type="button"
               onClick={() => setAddModalState({ open: true, editItem: null })}
-              className="min-h-[44px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold flex items-center gap-1.5"
+              className="min-h-[44px] px-4 rounded-[14px] bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-white text-sm font-semibold flex items-center gap-1.5 shadow-[0_4px_14px_rgba(226,19,110,0.25)] active:scale-[0.98] transition-transform"
             >
               <Plus className="w-4 h-4" />
               <span>{isEn ? 'Add Item' : 'আইটেম যোগ করুন'}</span>
@@ -975,21 +991,21 @@ export const BazarView: React.FC<BazarViewProps> = ({
             <button
               type="button"
               onClick={() => setTemplatesModalOpen(true)}
-              className="min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131A22] text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5"
+              className="min-h-[44px] px-3.5 rounded-[14px] border border-[#ECECF1] dark:border-[#2A2536] bg-white dark:bg-[#1C1923] text-xs font-semibold text-[#1F2430] dark:text-[#F1EEF5] hover:bg-[#FDE7F1]/50 dark:hover:bg-[#2A2536] flex items-center gap-1.5"
             >
-              <FolderOpen className="w-4 h-4 text-teal-700 dark:text-teal-400" />
+              <FolderOpen className="w-4 h-4 text-[#E2136E] dark:text-[#FF4D94]" />
               <span>{isEn ? 'Templates & Share' : 'টেমপ্লেট ও শেয়ার'}</span>
             </button>
           </div>
 
           {/* Empty State */}
           {orderedList.length === 0 ? (
-            <div className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-8 text-center space-y-2">
-              <ShoppingBasket className="w-10 h-10 text-slate-300 dark:text-slate-700 mx-auto" />
-              <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">
+            <div className="wallet-card p-8 text-center space-y-2">
+              <ShoppingBasket className="w-10 h-10 text-[#E2136E]/30 dark:text-[#FF4D94]/30 mx-auto" />
+              <p className="text-sm font-semibold text-[#1F2430] dark:text-[#F1EEF5]">
                 {isEn ? 'Your Bazar list is empty' : 'বাজারের লিস্ট এখনো খালি'}
               </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-[#7A8190] dark:text-slate-400">
                 {isEn
                   ? 'Search above to add items in one tap, or load a saved template.'
                   : 'উপরে সার্চ করে এক ট্যাপে আইটেম যোগ করুন অথবা সেভ করা টেমপ্লেট ব্যবহার করুন।'}
@@ -999,7 +1015,7 @@ export const BazarView: React.FC<BazarViewProps> = ({
             <>
               {/* Active List Grouped by Shop ("দোকান অনুযায়ী") */}
               {shopGroups.length === 0 && searchQuery.trim() ? (
-                <div className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-6 text-center text-sm text-slate-500">
+                <div className="wallet-card p-6 text-center text-sm text-[#7A8190]">
                   {isEn ? 'No matching items in list' : 'লিস্টে মিল আছে এমন কোনো আইটেম নেই'}
                 </div>
               ) : (
@@ -1061,14 +1077,14 @@ export const BazarView: React.FC<BazarViewProps> = ({
                           setDraggingItem(null);
                           setDropTargetShopKey(null);
                         }}
-                        className={`rounded-2xl bg-white dark:bg-[#131A22] border overflow-hidden transition-colors ${
+                        className={`rounded-[18px] bg-white dark:bg-[#1C1923] border overflow-hidden transition-colors shadow-[0_4px_16px_rgba(226,19,110,0.06)] ${
                           isDropHere
-                            ? 'border-teal-600 ring-2 ring-teal-500/30'
-                            : 'border-slate-200 dark:border-slate-800'
+                            ? 'border-[#E2136E] ring-2 ring-[#E2136E]/30'
+                            : 'border-[#ECECF1] dark:border-[#2A2536]'
                         }`}
                       >
                         {/* Shop Group Header */}
-                        <div className="px-3 py-3 bg-slate-50/80 dark:bg-[#0B0F14]/70 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                        <div className="px-3 py-3 bg-[#F6F6F8] dark:bg-[#121018]/80 border-b border-[#ECECF1] dark:border-[#2A2536] flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-1.5 min-w-0 flex-1">
                             {unpaidIds.length > 0 && (
                               <input
@@ -1080,7 +1096,7 @@ export const BazarView: React.FC<BazarViewProps> = ({
                                     ? `Select all items in ${group.displayName}`
                                     : `${group.displayName}-এর সব আইটেম নির্বাচন`
                                 }
-                                className="w-5 h-5 accent-teal-700 shrink-0 rounded cursor-pointer"
+                                className="w-5 h-5 accent-[#E2136E] shrink-0 rounded cursor-pointer"
                               />
                             )}
                             <button
@@ -1098,12 +1114,12 @@ export const BazarView: React.FC<BazarViewProps> = ({
                                   isCollapsed ? '-rotate-90' : ''
                                 }`}
                               />
-                              <Store className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0" />
+                              <Store className="w-4 h-4 text-[#E2136E] dark:text-[#FF4D94] shrink-0" />
                               <div className="min-w-0 flex-1">
-                                <p className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+                                <p className="text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5] truncate">
                                   {group.displayName}
                                 </p>
-                                <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums truncate">
+                                <p className="text-[11px] text-[#7A8190] dark:text-slate-400 tabular-nums truncate">
                                   {formatDigits(group.totalCount, lang)}{' '}
                                   {isEn ? 'items' : 'টি'}
                                   {group.plannedTotal > 0
@@ -1131,7 +1147,7 @@ export const BazarView: React.FC<BazarViewProps> = ({
                                       : undefined,
                                 })
                               }
-                              className="min-h-[36px] px-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold whitespace-nowrap shrink-0 tabular-nums"
+                              className="min-h-[36px] px-3 rounded-xl bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-white text-xs font-semibold whitespace-nowrap shrink-0 tabular-nums"
                             >
                               {selectedUnpaidCount > 0
                                 ? isEn
@@ -1199,12 +1215,12 @@ export const BazarView: React.FC<BazarViewProps> = ({
                                   }}
                                   className={`px-3 py-2.5 flex items-center justify-between gap-2 transition-colors ${
                                     isDraggingThis
-                                      ? 'opacity-50 bg-teal-700/8'
+                                      ? 'opacity-50 bg-[#FDE7F1]/70 dark:bg-[#E2136E]/12'
                                       : isSelected
-                                        ? 'bg-teal-700/6'
+                                        ? 'bg-[#FDE7F1]/50 dark:bg-[#E2136E]/10'
                                         : isSwiped
-                                          ? 'bg-red-500/8'
-                                          : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/30'
+                                          ? 'bg-[#E8590C]/10'
+                                          : 'hover:bg-[#F6F6F8]/70 dark:hover:bg-[#2A2536]/30'
                                   }`}
                                 >
                                   <div className="flex items-center gap-1.5 min-w-0 flex-1">
@@ -1251,7 +1267,7 @@ export const BazarView: React.FC<BazarViewProps> = ({
                                       }}
                                       onClick={() => setQuickMoveTarget(item)}
                                       style={{ touchAction: 'none' }}
-                                      className="min-h-[38px] min-w-[26px] flex items-center justify-center text-slate-400 hover:text-teal-700 cursor-grab active:cursor-grabbing shrink-0"
+                                      className="min-h-[38px] min-w-[26px] flex items-center justify-center text-slate-400 hover:text-[#E2136E] cursor-grab active:cursor-grabbing shrink-0"
                                     >
                                       <GripVertical className="w-4 h-4" />
                                     </button>
@@ -1265,9 +1281,9 @@ export const BazarView: React.FC<BazarViewProps> = ({
                                           ? `Mark ${displayName} bought`
                                           : `${displayName} কেনা হয়েছে`
                                       }
-                                      className="min-h-[42px] min-w-[38px] flex items-center justify-center rounded-xl text-slate-400 hover:text-teal-700 dark:hover:text-teal-400 shrink-0"
+                                      className="min-h-[42px] min-w-[38px] flex items-center justify-center rounded-xl text-slate-400 hover:text-[#E2136E] dark:hover:text-[#FF4D94] shrink-0"
                                     >
-                                      <span className="w-6 h-6 rounded-lg border-2 border-slate-300 dark:border-slate-600 flex items-center justify-center" />
+                                      <span className="w-6 h-6 rounded-lg border-2 border-[#ECECF1] dark:border-[#2A2536] flex items-center justify-center" />
                                     </button>
 
                                     <div className="min-w-0 flex-1">
@@ -1306,19 +1322,19 @@ export const BazarView: React.FC<BazarViewProps> = ({
                                           <span className="truncate">· {item.note}</span>
                                         )}
                                         {meta?.lastBoughtAt && (
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              openDetailForItem(itemKey, displayName)
-                                            }
-                                            className="text-teal-700 dark:text-teal-400 hover:underline font-medium"
-                                          >
-                                            · {isEn ? 'Price history' : 'আগের দাম'}
-                                          </button>
-                                        )}
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                openDetailForItem(itemKey, displayName)
+                                              }
+                                              className="text-[#E2136E] dark:text-[#FF4D94] hover:underline font-medium"
+                                            >
+                                              · {isEn ? 'Price history' : 'আগের দাম'}
+                                            </button>
+                                          )}
+                                        </div>
                                       </div>
                                     </div>
-                                  </div>
 
                                   <div className="flex items-center gap-0.5 shrink-0">
                                     {isSwiped ? (
@@ -1328,7 +1344,7 @@ export const BazarView: React.FC<BazarViewProps> = ({
                                           setSwipedId(null);
                                           onDeleteItem(item.id);
                                         }}
-                                        className="min-h-[38px] px-3 rounded-xl bg-red-600 text-white text-xs font-semibold"
+                                        className="min-h-[38px] px-3 rounded-xl bg-[#E8590C] text-white text-xs font-semibold"
                                       >
                                         {isEn ? 'Delete' : 'মুছুন'}
                                       </button>
@@ -1340,7 +1356,7 @@ export const BazarView: React.FC<BazarViewProps> = ({
                                             checked={isSelected}
                                             onChange={() => toggleItemSelect(item.id)}
                                             aria-label={isEn ? 'Select for group pay' : 'গ্রুপ পে-র জন্য নির্বাচন'}
-                                            className="w-4 h-4 accent-teal-700 mr-1 cursor-pointer"
+                                            className="w-4 h-4 accent-[#E2136E] mr-1 cursor-pointer"
                                           />
                                         )}
                                         <button
@@ -1366,7 +1382,7 @@ export const BazarView: React.FC<BazarViewProps> = ({
                                             })
                                           }
                                           aria-label={isEn ? 'Edit' : 'এডিট'}
-                                          className="min-h-[36px] min-w-[34px] flex items-center justify-center rounded-lg text-slate-400 hover:text-teal-700 dark:hover:text-teal-400"
+                                          className="min-h-[36px] min-w-[34px] flex items-center justify-center rounded-lg text-slate-400 hover:text-[#E2136E] dark:hover:text-[#FF4D94]"
                                         >
                                           <Edit3 className="w-4 h-4" />
                                         </button>
@@ -1423,7 +1439,7 @@ export const BazarView: React.FC<BazarViewProps> = ({
                                           {item.varietyNote ? ` (${item.varietyNote})` : ''}
                                         </p>
                                         {item.isGroupPayment && (
-                                          <span className="px-1.5 py-0.5 rounded bg-teal-700/12 text-teal-800 dark:text-teal-300 text-[10px] font-semibold">
+                                          <span className="px-1.5 py-0.5 rounded bg-[#FDE7F1] dark:bg-[#E2136E]/15 text-[#B80F5A] dark:text-[#FF4D94] text-[10px] font-semibold">
                                             {isEn ? 'Group Pay' : 'গ্রুপ পেমেন্ট'}
                                           </span>
                                         )}
@@ -1440,7 +1456,7 @@ export const BazarView: React.FC<BazarViewProps> = ({
                                     <button
                                       type="button"
                                       onClick={() => setTickTarget(item)}
-                                      className="min-h-[34px] px-2 rounded-lg text-xs font-semibold text-teal-700 dark:text-teal-400 hover:bg-teal-700/10"
+                                      className="min-h-[34px] px-2 rounded-lg text-xs font-semibold text-[#E2136E] dark:text-[#FF4D94] hover:bg-[#FDE7F1]/60"
                                     >
                                       {isEn ? 'Edit' : 'এডিট'}
                                     </button>
@@ -1473,20 +1489,20 @@ export const BazarView: React.FC<BazarViewProps> = ({
               role="dialog"
               aria-modal="true"
             >
-              <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-4 space-y-3 shadow-2xl">
+              <div className="w-full max-w-sm rounded-[20px] bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] p-4 space-y-3 shadow-2xl animate-wallet-in">
                 <div className="flex items-center justify-between">
-                  <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                  <h4 className="text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5]">
                     {isEn ? 'Move to Shop' : 'দোকান পরিবর্তন করুন'}
                   </h4>
                   <button
                     type="button"
                     onClick={() => setQuickMoveTarget(null)}
-                    className="text-xs text-slate-500 px-2 py-1"
+                    className="text-xs text-[#7A8190] px-2 py-1"
                   >
                     {isEn ? 'Close' : 'বন্ধ'}
                   </button>
                 </div>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-[#7A8190]">
                   {isEn ? quickMoveTarget.nameEn || quickMoveTarget.name : quickMoveTarget.nameBn || quickMoveTarget.name}
                 </p>
                 <div className="flex flex-wrap gap-1.5">
@@ -1496,7 +1512,7 @@ export const BazarView: React.FC<BazarViewProps> = ({
                       onMoveItemShop(quickMoveTarget.id, undefined);
                       setQuickMoveTarget(null);
                     }}
-                    className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold"
+                    className="px-3 py-1.5 rounded-xl bg-[#F6F6F8] dark:bg-[#121018] text-xs font-semibold"
                   >
                     {isEn ? 'Other Shops' : 'অন্যান্য দোকান'}
                   </button>
@@ -1508,7 +1524,7 @@ export const BazarView: React.FC<BazarViewProps> = ({
                         onMoveItemShop(quickMoveTarget.id, s);
                         setQuickMoveTarget(null);
                       }}
-                      className="px-3 py-1.5 rounded-xl bg-teal-700/10 text-teal-800 dark:text-teal-300 text-xs font-semibold"
+                      className="px-3 py-1.5 rounded-xl bg-[#FDE7F1] dark:bg-[#E2136E]/15 text-[#B80F5A] dark:text-[#FF4D94] text-xs font-semibold"
                     >
                       {s}
                     </button>
@@ -1525,10 +1541,10 @@ export const BazarView: React.FC<BazarViewProps> = ({
                 bottom:
                   'calc(var(--bottom-nav-offset, calc(4rem + env(safe-area-inset-bottom, 0px))) + 0.5rem)',
               }}
-              className="sticky z-20 rounded-2xl bg-slate-900 dark:bg-teal-950 border border-slate-700 dark:border-teal-800 p-3.5 shadow-xl flex items-center justify-between gap-3 text-white"
+              className="sticky z-20 rounded-[18px] bg-gradient-to-r from-[#E2136E] to-[#FF4D94] p-3.5 shadow-[0_8px_24px_rgba(226,19,110,0.3)] flex items-center justify-between gap-3 text-white"
             >
               <div className="min-w-0">
-                <p className="text-xs text-slate-300">
+                <p className="text-xs text-white/85">
                   {isEn
                     ? `${allBought.length} bought · ${allUnticked.length} remaining`
                     : `${formatDigits(allBought.length, lang)}টি কেনা · ${formatDigits(allUnticked.length, lang)}টি বাকি`}
@@ -1541,7 +1557,7 @@ export const BazarView: React.FC<BazarViewProps> = ({
               <button
                 type="button"
                 onClick={() => setFinishModalOpen(true)}
-                className="min-h-[44px] px-4 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold text-sm whitespace-nowrap shrink-0"
+                className="min-h-[44px] px-4 rounded-xl bg-white text-[#B80F5A] hover:bg-white/90 font-bold text-sm whitespace-nowrap shrink-0 shadow-xs"
               >
                 {isEn ? 'Finish Bazar' : 'বাজার শেষ'}
               </button>
@@ -1557,11 +1573,11 @@ export const BazarView: React.FC<BazarViewProps> = ({
         <div className="space-y-4">
           {/* Month & Category Filters */}
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1 bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 rounded-xl p-1">
+            <div className="flex items-center gap-1 bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] rounded-[14px] p-1">
               <button
                 type="button"
                 onClick={() => setAnalyticsMonth(getPrevMonthKey(analyticsMonth))}
-                className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg hover:bg-[#FDE7F1]/50 dark:hover:bg-[#2A2536]"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
@@ -1572,7 +1588,7 @@ export const BazarView: React.FC<BazarViewProps> = ({
                 type="button"
                 onClick={() => setAnalyticsMonth(nextAnalyticsMonth(analyticsMonth))}
                 disabled={analyticsMonth >= currentMonth}
-                className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35"
+                className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg hover:bg-[#FDE7F1]/50 dark:hover:bg-[#2A2536] disabled:opacity-35"
               >
                 <ChevronRight className="w-4 h-4" />
               </button>
@@ -1581,7 +1597,7 @@ export const BazarView: React.FC<BazarViewProps> = ({
             <select
               value={analyticsL1Filter}
               onChange={(e) => setAnalyticsL1Filter(e.target.value)}
-              className="min-h-[40px] px-3 rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 text-xs font-semibold"
+              className="min-h-[40px] px-3 rounded-[14px] bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-xs font-semibold"
             >
               <option value="all">{isEn ? 'All Categories' : 'সব ক্যাটাগরি'}</option>
               {catalog.l1.map((c) => (
@@ -1593,7 +1609,7 @@ export const BazarView: React.FC<BazarViewProps> = ({
           </div>
 
           {/* Monthly Summary Card */}
-          <section className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+          <section className="wallet-card p-4 space-y-3">
             <div className="flex items-start justify-between gap-2">
               <div>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -1674,9 +1690,9 @@ export const BazarView: React.FC<BazarViewProps> = ({
                             {formatPercent(pct, lang)})
                           </span>
                         </div>
-                        <div className="h-2 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden mt-1">
+                        <div className="h-2 w-full rounded-full bg-[#ECECF1] dark:bg-[#2A2536] overflow-hidden mt-1">
                           <div
-                            className="h-full rounded-full bg-teal-600"
+                            className="h-full rounded-full bg-gradient-to-r from-[#E2136E] to-[#FF4D94]"
                             style={{ width: `${Math.min(100, pct)}%` }}
                           />
                         </div>
@@ -1714,21 +1730,21 @@ export const BazarView: React.FC<BazarViewProps> = ({
           {/* Top 5 Expensive & Most Frequent Items */}
           {analyticsData.itemStats.length > 0 && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <section className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-4 space-y-2">
-                <h3 className="text-xs font-bold text-slate-800 dark:text-slate-200">
+              <section className="wallet-card p-4 space-y-2">
+                <h3 className="text-xs font-bold text-[#1F2430] dark:text-[#F1EEF5]">
                   {isEn ? 'Top 5 Expensive Items' : 'সবচেয়ে বেশি খরচের ৫টি আইটেম'}
                 </h3>
-                <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                <div className="divide-y divide-[#ECECF1] dark:divide-[#2A2536]">
                   {analyticsData.topExpensive.map((it) => (
                     <button
                       key={it.itemKey}
                       type="button"
                       onClick={() => openDetailForItem(it.itemKey, it.title)}
-                      className="w-full py-2 flex items-center justify-between gap-2 text-left text-xs tabular-nums hover:bg-slate-50 dark:hover:bg-slate-800/40"
+                      className="w-full py-2 flex items-center justify-between gap-2 text-left text-xs tabular-nums hover:bg-[#F6F6F8] dark:hover:bg-[#2A2536]/40"
                     >
                       <span className="font-medium truncate">
                         {it.title}{' '}
-                        <span className="text-slate-500">
+                        <span className="text-[#7A8190]">
                           ({formatAccumulatedQty(it.records, lang)})
                         </span>
                       </span>
@@ -1740,25 +1756,25 @@ export const BazarView: React.FC<BazarViewProps> = ({
                 </div>
               </section>
 
-              <section className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-4 space-y-2">
-                <h3 className="text-xs font-bold text-slate-800 dark:text-slate-200">
+              <section className="wallet-card p-4 space-y-2">
+                <h3 className="text-xs font-bold text-[#1F2430] dark:text-[#F1EEF5]">
                   {isEn ? 'Most Frequently Bought' : 'সবচেয়ে বেশি বার কেনা আইটেম'}
                 </h3>
-                <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                <div className="divide-y divide-[#ECECF1] dark:divide-[#2A2536]">
                   {analyticsData.mostFrequent.map((it) => (
                     <button
                       key={it.itemKey}
                       type="button"
                       onClick={() => openDetailForItem(it.itemKey, it.title)}
-                      className="w-full py-2 flex items-center justify-between gap-2 text-left text-xs tabular-nums hover:bg-slate-50 dark:hover:bg-slate-800/40"
+                      className="w-full py-2 flex items-center justify-between gap-2 text-left text-xs tabular-nums hover:bg-[#F6F6F8] dark:hover:bg-[#2A2536]/40"
                     >
                       <span className="font-medium truncate">
                         {it.title}{' '}
-                        <span className="text-slate-500">
+                        <span className="text-[#7A8190]">
                           · {formatAccumulatedQty(it.records, lang)}
                         </span>
                       </span>
-                      <span className="font-bold text-teal-700 dark:text-teal-400 shrink-0">
+                      <span className="font-bold text-[#E2136E] dark:text-[#FF4D94] shrink-0">
                         {formatDigits(it.count, lang)} {isEn ? 'times' : 'বার'}
                       </span>
                     </button>
@@ -1770,13 +1786,13 @@ export const BazarView: React.FC<BazarViewProps> = ({
 
           {/* Shop-wise Spending & Most Used Shops */}
           {analyticsData.shopBreakdown.length > 0 && (
-            <section className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-4 space-y-2.5">
+            <section className="wallet-card p-4 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-                  <Store className="w-4 h-4 text-teal-700 dark:text-teal-400" />
+                <h3 className="text-xs font-bold text-[#1F2430] dark:text-[#F1EEF5] flex items-center gap-1.5">
+                  <Store className="w-4 h-4 text-[#E2136E] dark:text-[#FF4D94]" />
                   <span>{isEn ? 'Spent by Shop & Most Visited' : 'দোকান অনুযায়ী খরচ ও ব্যবহার'}</span>
                 </h3>
-                <span className="text-[11px] text-slate-500 tabular-nums">
+                <span className="text-[11px] text-[#7A8190] tabular-nums">
                   {formatDigits(analyticsData.shopBreakdown.length, lang)}{' '}
                   {isEn ? 'shops' : 'টি দোকান'}
                 </span>
@@ -1790,9 +1806,9 @@ export const BazarView: React.FC<BazarViewProps> = ({
                   return (
                     <div key={shop.shopName} className="space-y-1">
                       <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
-                        <span className="font-semibold text-slate-800 dark:text-slate-200 truncate">
+                        <span className="font-semibold text-[#1F2430] dark:text-[#F1EEF5] truncate">
                           {shop.shopName}{' '}
-                          <span className="text-[11px] font-normal text-slate-500">
+                          <span className="text-[11px] font-normal text-[#7A8190]">
                             ({formatDigits(shop.visitCount, lang)} {isEn ? 'visits' : 'বার'} ·{' '}
                             {formatDigits(shop.itemCount, lang)} {isEn ? 'items' : 'টি'})
                           </span>
@@ -1801,9 +1817,9 @@ export const BazarView: React.FC<BazarViewProps> = ({
                           {formatTaka(shop.spent, { lang })}
                         </span>
                       </div>
-                      <div className="h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                      <div className="h-1.5 w-full rounded-full bg-[#ECECF1] dark:bg-[#2A2536] overflow-hidden">
                         <div
-                          className="h-full rounded-full bg-emerald-600"
+                          className="h-full rounded-full bg-[#1FA971]"
                           style={{ width: `${Math.min(100, pct)}%` }}
                         />
                       </div>
@@ -1815,25 +1831,25 @@ export const BazarView: React.FC<BazarViewProps> = ({
           )}
 
           {/* Purchase Log List */}
-          <section className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-4 space-y-2.5">
+          <section className="wallet-card p-4 space-y-2.5">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
-                <BarChart3 className="w-4 h-4 text-teal-700 dark:text-teal-400" />
+              <h3 className="text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5] flex items-center gap-1.5">
+                <BarChart3 className="w-4 h-4 text-[#E2136E] dark:text-[#FF4D94]" />
                 <span>{isEn ? 'Purchase Log (Tap item for price history)' : 'ক্রয় লগ (দামের ইতিহাস দেখতে ট্যাপ করুন)'}</span>
               </h3>
-              <span className="text-xs text-slate-500 tabular-nums">
+              <span className="text-xs text-[#7A8190] tabular-nums">
                 {formatDigits(analyticsData.sortedLogs.length, lang)}
               </span>
             </div>
 
             {analyticsData.sortedLogs.length === 0 ? (
-              <p className="text-xs text-slate-500 py-6 text-center">
+              <p className="text-xs text-[#7A8190] py-6 text-center">
                 {isEn
                   ? 'No purchases recorded for this selection.'
                   : 'এই মাসে কোনো বাজারের ক্রয় রেকর্ড নেই।'}
               </p>
             ) : (
-              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              <div className="divide-y divide-[#ECECF1] dark:divide-[#2A2536]">
                 {analyticsData.sortedLogs.map((rec) => {
                   const title = isEn ? rec.nameEn || rec.name : rec.nameBn || rec.name;
                   const l1Name = getBazarNodeName(
@@ -1846,16 +1862,16 @@ export const BazarView: React.FC<BazarViewProps> = ({
                       key={rec.id}
                       type="button"
                       onClick={() => openDetailForItem(rec.itemKey, title)}
-                      className="w-full py-2.5 flex items-center justify-between gap-2 text-left hover:bg-slate-50/70 dark:hover:bg-slate-800/30"
+                      className="w-full py-2.5 flex items-center justify-between gap-2 text-left hover:bg-[#F6F6F8]/70 dark:hover:bg-[#2A2536]/30"
                     >
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                          <p className="text-sm font-semibold text-[#1F2430] dark:text-[#F1EEF5] truncate">
                             <HighlightedText text={title} query={searchQuery} />
                             {rec.varietyNote ? ` (${rec.varietyNote})` : ''}
                           </p>
                           {rec.isGroupPayment && (
-                            <span className="px-1.5 py-0.5 rounded bg-teal-700/12 text-teal-800 dark:text-teal-300 text-[10px] font-semibold">
+                            <span className="px-1.5 py-0.5 rounded bg-[#FDE7F1] dark:bg-[#E2136E]/15 text-[#B80F5A] dark:text-[#FF4D94] text-[10px] font-semibold">
                               {isEn ? 'Group Pay' : 'গ্রুপ পেমেন্ট'}
                             </span>
                           )}
@@ -1887,15 +1903,15 @@ export const BazarView: React.FC<BazarViewProps> = ({
         <div className="space-y-3">
           {/* Month filter & Monthly Summary Card */}
           {(data.bazarHistory || []).length > 0 && (
-            <section className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+            <section className="wallet-card p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                <h3 className="text-xs font-bold text-[#1F2430] dark:text-[#F1EEF5]">
                   {isEn ? 'Bazar Trips Summary' : 'বাজারের সারসংক্ষেপ'}
                 </h3>
                 <select
                   value={historyMonthFilter}
                   onChange={(e) => setHistoryMonthFilter(e.target.value)}
-                  className="min-h-[34px] px-2.5 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-700 text-xs font-semibold"
+                  className="min-h-[34px] px-2.5 rounded-xl bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-xs font-semibold"
                 >
                   <option value="all">{isEn ? 'All Months' : 'সব মাস'}</option>
                   {historyMonths.map((mk) => (
@@ -1907,60 +1923,60 @@ export const BazarView: React.FC<BazarViewProps> = ({
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs tabular-nums">
-                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#0B0F14]">
-                  <p className="text-[11px] text-slate-500">
+                <div className="p-2.5 rounded-xl bg-[#F6F6F8] dark:bg-[#121018]">
+                  <p className="text-[11px] text-[#7A8190]">
                     {isEn ? 'Spent' : 'মোট বাজার খরচ'} ({formatDigits(historySummary.tripsCount, lang)})
                   </p>
-                  <p className="font-bold text-slate-900 dark:text-slate-100 mt-0.5">
+                  <p className="font-bold text-[#1F2430] dark:text-[#F1EEF5] mt-0.5">
                     {formatTaka(historySummary.totalSpent, { lang })}
                   </p>
                 </div>
                 {historySummary.returned > 0 && (
-                  <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#0B0F14]">
-                    <p className="text-[11px] text-slate-500">
+                  <div className="p-2.5 rounded-xl bg-[#F6F6F8] dark:bg-[#121018]">
+                    <p className="text-[11px] text-[#7A8190]">
                       {isEn ? 'Returned Home' : 'বাড়িতে ফেরত'}
                     </p>
-                    <p className="font-bold text-emerald-700 dark:text-emerald-300 mt-0.5">
+                    <p className="font-bold text-[#1FA971] dark:text-[#34D399] mt-0.5">
                       {formatTaka(historySummary.returned, { lang })}
                     </p>
                   </div>
                 )}
                 {historySummary.kept > 0 && (
-                  <div className="p-2.5 rounded-xl bg-emerald-500/8">
-                    <p className="text-[11px] text-emerald-700 dark:text-emerald-300">
+                  <div className="p-2.5 rounded-xl bg-[#1FA971]/10">
+                    <p className="text-[11px] text-[#1FA971] dark:text-[#34D399]">
                       {isEn ? 'Added to Balance' : 'ব্যালেন্সে যোগ'}
                     </p>
-                    <p className="font-bold text-emerald-700 dark:text-emerald-300 mt-0.5">
+                    <p className="font-bold text-[#1FA971] dark:text-[#34D399] mt-0.5">
                       {formatTaka(historySummary.kept, { lang })}
                     </p>
                   </div>
                 )}
                 {historySummary.extraPaid > 0 && (
-                  <div className="p-2.5 rounded-xl bg-red-500/8">
-                    <p className="text-[11px] text-red-700 dark:text-red-300">
+                  <div className="p-2.5 rounded-xl bg-[#E8590C]/10">
+                    <p className="text-[11px] text-[#E8590C] dark:text-[#FB923C]">
                       {isEn ? 'Extra Paid' : 'নিজের থেকে বেশি'}
                     </p>
-                    <p className="font-bold text-red-700 dark:text-red-300 mt-0.5">
+                    <p className="font-bold text-[#E8590C] dark:text-[#FB923C] mt-0.5">
                       {formatTaka(historySummary.extraPaid, { lang })}
                     </p>
                   </div>
                 )}
                 {historySummary.receivedBack > 0 && (
-                  <div className="p-2.5 rounded-xl bg-teal-700/8">
-                    <p className="text-[11px] text-teal-800 dark:text-teal-300">
+                  <div className="p-2.5 rounded-xl bg-[#FDE7F1] dark:bg-[#E2136E]/15">
+                    <p className="text-[11px] text-[#B80F5A] dark:text-[#FF4D94]">
                       {isEn ? 'Received Back' : 'পাওনা আদায়'}
                     </p>
-                    <p className="font-bold text-teal-800 dark:text-teal-300 mt-0.5">
+                    <p className="font-bold text-[#B80F5A] dark:text-[#FF4D94] mt-0.5">
                       {formatTaka(historySummary.receivedBack, { lang })}
                     </p>
                   </div>
                 )}
                 {historySummary.writtenOff > 0 && (
-                  <div className="p-2.5 rounded-xl bg-amber-500/8">
-                    <p className="text-[11px] text-amber-800 dark:text-amber-300">
+                  <div className="p-2.5 rounded-xl bg-[#F5A524]/12">
+                    <p className="text-[11px] text-[#B45309] dark:text-[#F5A524]">
                       {isEn ? 'Written Off' : 'ছেড়ে দেওয়া'}
                     </p>
-                    <p className="font-bold text-amber-800 dark:text-amber-300 mt-0.5">
+                    <p className="font-bold text-[#B45309] dark:text-[#F5A524] mt-0.5">
                       {formatTaka(historySummary.writtenOff, { lang })}
                     </p>
                   </div>
@@ -1969,12 +1985,12 @@ export const BazarView: React.FC<BazarViewProps> = ({
             </section>
           )}
           {filteredHistory.length === 0 ? (
-            <div className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-8 text-center space-y-2">
-              <History className="w-9 h-9 text-slate-300 dark:text-slate-700 mx-auto" />
-              <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">
+            <div className="wallet-card p-8 text-center space-y-2">
+              <History className="w-9 h-9 text-[#E2136E]/30 dark:text-[#FF4D94]/30 mx-auto" />
+              <p className="text-sm font-semibold text-[#1F2430] dark:text-[#F1EEF5]">
                 {isEn ? 'No finished Bazar trips yet' : 'এখনো কোনো বাজারের ইতিহাস নেই'}
               </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-[#7A8190] dark:text-slate-400">
                 {isEn
                   ? 'Tick bought items in the List tab and tap "Finish Bazar" to archive a trip.'
                   : 'লিস্ট ট্যাবে কেনা আইটেম টিক দিয়ে "বাজার শেষ" চাপলে এখানে সংরক্ষিত হবে।'}
@@ -1999,7 +2015,7 @@ export const BazarView: React.FC<BazarViewProps> = ({
               return (
                 <section
                   key={trip.id}
-                  className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 overflow-hidden"
+                  className="wallet-card overflow-hidden"
                 >
                   <div className="p-4 flex items-start justify-between gap-2">
                     <button
@@ -2018,10 +2034,10 @@ export const BazarView: React.FC<BazarViewProps> = ({
                             isExpanded ? '' : '-rotate-90'
                           }`}
                         />
-                        <p className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                        <p className="text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5]">
                           {formatBengaliDate(trip.date, true, lang)}
                         </p>
-                        <span className="text-xs text-slate-500 dark:text-slate-400">
+                        <span className="text-xs text-[#7A8190] dark:text-slate-400">
                           ·{' '}
                           {isHomeSource
                             ? isEn
@@ -2030,7 +2046,7 @@ export const BazarView: React.FC<BazarViewProps> = ({
                             : getAccountLabel(trip.account, lang)}
                         </span>
                       </div>
-                      <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 mt-1 pl-5 tabular-nums">
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs text-[#7A8190] dark:text-slate-400 mt-1 pl-5 tabular-nums">
                         <span>
                           {formatDigits(trip.items.length, lang)}{' '}
                           {isEn ? 'items' : 'টি আইটেম'}
@@ -2050,28 +2066,28 @@ export const BazarView: React.FC<BazarViewProps> = ({
                       {/* Settlement result & Debt Status badges */}
                       <div className="flex flex-wrap items-center gap-1.5 mt-1.5 pl-5 tabular-nums">
                         {trip.leftoverAction === 'returned_home' && (
-                          <span className="px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[11px] font-semibold">
+                          <span className="px-2 py-0.5 rounded-lg bg-[#F6F6F8] dark:bg-[#121018] text-[#1F2430] dark:text-slate-300 text-[11px] font-semibold">
                             {isEn
                               ? `Saved ${formatTaka(diff, { lang })} → Returned`
                               : `বেঁচেছে ${formatTaka(diff, { lang })} → ফেরত`}
                           </span>
                         )}
                         {trip.leftoverAction === 'added_to_balance' && (
-                          <span className="px-2 py-0.5 rounded-lg bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold">
+                          <span className="px-2 py-0.5 rounded-lg bg-[#1FA971]/12 text-[#1FA971] dark:text-[#34D399] text-[11px] font-semibold">
                             {isEn
                               ? `Saved ${formatTaka(trip.leftoverKeptAmount || diff, { lang })} → Added to balance`
                               : `বেঁচেছে ${formatTaka(trip.leftoverKeptAmount || diff, { lang })} → ব্যালেন্সে যোগ`}
                           </span>
                         )}
                         {trip.leftoverAction === 'split' && (
-                          <span className="px-2 py-0.5 rounded-lg bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold">
+                          <span className="px-2 py-0.5 rounded-lg bg-[#1FA971]/12 text-[#1FA971] dark:text-[#34D399] text-[11px] font-semibold">
                             {isEn
                               ? `Split: Returned ${formatTaka(trip.leftoverReturnedAmount || 0, { lang })}, Kept ${formatTaka(trip.leftoverKeptAmount || 0, { lang })}`
                               : `ভাগ: ফেরত ${formatTaka(trip.leftoverReturnedAmount || 0, { lang })}, রাখলাম ${formatTaka(trip.leftoverKeptAmount || 0, { lang })}`}
                           </span>
                         )}
                         {trip.extraAmount && trip.extraAmount > 0 ? (
-                          <span className="px-2 py-0.5 rounded-lg bg-red-500/10 text-red-700 dark:text-red-300 text-[11px] font-semibold">
+                          <span className="px-2 py-0.5 rounded-lg bg-[#E8590C]/10 text-[#E8590C] dark:text-[#FB923C] text-[11px] font-semibold">
                             {isEn
                               ? `Extra ${formatTaka(trip.extraAmount, { lang })} → Receivable (${tripFromWhom})`
                               : `বেশি গেছে ${formatTaka(trip.extraAmount, { lang })} → ${tripFromWhom} থেকে পাওনা`}
@@ -2081,10 +2097,10 @@ export const BazarView: React.FC<BazarViewProps> = ({
                           <span
                             className={`px-2 py-0.5 rounded-lg text-[11px] font-semibold ${
                               debtSummary.status === 'pending'
-                                ? 'bg-amber-500/12 text-amber-800 dark:text-amber-300'
+                                ? 'bg-[#F5A524]/15 text-[#B45309] dark:text-[#F5A524]'
                                 : debtSummary.status === 'partial'
-                                  ? 'bg-teal-700/12 text-teal-800 dark:text-teal-300'
-                                  : 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                                  ? 'bg-[#FDE7F1] dark:bg-[#E2136E]/15 text-[#B80F5A] dark:text-[#FF4D94]'
+                                  : 'bg-[#1FA971]/12 text-[#1FA971] dark:text-[#34D399]'
                             }`}
                           >
                             {debtSummary.status === 'pending'
@@ -2112,14 +2128,14 @@ export const BazarView: React.FC<BazarViewProps> = ({
                     </button>
 
                     <div className="flex items-center gap-1 shrink-0">
-                      <span className="text-base font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                      <span className="text-base font-bold text-[#1F2430] dark:text-[#F1EEF5] tabular-nums">
                         {formatTaka(trip.totalSpent, { lang })}
                       </span>
                       <button
                         type="button"
                         onClick={() => setDeleteTripTarget(trip)}
                         aria-label={isEn ? 'Delete trip' : 'বাজারের হিসাব মুছুন'}
-                        className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-slate-400 hover:text-red-600 hover:bg-red-500/10"
+                        className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-slate-400 hover:text-[#E8590C] hover:bg-[#E8590C]/10"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -2127,7 +2143,7 @@ export const BazarView: React.FC<BazarViewProps> = ({
                   </div>
 
                   {isExpanded && (
-                    <div className="border-t border-slate-100 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800 bg-slate-50/50 dark:bg-[#0B0F14]/50 px-4">
+                    <div className="border-t border-[#ECECF1] dark:border-[#2A2536] divide-y divide-[#ECECF1] dark:divide-[#2A2536] bg-[#F6F6F8]/60 dark:bg-[#121018]/60 px-4">
                       {trip.items.map((it) => {
                         const nm = isEn
                           ? it.nameEn || it.name
@@ -2141,16 +2157,16 @@ export const BazarView: React.FC<BazarViewProps> = ({
                             className="py-2 flex items-center justify-between gap-2 text-xs tabular-nums"
                           >
                             <div className="min-w-0">
-                              <span className="font-medium text-slate-800 dark:text-slate-200">
+                              <span className="font-medium text-[#1F2430] dark:text-[#F1EEF5]">
                                 <HighlightedText text={nm} query={searchQuery} />
                               </span>
-                              <span className="text-slate-500 ml-1.5">
+                              <span className="text-[#7A8190] ml-1.5">
                                 ({formatDigits(q, lang)}{' '}
                                 {getBazarUnitLabel(u, lang)})
                                 {it.shopName ? ` · ${it.shopName}` : ''}
                               </span>
                               {it.isGroupPayment && (
-                                <span className="ml-1.5 px-1.5 py-0.5 rounded bg-teal-700/12 text-teal-800 dark:text-teal-300 text-[10px] font-semibold">
+                                <span className="ml-1.5 px-1.5 py-0.5 rounded bg-[#FDE7F1] dark:bg-[#E2136E]/15 text-[#B80F5A] dark:text-[#FF4D94] text-[10px] font-semibold">
                                   {isEn ? 'Group Pay' : 'গ্রুপ পেমেন্ট'}
                                 </span>
                               )}

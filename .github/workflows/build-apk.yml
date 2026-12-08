@@ -36,7 +36,9 @@ jobs:
       - name: Generate Capacitor Android project and sync assets
         run: |
           npm install --legacy-peer-deps --no-save --no-audit --no-fund @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/local-notifications@7 @capacitor/filesystem@7 @capacitor/share@7 @capacitor/app-launcher@7 @capacitor/browser@7 @capacitor/clipboard@7
-          npx cap add android
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
           npx cap sync android
           node -e '
             const fs = require("fs");
@@ -58,8 +60,26 @@ jobs:
                 xml = xml.replace("</manifest>", queriesBlock);
               }
             }
+            if (!xml.includes("android:scheme=\"hisab\"")) {
+              const deepLinkFilter = `<intent-filter>\n                <action android:name="android.intent.action.VIEW" />\n                <category android:name="android.intent.category.DEFAULT" />\n                <category android:name="android.intent.category.BROWSABLE" />\n                <data android:scheme="hisab" android:host="home" />\n            </intent-filter>\n        </activity>`;
+              xml = xml.replace("</activity>", deepLinkFilter);
+            }
             fs.writeFileSync(p, xml);
           '
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Generate Android launcher icons (when assets exist)
+        run: |
+          if [ -f "assets/icon-only.png" ] && [ -f "assets/icon-foreground.png" ]; then
+            pip install pillow
+            python scripts/make_icons.py
+          else
+            echo "Skipping custom icon replacement: upload assets/icon-only.png and assets/icon-foreground.png to enable it."
+          fi
 
       - name: Build Debug APK
         working-directory: android

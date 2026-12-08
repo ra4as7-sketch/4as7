@@ -32,14 +32,9 @@ import {
   getTodayISO,
   normalizeCategoryId,
 } from './bengali';
-import {
-  buildBazarCsvContent,
-  buildDailyCsvContent,
-  buildEstimatedCsvContent,
-  buildMonthlyCsvContent,
-  downloadFile,
-  matchesExpenseCategoryFilter,
-} from './exports';
+import { computeMonthBalances } from './balanceCarryForward';
+import { matchesExpenseCategoryFilter } from './exports';
+
 import {
   BazarReportPayload,
   CompactBazarItem,
@@ -55,9 +50,9 @@ import {
   MonthlyReportPayload,
 } from './reportPayload';
 
-export type PdfReportKind = 'daily' | 'monthly' | 'bazar' | 'estimated';
+export type ReportKind = 'daily' | 'monthly' | 'bazar' | 'estimated';
 
-export interface DailyPdfOptions {
+export interface DailyReportOptions {
   mode: 'single' | 'range';
   fromDate: string;
   toDate: string;
@@ -67,7 +62,7 @@ export interface DailyPdfOptions {
   categoryFilter: string;
 }
 
-export interface MonthlyPdfOptions {
+export interface MonthlyReportOptions {
   monthKey: string;
   lang: Language;
   includeCharts: boolean;
@@ -75,7 +70,7 @@ export interface MonthlyPdfOptions {
   categoryFilter: string;
 }
 
-export interface BazarPdfOptions {
+export interface BazarReportOptions {
   mode: 'trip' | 'range' | 'month';
   tripId?: string;
   fromDate?: string;
@@ -87,7 +82,7 @@ export interface BazarPdfOptions {
   categoryFilter: string;
 }
 
-export interface EstimatedPdfOptions {
+export interface EstimatedReportOptions {
   monthKey: string;
   lang: Language;
   includeCharts: boolean;
@@ -96,11 +91,11 @@ export interface EstimatedPdfOptions {
   status: 'all' | 'pending' | 'completed';
 }
 
-export type PdfReportOptions =
-  | DailyPdfOptions
-  | MonthlyPdfOptions
-  | BazarPdfOptions
-  | EstimatedPdfOptions;
+export type ReportOptions =
+  | DailyReportOptions
+  | MonthlyReportOptions
+  | BazarReportOptions
+  | EstimatedReportOptions;
 
 export interface BuiltHtmlReport {
   hasData: boolean;
@@ -109,7 +104,6 @@ export interface BuiltHtmlReport {
   documentTitle: string;
   filenameBase: string;
   bodyHtml: string;
-  csvFallback: string;
   lang: Language;
 }
 
@@ -458,7 +452,7 @@ function buildCategoryDictionary(
 
 function buildDailyPayload(
   data: HisabData,
-  opts: DailyPdfOptions
+  opts: DailyReportOptions
 ): DailyReportPayload | null {
   const lang = opts.lang;
   const isEn = lang === 'en';
@@ -526,13 +520,14 @@ function buildDailyPayload(
 
 function buildMonthlyPayload(
   data: HisabData,
-  opts: MonthlyPdfOptions
+  opts: MonthlyReportOptions
 ): MonthlyReportPayload | null {
   const lang = opts.lang;
   const isEn = lang === 'en';
   const monthKey = opts.monthKey;
   const summary = computeMonthSummary(data, monthKey);
   const budgetProg = computeMonthBudgetProgress(data, monthKey);
+  const monthBalances = computeMonthBalances(data, monthKey);
 
   const monthExpenses = data.expenses
     .filter(
@@ -603,7 +598,10 @@ function buildMonthlyPayload(
       netChg: summary.netBalanceChange,
       sav: summary.netSavings,
       noSpend: summary.noSpendDaysCount,
+      open: monthBalances.totalOpening,
+      close: monthBalances.totalClosing,
     },
+
     budget: {
       b: budgetProg.budget,
       est: budgetProg.estimatedTotal,
@@ -624,7 +622,7 @@ function toCompactBazarTrip(
   data: HisabData,
   trip: BazarFinishedTrip,
   items: BazarFinishedTrip['items'],
-  opts: BazarPdfOptions
+  opts: BazarReportOptions
 ): CompactBazarTrip {
   const isHome =
     (trip.sourceType || (trip.linkedExpenseIds.length === 0 ? 'home_budget' : 'own_money')) ===
@@ -700,7 +698,7 @@ function toCompactBazarTrip(
 
 function buildBazarPayload(
   data: HisabData,
-  opts: BazarPdfOptions
+  opts: BazarReportOptions
 ): BazarReportPayload | null {
   const lang = opts.lang;
   const isEn = lang === 'en';
@@ -797,7 +795,7 @@ function buildBazarPayload(
 
 function buildEstimatedPayload(
   data: HisabData,
-  opts: EstimatedPdfOptions
+  opts: EstimatedReportOptions
 ): EstimatedReportPayload | null {
   const lang = opts.lang;
   const isEn = lang === 'en';
@@ -924,23 +922,22 @@ function buildEstimatedPayload(
 
 export function buildCompactReportPayload(
   data: HisabData,
-  kind: PdfReportKind,
-  options: PdfReportOptions
+  kind: ReportKind,
+  options: ReportOptions
 ): CompactReportPayload | null {
-  if (kind === 'daily') return buildDailyPayload(data, options as DailyPdfOptions);
-  if (kind === 'monthly') return buildMonthlyPayload(data, options as MonthlyPdfOptions);
-  if (kind === 'estimated') return buildEstimatedPayload(data, options as EstimatedPdfOptions);
-  return buildBazarPayload(data, options as BazarPdfOptions);
+  if (kind === 'daily') return buildDailyPayload(data, options as DailyReportOptions);
+  if (kind === 'monthly') return buildMonthlyPayload(data, options as MonthlyReportOptions);
+  if (kind === 'estimated') return buildEstimatedPayload(data, options as EstimatedReportOptions);
+  return buildBazarPayload(data, options as BazarReportOptions);
 }
 
 /* ============================================================================
    PAYLOAD RENDERERS (CompactReportPayload -> BuiltHtmlReport)
-   Shared identically by both in-app A4 preview/print and standalone report.html
+   Shared payload renderer for report.html image generation
    ============================================================================ */
 
 function renderDailyFromPayload(
-  payload: DailyReportPayload,
-  csvFallback = ''
+  payload: DailyReportPayload
 ): BuiltHtmlReport {
   const lang = payload.l;
   const isEn = lang === 'en';
@@ -970,7 +967,6 @@ function renderDailyFromPayload(
       documentTitle: docTitle,
       filenameBase,
       bodyHtml: '',
-      csvFallback,
       lang,
     };
   }
@@ -1130,14 +1126,12 @@ function renderDailyFromPayload(
     documentTitle: docTitle,
     filenameBase,
     bodyHtml,
-    csvFallback,
     lang,
   };
 }
 
 function renderMonthlyFromPayload(
-  payload: MonthlyReportPayload,
-  csvFallback = ''
+  payload: MonthlyReportPayload
 ): BuiltHtmlReport {
   const lang = payload.l;
   const isEn = lang === 'en';
@@ -1162,43 +1156,94 @@ function renderMonthlyFromPayload(
   const filteredSpent = monthExpenses.reduce((s, e) => s + e.amt, 0);
   const balanceChange = summary.netChg;
 
-  const summaryHtml = renderSummaryCardsHtml([
-    {
-      label: isEn ? 'Total Income' : 'মোট আয়',
-      value: formatTaka(summary.inc, { lang }),
-      color: '#0F766E',
-      highlight: true,
-    },
-    {
-      label:
-        payload.cf && payload.cf !== 'all'
-          ? isEn
-            ? 'Filtered Expense'
-            : 'ফিল্টারকৃত খরচ'
-          : payload.part
+  const summaryCards = [];
+  if (summary.open !== undefined && summary.close !== undefined) {
+    summaryCards.push(
+      {
+        label: isEn ? 'Opening Balance' : 'মাসের শুরুর ব্যালেন্স',
+        value: formatTaka(summary.open, { lang }),
+        color: '#6366F1',
+      },
+      {
+        label: isEn ? 'Total Income' : 'মোট আয়',
+        value: formatTaka(summary.inc, { lang }),
+        color: '#0F766E',
+      },
+      {
+        label:
+          payload.cf && payload.cf !== 'all'
             ? isEn
-              ? 'Part Expense'
-              : 'এই অংশের খরচ'
-            : isEn
-              ? 'Total Expense'
-              : 'মোট খরচ',
-      value: formatTaka(filteredSpent, { lang }),
-      sub:
-        (payload.cf && payload.cf !== 'all') || payload.part
-          ? `${isEn ? 'Month Total: ' : 'মাসের মোট: '}${formatTaka(summary.exp, { lang })}`
-          : undefined,
-    },
-    {
-      label: isEn ? 'Balance Change' : 'ব্যালেন্স পরিবর্তন',
-      value: formatTaka(balanceChange, { showSign: true, lang }),
-      color: balanceChange >= 0 ? '#059669' : '#DC2626',
-      sub: `${isEn ? 'Net Savings: ' : 'নিট সঞ্চয়: '}${formatTaka(summary.sav, { lang })}`,
-    },
-    {
-      label: isEn ? 'No-Spend Days' : 'খরচ ছাড়া দিন',
-      value: formatDigits(summary.noSpend, lang),
-    },
-  ]);
+              ? 'Filtered Expense'
+              : 'ফিল্টারকৃত খরচ'
+            : payload.part
+              ? isEn
+                ? 'Part Expense'
+                : 'এই অংশের খরচ'
+              : isEn
+                ? 'Total Expense'
+                : 'মোট খরচ',
+        value: formatTaka(filteredSpent, { lang }),
+        color: '#DC2626',
+        sub:
+          (payload.cf && payload.cf !== 'all') || payload.part
+            ? `${isEn ? 'Month Total: ' : 'মাসের মোট: '}${formatTaka(summary.exp, { lang })}`
+            : undefined,
+      },
+      {
+        label: isEn ? 'Closing Balance' : 'মাসের শেষ ব্যালেন্স',
+        value: formatTaka(summary.close, { lang }),
+        color: summary.close >= 0 ? '#059669' : '#DC2626',
+        highlight: true,
+        sub: `${isEn ? 'Net Change: ' : 'নিট পরিবর্তন: '}${formatTaka(balanceChange, { showSign: true, lang })}`,
+      },
+      {
+        label: isEn ? 'No-Spend Days' : 'খরচ ছাড়া দিন',
+        value: formatDigits(summary.noSpend, lang),
+        sub: `${isEn ? 'Net Savings: ' : 'নিট সঞ্চয়: '}${formatTaka(summary.sav, { lang })}`,
+      }
+    );
+  } else {
+    summaryCards.push(
+      {
+        label: isEn ? 'Total Income' : 'মোট আয়',
+        value: formatTaka(summary.inc, { lang }),
+        color: '#0F766E',
+        highlight: true,
+      },
+      {
+        label:
+          payload.cf && payload.cf !== 'all'
+            ? isEn
+              ? 'Filtered Expense'
+              : 'ফিল্টারকৃত খরচ'
+            : payload.part
+              ? isEn
+                ? 'Part Expense'
+                : 'এই অংশের খরচ'
+              : isEn
+                ? 'Total Expense'
+                : 'মোট খরচ',
+        value: formatTaka(filteredSpent, { lang }),
+        sub:
+          (payload.cf && payload.cf !== 'all') || payload.part
+            ? `${isEn ? 'Month Total: ' : 'মাসের মোট: '}${formatTaka(summary.exp, { lang })}`
+            : undefined,
+      },
+      {
+        label: isEn ? 'Balance Change' : 'ব্যালেন্স পরিবর্তন',
+        value: formatTaka(balanceChange, { showSign: true, lang }),
+        color: balanceChange >= 0 ? '#059669' : '#DC2626',
+        sub: `${isEn ? 'Net Savings: ' : 'নিট সঞ্চয়: '}${formatTaka(summary.sav, { lang })}`,
+      },
+      {
+        label: isEn ? 'No-Spend Days' : 'খরচ ছাড়া দিন',
+        value: formatDigits(summary.noSpend, lang),
+      }
+    );
+  }
+
+  const summaryHtml = renderSummaryCardsHtml(summaryCards);
+
 
   let budgetHtml = '';
   if (budgetProg.b > 0 || budgetProg.est > 0 || budgetProg.act > 0) {
@@ -1563,7 +1608,6 @@ function renderMonthlyFromPayload(
     documentTitle: docTitle,
     filenameBase,
     bodyHtml,
-    csvFallback,
     lang,
   };
 }
@@ -1845,8 +1889,7 @@ function renderCompactTripCardAndTableHtml(
 }
 
 function renderBazarFromPayload(
-  payload: BazarReportPayload,
-  csvFallback = ''
+  payload: BazarReportPayload
 ): BuiltHtmlReport {
   const lang = payload.l;
   const isEn = lang === 'en';
@@ -1881,7 +1924,6 @@ function renderBazarFromPayload(
       documentTitle: docTitle,
       filenameBase,
       bodyHtml: '',
-      csvFallback,
       lang,
     };
   }
@@ -2098,14 +2140,12 @@ function renderBazarFromPayload(
     documentTitle: docTitle,
     filenameBase,
     bodyHtml,
-    csvFallback,
     lang,
   };
 }
 
 function renderEstimatedFromPayload(
-  payload: EstimatedReportPayload,
-  csvFallback = ''
+  payload: EstimatedReportPayload
 ): BuiltHtmlReport {
   const lang = payload.l;
   const isEn = lang === 'en';
@@ -2144,7 +2184,6 @@ function renderEstimatedFromPayload(
       documentTitle: docTitle,
       filenameBase,
       bodyHtml: '',
-      csvFallback,
       lang,
     };
   }
@@ -2820,37 +2859,26 @@ function renderEstimatedFromPayload(
     documentTitle: docTitle,
     filenameBase,
     bodyHtml,
-    csvFallback,
     lang,
   };
 }
 
 export function buildReportDocumentFromPayload(
-  payload: CompactReportPayload,
-  csvFallback = ''
+  payload: CompactReportPayload
 ): BuiltHtmlReport {
-  if (payload.k === 'daily') return renderDailyFromPayload(payload, csvFallback);
-  if (payload.k === 'monthly') return renderMonthlyFromPayload(payload, csvFallback);
-  if (payload.k === 'estimated') return renderEstimatedFromPayload(payload, csvFallback);
-  return renderBazarFromPayload(payload, csvFallback);
+  if (payload.k === 'daily') return renderDailyFromPayload(payload);
+  if (payload.k === 'monthly') return renderMonthlyFromPayload(payload);
+  if (payload.k === 'estimated') return renderEstimatedFromPayload(payload);
+  return renderBazarFromPayload(payload);
 }
 
 export function buildReportDocument(
   data: HisabData,
-  kind: PdfReportKind,
-  options: PdfReportOptions
+  kind: ReportKind,
+  options: ReportOptions
 ): BuiltHtmlReport {
   const lang = options.lang;
   const isEn = lang === 'en';
-  const csvFallback =
-    kind === 'daily'
-      ? buildDailyCsvContent(data, options as DailyPdfOptions)
-      : kind === 'monthly'
-        ? buildMonthlyCsvContent(data, options as MonthlyPdfOptions)
-        : kind === 'estimated'
-          ? buildEstimatedCsvContent(data, options as EstimatedPdfOptions)
-          : buildBazarCsvContent(data, options as BazarPdfOptions);
-
   const payload = buildCompactReportPayload(data, kind, options);
   if (!payload) {
     return {
@@ -2875,11 +2903,10 @@ export function buildReportDocument(
       documentTitle: 'hisab-report',
       filenameBase: 'hisab-report',
       bodyHtml: '',
-      csvFallback,
       lang,
     };
   }
-  return buildReportDocumentFromPayload(payload, csvFallback);
+  return buildReportDocumentFromPayload(payload);
 }
 
 /* ============================================================================
@@ -2968,8 +2995,8 @@ async function packBucketsWithBisect<T>(
 
 export async function buildReportLinks(
   data: HisabData,
-  kind: PdfReportKind,
-  options: PdfReportOptions,
+  kind: ReportKind,
+  options: ReportOptions,
   baseUrl: string
 ): Promise<BuiltReportLinksResult> {
   const report = buildReportDocument(data, kind, options);
@@ -3182,365 +3209,4 @@ export async function buildReportLinks(
       charLength: p.url.length,
     })),
   };
-}
-
-/* ============================================================================
-   PRINT ROOT & STANDALONE HTML FALLBACK
-   ============================================================================ */
-
-const DYNAMIC_PRINT_STYLE_ID = 'print-dynamic-page-style';
-
-export function cleanupPrintRoot(prevTitle?: string): void {
-  if (typeof document === 'undefined') return;
-  document.body.classList.remove('printing-report');
-  const printRoot = document.getElementById('print-root');
-  if (printRoot) {
-    printRoot.innerHTML = '';
-  }
-  const dynStyle = document.getElementById(DYNAMIC_PRINT_STYLE_ID);
-  if (dynStyle?.parentNode) {
-    dynStyle.parentNode.removeChild(dynStyle);
-  }
-  if (prevTitle !== undefined) {
-    document.title = prevTitle;
-  }
-}
-
-export function buildLocalizedAtPageCss(lang: Language): string {
-  if (lang === 'en') {
-    return `@page {
-      size: A4 portrait;
-      margin: 14mm 12mm 16mm 12mm;
-      @bottom-left {
-        content: "Hisab — Personal Budget & Expense Tracker";
-        font-family: "Noto Sans Bengali", system-ui, sans-serif;
-        font-size: 9pt;
-        color: #475569;
-        vertical-align: top;
-        padding-top: 2mm;
-        padding-bottom: 6mm;
-      }
-      @bottom-right {
-        content: "Page " counter(page) " / " counter(pages);
-        font-family: "Noto Sans Bengali", system-ui, sans-serif;
-        font-size: 9pt;
-        color: #475569;
-        vertical-align: top;
-        padding-top: 2mm;
-        padding-bottom: 6mm;
-      }
-    }`;
-  }
-  return `@page {
-    size: A4 portrait;
-    margin: 14mm 12mm 16mm 12mm;
-    @bottom-left {
-      content: "হিসাব — ব্যক্তিগত বাজেট ও খরচ";
-      font-family: "Noto Sans Bengali", system-ui, sans-serif;
-      font-size: 9pt;
-      color: #475569;
-      vertical-align: top;
-      padding-top: 2mm;
-      padding-bottom: 6mm;
-    }
-    @bottom-right {
-      content: "পৃষ্ঠা " counter(page, bengali) " / " counter(pages, bengali);
-      font-family: "Noto Sans Bengali", system-ui, sans-serif;
-      font-size: 9pt;
-      color: #475569;
-      vertical-align: top;
-      padding-top: 2mm;
-      padding-bottom: 6mm;
-    }
-  }`;
-}
-
-export async function printReportDocument(report: BuiltHtmlReport): Promise<() => void> {
-  const printRoot = document.getElementById('print-root');
-  if (!printRoot) {
-    throw new Error('Missing #print-root container');
-  }
-
-  const prevTitle = document.title;
-  printRoot.innerHTML = report.bodyHtml;
-  document.body.classList.add('printing-report');
-
-  let dynStyle = document.getElementById(DYNAMIC_PRINT_STYLE_ID) as HTMLStyleElement | null;
-  if (!dynStyle) {
-    dynStyle = document.createElement('style');
-    dynStyle.id = DYNAMIC_PRINT_STYLE_ID;
-    document.head.appendChild(dynStyle);
-  }
-  dynStyle.textContent = buildLocalizedAtPageCss(report.lang);
-
-  if (typeof document !== 'undefined' && 'fonts' in document) {
-    try {
-      await Promise.all([
-        document.fonts.load('400 13px "Noto Sans Bengali"'),
-        document.fonts.load('700 15px "Noto Sans Bengali"'),
-        document.fonts.ready,
-      ]);
-    } catch {
-      // continue even if font API rejects in older environments
-    }
-  }
-
-  const imgs = Array.from(printRoot.querySelectorAll('img'));
-  if (imgs.length > 0) {
-    await Promise.all(
-      imgs.map((img) =>
-        img.complete
-          ? Promise.resolve()
-          : new Promise<void>((res) => {
-              img.addEventListener('load', () => res(), { once: true });
-              img.addEventListener('error', () => res(), { once: true });
-            })
-      )
-    );
-  }
-
-  await new Promise<void>((resolve) =>
-    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
-  );
-
-  document.title = report.documentTitle;
-  const cleanup = () => cleanupPrintRoot(prevTitle);
-  window.addEventListener('afterprint', cleanup, { once: true });
-  window.print();
-  return cleanup;
-}
-
-const EMBED_FONT_SPECS = [
-  {
-    url: './fonts/noto-sans-bengali-bengali-400.woff2',
-    weight: 400,
-    range:
-      'U+0951-0952, U+0964-0965, U+0980-09FE, U+1CD0, U+1CD2, U+1CD5-1CD6, U+1CD8, U+1CE1, U+1CEA, U+1CED, U+1CF2, U+1CF5-1CF7, U+200C-200D, U+20B9, U+25CC, U+A8F1',
-  },
-  {
-    url: './fonts/noto-sans-bengali-latin-400.woff2',
-    weight: 400,
-    range:
-      'U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD',
-  },
-  {
-    url: './fonts/noto-sans-bengali-bengali-700.woff2',
-    weight: 700,
-    range:
-      'U+0951-0952, U+0964-0965, U+0980-09FE, U+1CD0, U+1CD2, U+1CD5-1CD6, U+1CD8, U+1CE1, U+1CEA, U+1CED, U+1CF2, U+1CF5-1CF7, U+200C-200D, U+20B9, U+25CC, U+A8F1',
-  },
-  {
-    url: './fonts/noto-sans-bengali-latin-700.woff2',
-    weight: 700,
-    range:
-      'U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD',
-  },
-];
-
-async function fetchFontAsDataUrl(url: string): Promise<string> {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`Font fetch failed: ${url}`);
-  const blob = await res.blob();
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(reader.error || new Error('FileReader error'));
-    reader.readAsDataURL(blob);
-  });
-}
-
-function getStandaloneReportStyles(lang: Language): string {
-  return `
-    *, *::before, *::after { box-sizing: border-box; max-width: 100%; }
-    html, body {
-      margin: 0;
-      padding: 0;
-      background: #F1F5F9;
-      color: #0F172A;
-      font-family: "Noto Sans Bengali", system-ui, -apple-system, sans-serif;
-      letter-spacing: 0;
-      text-rendering: optimizeLegibility;
-      -webkit-print-color-adjust: exact;
-      print-color-adjust: exact;
-    }
-    .standalone-toolbar {
-      max-width: 794px;
-      margin: 14px auto 0 auto;
-      padding: 12px 16px;
-      background: #FFFFFF;
-      border: 1px solid #CBD5E1;
-      border-radius: 10px;
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-    }
-    .standalone-print-btn {
-      background: #0F766E;
-      color: #FFFFFF;
-      border: none;
-      border-radius: 8px;
-      padding: 10px 18px;
-      font-family: inherit;
-      font-size: 14px;
-      font-weight: 700;
-      cursor: pointer;
-    }
-    .standalone-sheet {
-      width: 794px;
-      max-width: 100%;
-      margin: 14px auto 28px auto;
-      background: #FFFFFF;
-      padding: 14mm 12mm 16mm 12mm;
-      border: 1px solid #CBD5E1;
-      border-radius: 6px;
-    }
-    .report-document { font-size: 13px; line-height: 1.4; color: #0F172A; }
-    .report-document * { overflow-wrap: anywhere; word-break: break-word; letter-spacing: 0; }
-    .report-doc-header {
-      display: flex; justify-content: space-between; align-items: flex-end; gap: 14px;
-      padding-bottom: 12px; margin-bottom: 14px; border-bottom: 2.5px solid #0F766E;
-      break-inside: avoid; page-break-inside: avoid; break-after: avoid; page-break-after: avoid;
-    }
-    .report-brand-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 4px; }
-    .hisab-logo-badge {
-      display: inline-block; background: #0F766E; color: #FFFFFF; border-radius: 6px;
-      padding: 5px 12px 4px 12px; font-size: 16px; font-weight: 700; line-height: 1.4;
-      white-space: nowrap !important; word-break: keep-all !important; overflow-wrap: normal !important;
-      flex-shrink: 0;
-    }
-    .hisab-logo-text { display: inline-block; white-space: nowrap !important; word-break: keep-all !important; overflow-wrap: normal !important; line-height: 1.4; }
-    .report-main-title { margin: 0; font-size: 20px; font-weight: 700; line-height: 1.4; color: #0F172A; }
-    .report-period-label { font-size: 13px; font-weight: 600; color: #0F766E; }
-    .report-generated-meta { text-align: right; font-size: 11px; color: #475569; flex-shrink: 0; white-space: nowrap; word-break: normal; overflow-wrap: normal; }
-    .report-summary-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 14px; }
-    .report-summary-grid.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-    .report-summary-grid.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .card { background: #F8FAFC; border: 1px solid #CBD5E1; border-radius: 8px; padding: 12px; break-inside: avoid; page-break-inside: avoid; }
-    .card.highlight { background: #ECFDF5; border-color: #6EE7B7; }
-    .report-my-cost-banner {
-      width: 100%; background: #F8FAFC; border: 1px solid #CBD5E1; border-left: 4px solid #D97706;
-      border-radius: 8px; padding: 10px 12px; margin-bottom: 14px; font-size: 12.5px; line-height: 1.5;
-      break-inside: avoid; page-break-inside: avoid;
-    }
-    .report-written-off-chip {
-      display: inline-block; background: #FEF3C7; color: #92400E; border: 1px solid #F59E0B;
-      border-radius: 4px; padding: 1px 6px; font-weight: 700;
-    }
-    .report-inline-summary-line {
-      width: 100%; background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 8px;
-      padding: 9px 12px; margin-bottom: 14px; font-size: 12.5px; font-weight: 600; color: #1E293B;
-      break-inside: avoid; page-break-inside: avoid;
-    }
-    .report-card-label { font-size: 11px; font-weight: 600; color: #475569; margin-bottom: 3px; }
-    .report-card-value { font-size: 15px; font-weight: 700; color: #0F172A; font-variant-numeric: tabular-nums; }
-    .report-card-sub { font-size: 10.5px; color: #475569; margin-top: 2px; }
-    .report-section-heading {
-      display: flex; justify-content: space-between; align-items: baseline; gap: 8px;
-      margin: 16px 0 8px 0; padding-bottom: 4px; border-bottom: 1.5px solid #CBD5E1;
-      font-size: 18px; font-weight: 700; line-height: 1.4; color: #0F172A;
-      break-after: avoid; page-break-after: avoid; break-inside: avoid; page-break-inside: avoid;
-    }
-    .report-section-sub { font-size: 12px; font-weight: 600; color: #0F766E; }
-    .chart { background: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 8px; padding: 12px; margin-bottom: 14px; break-inside: avoid; page-break-inside: avoid; }
-    .report-chart-title { font-size: 14px; font-weight: 700; color: #0F172A; margin-bottom: 8px; }
-    .report-pie-wrap { display: flex; align-items: center; gap: 16px; }
-    .report-legend-grid { flex: 1; display: grid; grid-template-columns: 1fr; gap: 4px; }
-    .report-legend-grid.two-col { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 14px; }
-    .report-legend-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; padding-bottom: 3px; border-bottom: 1px dashed #E2E8F0; }
-    .report-legend-left { display: flex; align-items: center; gap: 6px; min-width: 0; }
-    .report-legend-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
-    table { width: 100%; border-collapse: collapse; margin-bottom: 16px; font-size: 12px; line-height: 1.4; }
-    thead { display: table-header-group; }
-    tr { break-inside: avoid; page-break-inside: avoid; }
-    th { background: #F1F5F9; color: #1E293B; font-weight: 700; font-size: 12px; padding: 6px 8px; text-align: left; border-top: 1px solid #94A3B8; border-bottom: 1.5px solid #64748B; }
-    td { font-size: 12px; padding: 6px 8px; color: #0F172A; border-bottom: 1px solid #E2E8F0; vertical-align: top; font-variant-numeric: tabular-nums; }
-    tbody tr:nth-child(even) td { background: #F8FAFC; }
-    tr.totals td { background: #ECFDF5 !important; font-weight: 700; border-top: 1.5px solid #0F766E; border-bottom: 1.5px solid #0F766E; }
-    tr.shop-group-row td { background: #EEF2F6 !important; font-weight: 700; border-top: 1px solid #CBD5E1; border-bottom: 1px solid #CBD5E1; }
-    .num { text-align: right; white-space: nowrap; word-break: normal; overflow-wrap: normal; font-variant-numeric: tabular-nums; }
-    .report-grand-banner {
-      margin-top: 8px; margin-bottom: 14px; padding: 10px 14px; border-radius: 8px;
-      background: #0F766E; color: #FFFFFF; display: flex; justify-content: space-between;
-      align-items: center; font-size: 14px; font-weight: 700; break-inside: avoid; page-break-inside: avoid;
-    }
-    .report-budget-track { position: relative; width: 100%; height: 10px; border-radius: 999px; background: #E2E8F0; overflow: hidden; margin-top: 8px; }
-    .report-budget-fill { height: 100%; }
-    .report-budget-marker { position: absolute; top: 0; bottom: 0; width: 3px; background: #0F172A; }
-    .report-trip-meta { border: 1px solid #CBD5E1; border-radius: 8px; background: #F8FAFC; padding: 12px; margin-top: 16px; margin-bottom: 8px; break-after: avoid; page-break-after: avoid; }
-    .report-trip-meta-top, .report-trip-summary-line, .report-trip-debt-box { break-inside: avoid; page-break-inside: avoid; }
-    .report-action-list { margin: 6px 0 0 0; padding: 6px 8px; background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 6px; list-style: none; font-size: 11.5px; color: #1E293B; }
-    .report-action-list li { padding: 2px 0; break-inside: avoid; page-break-inside: avoid; }
-    .report-doc-footer { margin-top: 16px; padding-top: 8px; border-top: 1px solid #CBD5E1; display: flex; justify-content: space-between; font-size: 11px; color: #475569; break-inside: avoid; page-break-inside: avoid; }
-    ${buildLocalizedAtPageCss(lang)}
-    @media print {
-      html, body { background: #FFFFFF !important; height: auto !important; width: 100% !important; overflow: visible !important; position: static !important; margin: 0 !important; padding: 0 !important; }
-      .no-print { display: none !important; }
-      .standalone-sheet { width: 100% !important; max-width: 100% !important; margin: 0 !important; padding: 0 !important; border: none !important; border-radius: 0 !important; }
-    }
-  `;
-}
-
-export async function downloadStandaloneReportHtml(
-  report: BuiltHtmlReport
-): Promise<'downloaded' | 'shared' | 'copied' | 'failed'> {
-  const settled = await Promise.allSettled(
-    EMBED_FONT_SPECS.map(async (spec) => ({
-      ...spec,
-      dataUrl: await fetchFontAsDataUrl(spec.url),
-    }))
-  );
-
-  const fontFacesCss = settled
-    .filter(
-      (r): r is PromiseFulfilledResult<(typeof EMBED_FONT_SPECS)[number] & { dataUrl: string }> =>
-        r.status === 'fulfilled' && Boolean(r.value.dataUrl)
-    )
-    .map(
-      ({ value }) => `
-    @font-face {
-      font-family: "Noto Sans Bengali";
-      font-style: normal;
-      font-weight: ${value.weight};
-      font-display: block;
-      src: url("${value.dataUrl}") format("woff2");
-      unicode-range: ${value.range};
-    }`
-    )
-    .join('\n');
-
-  const isEn = report.lang === 'en';
-  const htmlDoc = `<!doctype html>
-<html lang="${isEn ? 'en' : 'bn'}">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${escapeHtml(report.documentTitle)}</title>
-  <style>
-    ${fontFacesCss}
-    ${getStandaloneReportStyles(report.lang)}
-  </style>
-</head>
-<body>
-  <div class="standalone-toolbar no-print">
-    <div style="font-size:13px;color:#334155;font-weight:600;">
-      ${escapeHtml(
-        isEn
-          ? 'In the print dialog choose Margins: Default, turn off Headers and footers, and Save as PDF.'
-          : 'প্রিন্ট স্ক্রিনে Save as PDF / PDF হিসেবে সেভ করুন বেছে নিন। Margins: Default, Headers and footers: বন্ধ।'
-      )}
-    </div>
-    <button type="button" class="standalone-print-btn" onclick="window.print()">
-      ${escapeHtml(isEn ? 'Print / Save as PDF' : 'PDF সেভ করুন')}
-    </button>
-  </div>
-  <div class="standalone-sheet">
-    ${report.bodyHtml}
-  </div>
-</body>
-</html>`;
-
-  const blob = new Blob([htmlDoc], { type: 'text/html;charset=utf-8' });
-  return downloadFile(blob, `${report.filenameBase}.html`, report.csvFallback);
 }

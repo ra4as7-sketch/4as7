@@ -25,6 +25,11 @@ import {
   normalizeCategoryId,
   normalizeIncomeSource,
 } from '../utils/categories';
+import {
+  normalizeReportPageUrl,
+  REPORT_PAGE_URL,
+} from '../config/reportViewer';
+import { repairDuplicateData } from '../utils/dataRepair';
 
 const STORAGE_KEY = 'hisab_app_data_v1';
 const THEME_KEY = 'hisab_theme';
@@ -55,6 +60,7 @@ export function createDefaultReminderSettings(): ReminderSettings {
     dailyEnabled: false,
     dailyTime: '21:00',
     lowBalanceEnabled: true,
+    storeCreditWeeklyEnabled: true,
   };
 }
 
@@ -81,6 +87,7 @@ export function createEmptyData(): HisabData {
     lowBalanceTotal: 0,
     lowBalanceByAccount: {},
     reminders: createDefaultReminderSettings(),
+    reportPageUrl: REPORT_PAGE_URL,
   };
 
   return {
@@ -129,6 +136,7 @@ export function createEmptyData(): HisabData {
       renamedNodes: {},
       hiddenNodeIds: [],
     },
+    trash: [],
     settings,
   };
 }
@@ -556,10 +564,21 @@ export function applyMonthRollover(data: HisabData): HisabData {
     const prevRecord = updated.months[cursor] || createEmptyMonthRecord();
 
     if (!updated.months[nextM]) {
-      updated.months[nextM] = {
-        budget: prevRecord.budget,
-        categoryBudgets: { ...prevRecord.categoryBudgets },
-      };
+      if (updated.settings.budgetCarryForward) {
+        const prevExpenses = (updated.expenses || [])
+          .filter((e) => e.date.startsWith(cursor) && !e.isBazarWriteoff)
+          .reduce((s, e) => s + e.amount, 0);
+        const leftover = Math.max(0, (prevRecord.budget || 0) - prevExpenses);
+        updated.months[nextM] = {
+          budget: (prevRecord.budget || 0) + leftover,
+          categoryBudgets: { ...prevRecord.categoryBudgets },
+        };
+      } else {
+        updated.months[nextM] = {
+          budget: 0,
+          categoryBudgets: {},
+        };
+      }
     }
 
     const existingForNext = updated.upcoming.filter((u) => u.monthKey === nextM);
@@ -736,6 +755,10 @@ function normalizeLoadedData(raw: Partial<HisabData>): HisabData {
       typeof rawRem?.lowBalanceEnabled === 'boolean'
         ? rawRem.lowBalanceEnabled
         : defaultReminders.lowBalanceEnabled,
+    storeCreditWeeklyEnabled:
+      typeof rawRem?.storeCreditWeeklyEnabled === 'boolean'
+        ? rawRem.storeCreditWeeklyEnabled
+        : defaultReminders.storeCreditWeeklyEnabled,
   };
 
   const lowBalanceByAccount: Partial<Record<CashAccountId, number>> = {};
@@ -863,6 +886,15 @@ function normalizeLoadedData(raw: Partial<HisabData>): HisabData {
     bazarItemMeta:
       raw.bazarItemMeta && typeof raw.bazarItemMeta === 'object' ? raw.bazarItemMeta : {},
     bazarCustomNodes,
+    trash: Array.isArray(raw.trash)
+      ? raw.trash.filter(
+          (entry) =>
+            entry &&
+            typeof entry.id === 'string' &&
+            typeof entry.expiresAt === 'number' &&
+            entry.expiresAt > Date.now()
+        )
+      : [],
     settings: {
       theme:
         raw.settings?.theme === 'dark'
@@ -894,10 +926,17 @@ function normalizeLoadedData(raw: Partial<HisabData>): HisabData {
           : 0,
       lowBalanceByAccount,
       reminders,
+      reportPageUrl: normalizeReportPageUrl(raw.settings?.reportPageUrl),
+      lastBackupDate:
+        typeof raw.settings?.lastBackupDate === 'string' &&
+        /^\d{4}-\d{2}-\d{2}$/.test(raw.settings.lastBackupDate)
+          ? raw.settings.lastBackupDate
+          : undefined,
     },
   };
 
-  return applyMonthRollover(normalized);
+  const repaired = repairDuplicateData(normalized).data;
+  return applyMonthRollover(repaired);
 }
 
 function openIDB(): Promise<IDBDatabase | null> {

@@ -1,6 +1,6 @@
 /* ============================================================================
    STANDALONE REPORT VIEWER PAGE (report.html)
-   Fixed 794x1123 A4 page frames for sharp PNG/JPEG export + @media print PDF
+   Fixed 794x1123 A4 page frames for high-resolution PNG/JPEG image export
    ============================================================================ */
 
 *,
@@ -23,8 +23,6 @@ body {
   letter-spacing: 0;
   text-rendering: optimizeLegibility;
   -webkit-text-size-adjust: 100%;
-  -webkit-print-color-adjust: exact;
-  print-color-adjust: exact;
 }
 
 .report-topbar {
@@ -84,6 +82,60 @@ body {
   font-weight: 500;
   color: #475569;
   line-height: 1.4;
+}
+
+.report-topbar-right-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.report-close-back-btn {
+  background: #ffffff;
+  color: #0f172a;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  min-height: 40px;
+  padding: 7px 12px;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.3;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.report-close-back-btn:hover {
+  background: #f8fafc;
+  border-color: #94a3b8;
+}
+
+.report-return-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  font-size: 12px;
+}
+
+.report-return-link {
+  color: #0f766e;
+  background: #f0fdfa;
+  border: 1px solid #99f6e4;
+  border-radius: 8px;
+  padding: 4px 9px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.report-return-link:hover {
+  background: #ccfbf1;
+}
+
+.report-return-note {
+  color: #64748b;
+  font-size: 11.5px;
 }
 
 .report-controls-grid {
@@ -432,6 +484,42 @@ body {
   color: #0f766e;
 }
 
+.report-ready-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #d1fae5;
+  color: #065f46;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.generated-gallery-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+}
+
+@media (max-width: 640px) {
+  .generated-gallery-scroll {
+    display: flex;
+    flex-direction: row;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    -webkit-overflow-scrolling: touch;
+    gap: 12px;
+    padding-bottom: 6px;
+  }
+
+  .generated-gallery-scroll .generated-image-card {
+    flex: 0 0 92%;
+    scroll-snap-align: center;
+  }
+}
+
 .generated-image-card {
   background: #ffffff;
   border: 1px solid #cbd5e1;
@@ -498,9 +586,6 @@ body {
   line-height: 1.5;
 }
 
-.print-only-document {
-  display: none;
-}
 
 /* ============================================================================
    SHARED REPORT DOCUMENT STYLES (Fixed A4 geometry inside 704px content box)
@@ -944,43 +1029,5 @@ body {
   gap: 10px;
   font-size: 11px;
   color: #475569;
-  break-inside: avoid;
-  page-break-inside: avoid;
 }
 
-@media print {
-  html,
-  body {
-    background: #ffffff !important;
-    color: #000000 !important;
-    height: auto !important;
-    min-height: 0 !important;
-    width: 100% !important;
-    max-width: none !important;
-    overflow: visible !important;
-    position: static !important;
-    margin: 0 !important;
-    padding: 0 !important;
-    -webkit-print-color-adjust: exact !important;
-    print-color-adjust: exact !important;
-  }
-
-  .no-print {
-    display: none !important;
-  }
-
-  .print-only-document {
-    display: block !important;
-    width: 100% !important;
-    max-width: 100% !important;
-    margin: 0 !important;
-    padding: 0 !important;
-  }
-
-  .report-document {
-    width: 100% !important;
-    max-width: 100% !important;
-    margin: 0 !important;
-    padding: 0 !important;
-  }
-}

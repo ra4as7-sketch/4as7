@@ -46,8 +46,8 @@ const MORE_MENU_ITEMS: {
     id: 'reports',
     labelBn: 'রিপোর্ট',
     labelEn: 'Reports & Export',
-    descBn: 'মাসিক চার্ট, ক্যালেন্ডার ও CSV/JSON এক্সপোর্ট',
-    descEn: 'Charts, calendar view & data export',
+    descBn: 'মাসিক চার্ট, ক্যালেন্ডার ও রিপোর্ট ছবি',
+    descEn: 'Charts, calendar view & report images',
     Icon: BarChart3,
   },
   {
@@ -88,24 +88,24 @@ export const MoreMenuSheet: React.FC<MoreMenuSheetProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#131A22] border-t sm:border border-slate-200 dark:border-slate-800 p-4 sm:p-5 shadow-2xl">
+      <div className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-4 sm:p-5 shadow-2xl animate-wallet-in">
         <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-3 sm:hidden" />
 
         <div className="flex items-center justify-between mb-3">
-          <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
+          <h2 className="text-base font-extrabold text-[#1F2430] dark:text-[#F1EEF5]">
             {isEn ? 'More' : 'আরও'}
           </h2>
           <button
             type="button"
             onClick={onClose}
             aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
-            className="min-h-[40px] min-w-[40px] -mr-1.5 flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="min-h-[40px] min-w-[40px] -mr-1.5 flex items-center justify-center rounded-xl text-[#7A8190] hover:bg-slate-100 dark:hover:bg-slate-800"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="space-y-2">
+        <div className="space-y-2.5">
           {MORE_MENU_ITEMS.map(({ id, labelBn, labelEn, descBn, descEn, Icon }) => {
             const active = activeTab === id;
             return (
@@ -113,18 +113,18 @@ export const MoreMenuSheet: React.FC<MoreMenuSheetProps> = ({
                 key={id}
                 type="button"
                 onClick={() => onSelectPage(id)}
-                className={`w-full min-h-[56px] px-3.5 py-2.5 rounded-2xl border flex items-center justify-between gap-3 text-left transition-colors ${
+                className={`w-full min-h-[58px] px-3.5 py-2.5 rounded-[18px] border flex items-center justify-between gap-3 text-left transition-all ${
                   active
-                    ? 'bg-teal-700/10 dark:bg-teal-500/15 border-teal-700/40 dark:border-teal-500/40'
-                    : 'bg-slate-50 dark:bg-[#0B0F14] border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800/70'
+                    ? 'bg-[#FDE7F1] dark:bg-[#E2136E]/18 border-[#E2136E]/40'
+                    : 'bg-[#F6F6F8] dark:bg-[#121018] border-[#ECECF1] dark:border-[#2A2536] hover:bg-pink-50/40 dark:hover:bg-slate-800/70'
                 }`}
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <div
-                    className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                    className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${
                       active
-                        ? 'bg-teal-700 text-white'
-                        : 'bg-white dark:bg-[#131A22] text-teal-700 dark:text-teal-400 border border-slate-200 dark:border-slate-800'
+                        ? 'bg-gradient-to-tr from-[#E2136E] to-[#FF4D94] text-white shadow-xs'
+                        : 'bg-[#FDE7F1] dark:bg-[#E2136E]/18 text-[#E2136E] dark:text-[#FF4D94]'
                     }`}
                   >
                     <Icon className="w-5 h-5" />
@@ -133,20 +133,20 @@ export const MoreMenuSheet: React.FC<MoreMenuSheetProps> = ({
                     <p
                       className={`text-sm font-bold truncate ${
                         active
-                          ? 'text-teal-800 dark:text-teal-300'
-                          : 'text-slate-900 dark:text-slate-100'
+                          ? 'text-[#E2136E] dark:text-[#FF4D94]'
+                          : 'text-[#1F2430] dark:text-[#F1EEF5]'
                       }`}
                     >
                       {isEn ? labelEn : labelBn}
                     </p>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                    <p className="text-xs text-[#7A8190] dark:text-[#9CA3AF] truncate">
                       {isEn ? descEn : descBn}
                     </p>
                   </div>
                 </div>
                 <ChevronRight
                   className={`w-4 h-4 shrink-0 ${
-                    active ? 'text-teal-700 dark:text-teal-400' : 'text-slate-400'
+                    active ? 'text-[#E2136E] dark:text-[#FF4D94]' : 'text-[#7A8190]'
                   }`}
                 />
               </button>

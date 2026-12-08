@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Copy,
   FileText,
+  Image as ImageIcon,
   Pencil,
   Plus,
   Trash2,
@@ -34,9 +35,26 @@ import {
   normalizeCategoryId,
   parseNumericInput,
 } from '../utils/bengali';
+import { isInDialogCloseCooldown, useDialogBackAndCooldown } from '../utils/dialogBackStack';
 import { AccountSelector } from './AccountSelector';
 import { CategoryIcon } from './CategoryIcon';
 import { CategoryPicker } from './CategoryPicker';
+
+type EstimatedDialogState =
+  | { kind: 'none' }
+  | { kind: 'form'; editingItemId: string | null }
+  | { kind: 'tick'; itemId: string }
+  | { kind: 'confirm_action'; actionKind: 'untick' | 'delete_paid'; itemId: string }
+  | {
+      kind: 'paid_edit_confirm';
+      editId: string;
+      itemPayload: Omit<EstimatedExpenseItem, 'id' | 'createdAt' | 'completed'>;
+      paidUpdates: {
+        actualAmount: number;
+        paidDate: string;
+        paidAccount: CashAccountId;
+      };
+    };
 
 interface EstimatedUpcomingSectionProps {
   data: HisabData;
@@ -56,7 +74,7 @@ interface EstimatedUpcomingSectionProps {
       actualAmount?: number;
       date?: string;
     }
-  ) => void;
+  ) => boolean | void;
   onDeleteEstimated: (id: string) => void;
   onMoveEstimatedToNextMonth: (ids: string[], targetMonthKey: string) => void;
   onCopyEstimatedFromMonth: (sourceMonthKey: string, targetMonthKey: string) => void;
@@ -65,7 +83,8 @@ interface EstimatedUpcomingSectionProps {
     nameEn: string;
     groupId: CategoryGroupId;
   }) => string;
-  onOpenPdfReport?: (monthKey: string) => void;
+  onOpenReportImage?: (monthKey: string) => void;
+  onOpenReportPdf?: (monthKey: string) => void;
 }
 
 export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> = ({
@@ -76,7 +95,8 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
   onMoveEstimatedToNextMonth,
   onCopyEstimatedFromMonth,
   onCreateCustomCategory,
-  onOpenPdfReport,
+  onOpenReportImage,
+  onOpenReportPdf,
 }) => {
   const lang = data.settings.language;
   const isEn = lang === 'en';
@@ -91,9 +111,11 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
 
   const balances = useMemo(() => computeAccountBalances(data), [data]);
 
-  // Add / Edit modal state
-  const [showFormModal, setShowFormModal] = useState(false);
-  const [editingItem, setEditingItem] = useState<EstimatedExpenseItem | null>(null);
+  const [activeDialog, setActiveDialog] = useState<EstimatedDialogState>({ kind: 'none' });
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const isSubmittingRef = useRef(false);
+
+  // Add / Edit modal form state
   const [name, setName] = useState('');
   const [category, setCategory] = useState<ExpenseCategory>('food_meal');
   const [estimatedAmountStr, setEstimatedAmountStr] = useState('');
@@ -106,19 +128,7 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
   );
   const [formError, setFormError] = useState('');
 
-  // Confirm edit of already-spent item
-  const [pendingPaidEditConfirm, setPendingPaidEditConfirm] = useState<{
-    editId: string;
-    itemPayload: Omit<EstimatedExpenseItem, 'id' | 'createdAt' | 'completed'>;
-    paidUpdates: {
-      actualAmount: number;
-      paidDate: string;
-      paidAccount: CashAccountId;
-    };
-  } | null>(null);
-
-  // Tick-to-spend modal state ("আসল খরচ কত হলো?")
-  const [tickingItem, setTickingItem] = useState<EstimatedExpenseItem | null>(null);
+  // Tick-to-spend modal form state
   const [tickActualStr, setTickActualStr] = useState('');
   const [tickAccount, setTickAccount] = useState<CashAccountId>(
     data.settings.lastUsedAccount || 'cash'
@@ -126,11 +136,49 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
   const [tickDate, setTickDate] = useState(today);
   const [tickError, setTickError] = useState('');
 
-  // Undo / Delete completed item confirmation modal
-  const [confirmAction, setConfirmAction] = useState<{
-    kind: 'untick' | 'delete_paid';
-    item: EstimatedExpenseItem;
-  } | null>(null);
+  const resetDialogForms = () => {
+    setTickActualStr('');
+    setTickDate(today);
+    setTickAccount(data.settings.lastUsedAccount || 'cash');
+    setTickError('');
+    setFormError('');
+    setIsSubmitting(false);
+    isSubmittingRef.current = false;
+  };
+
+  const closeDialog = () => {
+    if (isSubmittingRef.current) return;
+    resetDialogForms();
+    setActiveDialog({ kind: 'none' });
+  };
+
+  useDialogBackAndCooldown(activeDialog.kind !== 'none', closeDialog, !isSubmittingRef.current);
+
+  const editingItem = useMemo(
+    () =>
+      activeDialog.kind === 'form' && activeDialog.editingItemId
+        ? (data.estimatedExpenses || []).find((e) => e.id === activeDialog.editingItemId) || null
+        : null,
+    [activeDialog, data.estimatedExpenses]
+  );
+
+  const tickingItem = useMemo(
+    () =>
+      activeDialog.kind === 'tick'
+        ? (data.estimatedExpenses || []).find((e) => e.id === activeDialog.itemId) || null
+        : null,
+    [activeDialog, data.estimatedExpenses]
+  );
+
+  const confirmAction = useMemo(() => {
+    if (activeDialog.kind !== 'confirm_action') return null;
+    const item = (data.estimatedExpenses || []).find((e) => e.id === activeDialog.itemId);
+    if (!item) return null;
+    return { kind: activeDialog.actionKind, item };
+  }, [activeDialog, data.estimatedExpenses]);
+
+  const pendingPaidEditConfirm =
+    activeDialog.kind === 'paid_edit_confirm' ? activeDialog : null;
 
   const monthItems = useMemo(
     () =>
@@ -233,18 +281,18 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
   }, [monthItems]);
 
   const openAddModal = () => {
-    setEditingItem(null);
+    if (isInDialogCloseCooldown()) return;
     setName('');
     setCategory('food_meal');
     setEstimatedAmountStr('');
     setNote('');
     setItemMonth(selectedMonth);
     setFormError('');
-    setShowFormModal(true);
+    setActiveDialog({ kind: 'form', editingItemId: null });
   };
 
   const openEditModal = (item: EstimatedExpenseItem) => {
-    setEditingItem(item);
+    if (isInDialogCloseCooldown()) return;
     setName(item.name);
     setCategory(normalizeCategoryId(item.category));
     setEstimatedAmountStr(String(item.estimatedAmount));
@@ -256,7 +304,7 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
       item.paidAccount || data.settings.lastUsedAccount || 'cash'
     );
     setFormError('');
-    setShowFormModal(true);
+    setActiveDialog({ kind: 'form', editingItemId: item.id });
   };
 
   const handleSubmitForm = (e: React.FormEvent) => {
@@ -301,8 +349,8 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
         setFormError(isEn ? 'Select the expense date' : 'খরচের তারিখ দিন');
         return;
       }
-      setShowFormModal(false);
-      setPendingPaidEditConfirm({
+      setActiveDialog({
+        kind: 'paid_edit_confirm',
         editId: editingItem.id,
         itemPayload: payload,
         paidUpdates: {
@@ -318,25 +366,26 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
     if (!editingItem && itemMonth !== selectedMonth) {
       setSelectedMonth(itemMonth);
     }
-    setShowFormModal(false);
-    setEditingItem(null);
+    closeDialog();
   };
 
   const handleTickItem = (item: EstimatedExpenseItem) => {
+    if (isInDialogCloseCooldown()) return;
     if (item.completed) {
-      setConfirmAction({ kind: 'untick', item });
+      setActiveDialog({ kind: 'confirm_action', actionKind: 'untick', itemId: item.id });
     } else {
       setTickAccount(data.settings.lastUsedAccount || 'cash');
       setTickActualStr(String(item.estimatedAmount));
       setTickDate(today);
       setTickError('');
-      setTickingItem(item);
+      setActiveDialog({ kind: 'tick', itemId: item.id });
     }
   };
 
   const handleRequestDelete = (item: EstimatedExpenseItem) => {
+    if (isInDialogCloseCooldown()) return;
     if (item.completed) {
-      setConfirmAction({ kind: 'delete_paid', item });
+      setActiveDialog({ kind: 'confirm_action', actionKind: 'delete_paid', itemId: item.id });
     } else {
       onDeleteEstimated(item.id);
     }
@@ -351,7 +400,7 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
 
   const confirmTickEstimated = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!tickingItem) return;
+    if (!tickingItem || isSubmittingRef.current) return;
     if (!Number.isFinite(parsedTickActual) || parsedTickActual <= 0) {
       setTickError(
         isEn ? 'Enter a valid positive amount' : 'সঠিক ধনাত্মক টাকার পরিমাণ লিখুন'
@@ -362,19 +411,35 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
       setTickError(isEn ? 'Select the date' : 'তারিখ দিন');
       return;
     }
-    onToggleEstimatedComplete(tickingItem.id, {
+
+    isSubmittingRef.current = true;
+    setIsSubmitting(true);
+    setTickError('');
+
+    const ok = onToggleEstimatedComplete(tickingItem.id, {
       account: tickAccount,
       actualAmount: Math.round(parsedTickActual * 100) / 100,
       date: tickDate,
     });
-    setTickingItem(null);
+
+    if (ok === false) {
+      isSubmittingRef.current = false;
+      setIsSubmitting(false);
+      setTickError(isEn ? 'Failed to save expense. Please try again.' : 'সংরক্ষণ করা যায়নি, আবার চেষ্টা করুন।');
+      return;
+    }
+
+    isSubmittingRef.current = false;
+    setIsSubmitting(false);
+    resetDialogForms();
+    setActiveDialog({ kind: 'none' });
   };
 
   const renderDiffBadge = (diff: number, hasDone: boolean) => {
     if (!hasDone) return null;
     if (diff > 0) {
       return (
-        <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold tabular-nums whitespace-nowrap">
+        <span className="inline-flex items-center px-2 py-0.5 rounded-lg bg-[#1FA971]/12 text-[#1FA971] dark:text-[#34D399] text-[11px] font-bold tabular-nums whitespace-nowrap">
           {isEn
             ? `Saved ${formatTaka(diff, { lang })}`
             : `৳${formatDigits(diff, lang)} সাশ্রয়`}
@@ -383,7 +448,7 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
     }
     if (diff < 0) {
       return (
-        <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-red-500/12 text-red-700 dark:text-red-300 text-[11px] font-bold tabular-nums whitespace-nowrap">
+        <span className="inline-flex items-center px-2 py-0.5 rounded-lg bg-[#E8590C]/12 text-[#E8590C] dark:text-[#FB923C] text-[11px] font-bold tabular-nums whitespace-nowrap">
           {isEn
             ? `Over ${formatTaka(Math.abs(diff), { lang })}`
             : `৳${formatDigits(Math.abs(diff), lang)} বেশি`}
@@ -391,7 +456,7 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
       );
     }
     return (
-      <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[11px] font-semibold whitespace-nowrap">
+      <span className="inline-flex items-center px-2 py-0.5 rounded-lg bg-[#ECECF1] dark:bg-[#2A2536] text-[#7A8190] dark:text-slate-300 text-[11px] font-semibold whitespace-nowrap">
         {isEn ? 'Exact' : 'সমান'}
       </span>
     );
@@ -400,17 +465,17 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
   return (
     <div className="space-y-4">
       {/* Month Selector & Summary Card */}
-      <section className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-3">
+      <section className="wallet-card p-4 sm:p-5 space-y-3">
         {/* Top Row: Quick month pills ("চলতি মাস" | "আগামী মাস") + arrows */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#ECECF1] dark:border-[#2A2536]">
           <div className="flex flex-wrap items-center gap-1.5 min-w-0">
             <button
               type="button"
               onClick={() => setSelectedMonth(currentMonth)}
-              className={`min-h-[36px] px-3 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
+              className={`min-h-[36px] px-3 rounded-[12px] text-xs font-bold transition-colors whitespace-nowrap ${
                 selectedMonth === currentMonth
-                  ? 'bg-teal-700 text-white'
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                  ? 'bg-[#E2136E] dark:bg-[#FF4D94] text-white'
+                  : 'bg-[#F6F6F8] dark:bg-[#121018] text-[#1F2430] dark:text-slate-300 border border-[#ECECF1] dark:border-[#2A2536]'
               }`}
             >
               {isEn ? 'This Month' : 'চলতি মাস'}
@@ -418,51 +483,62 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
             <button
               type="button"
               onClick={() => setSelectedMonth(nextMonth)}
-              className={`min-h-[36px] px-3 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
+              className={`min-h-[36px] px-3 rounded-[12px] text-xs font-bold transition-colors whitespace-nowrap ${
                 selectedMonth === nextMonth
-                  ? 'bg-teal-700 text-white'
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                  ? 'bg-[#E2136E] dark:bg-[#FF4D94] text-white'
+                  : 'bg-[#F6F6F8] dark:bg-[#121018] text-[#1F2430] dark:text-slate-300 border border-[#ECECF1] dark:border-[#2A2536]'
               }`}
             >
               {isEn ? 'Next Month' : 'আগামী মাস'}
             </button>
 
-            <div className="flex items-center gap-0.5 bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 rounded-xl p-0.5">
+            <div className="flex items-center gap-0.5 bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] rounded-[12px] p-0.5">
               <button
                 type="button"
                 onClick={() => setSelectedMonth(getPrevMonthKey(selectedMonth))}
                 aria-label={isEn ? 'Previous month' : 'আগের মাস'}
-                className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800"
+                className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-[#7A8190] dark:text-slate-300 hover:bg-[#FDE7F1]/70 hover:text-[#E2136E] dark:hover:bg-[#FF4D94]/15 dark:hover:text-[#FF4D94]"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
-              <span className="px-2 text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+              <span className="px-2 text-xs sm:text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5] whitespace-nowrap">
                 {formatBengaliMonthYear(selectedMonth, lang)}
               </span>
               <button
                 type="button"
                 onClick={() => setSelectedMonth(getNextMonthKey(selectedMonth))}
                 aria-label={isEn ? 'Next month' : 'পরের মাস'}
-                className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800"
+                className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-[#7A8190] dark:text-slate-300 hover:bg-[#FDE7F1]/70 hover:text-[#E2136E] dark:hover:bg-[#FF4D94]/15 dark:hover:text-[#FF4D94]"
               >
                 <ChevronRight className="w-4 h-4" />
               </button>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => onOpenPdfReport?.(selectedMonth)}
-              className="min-h-[42px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F14] text-xs sm:text-sm font-semibold text-teal-700 dark:text-teal-400 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              onClick={() => onOpenReportImage?.(selectedMonth)}
+              className="min-h-[42px] px-3.5 rounded-[14px] border border-[#E2136E]/20 bg-[#FDE7F1] dark:bg-[#FF4D94]/15 text-xs sm:text-sm font-bold text-[#E2136E] dark:text-[#FF4D94] hover:opacity-90 flex items-center gap-1.5 whitespace-nowrap shrink-0"
             >
-              <FileText className="w-4 h-4" />
-              <span>{isEn ? 'PDF Report' : 'PDF রিপোর্ট'}</span>
+              <ImageIcon className="w-4 h-4" />
+              <span>{isEn ? 'Create report image' : 'রিপোর্ট ছবি করুন'}</span>
             </button>
+            {onOpenReportPdf && (
+              <button
+                type="button"
+                onClick={() => onOpenReportPdf(selectedMonth)}
+                aria-label={isEn ? 'Create PDF' : 'PDF তৈরি করুন'}
+                className="min-h-[42px] px-3 rounded-[14px] border border-[#ECECF1] dark:border-[#2A2536] bg-white dark:bg-[#1C1923] text-xs sm:text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5] hover:bg-[#FDE7F1]/50 dark:hover:bg-[#2A2536] flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <FileText className="w-4 h-4 text-[#E2136E] dark:text-[#FF4D94]" />
+                <span>PDF</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={openAddModal}
-              className="min-h-[42px] px-3.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-xs sm:text-sm font-semibold text-white flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              className="min-h-[42px] px-3.5 rounded-[14px] bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-xs sm:text-sm font-bold text-white shadow-[0_4px_14px_rgba(226,19,110,0.28)] active:scale-[0.99] flex items-center gap-1.5 whitespace-nowrap shrink-0"
             >
               <Plus className="w-4 h-4" />
               <span>{isEn ? 'Add Estimated' : 'নতুন সম্ভাব্য খরচ'}</span>
@@ -471,7 +547,7 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
         </div>
 
         {isFutureMonth && (
-          <div className="rounded-xl bg-sky-500/10 border border-sky-500/25 px-3 py-2 text-xs text-sky-900 dark:text-sky-200">
+          <div className="rounded-[14px] bg-[#7C5CFC]/10 border border-[#7C5CFC]/25 px-3 py-2 text-xs text-[#7C5CFC] dark:text-[#A78BFA] font-medium">
             {isEn
               ? 'Next/future month planning — items here do not affect any balance until ticked.'
               : 'আগামী মাসের পরিকল্পনা — টিক না দেওয়া পর্যন্ত কোনো ব্যালেন্স থেকে টাকা কাটা হবে না।'}
@@ -480,24 +556,24 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
 
         {/* Summary Numbers */}
         <div className="grid grid-cols-3 gap-2.5 text-xs tabular-nums">
-          <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-100 dark:border-slate-800">
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+          <div className="p-2.5 rounded-[14px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536]">
+            <p className="text-[11px] text-[#7A8190] dark:text-slate-400">
               {isEn ? 'Estimated Total' : 'সম্ভাব্য মোট'}
             </p>
-            <p className="mt-0.5 text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 break-words">
+            <p className="mt-0.5 text-sm sm:text-base font-bold text-[#1F2430] dark:text-[#F1EEF5] break-words">
               {formatTaka(summary.estimatedTotal, { lang })}
             </p>
           </div>
-          <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-100 dark:border-slate-800">
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+          <div className="p-2.5 rounded-[14px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536]">
+            <p className="text-[11px] text-[#7A8190] dark:text-slate-400">
               {isEn ? 'Actual So Far' : 'এখন পর্যন্ত আসল'}
             </p>
-            <p className="mt-0.5 text-sm sm:text-base font-bold text-teal-700 dark:text-teal-400 break-words">
+            <p className="mt-0.5 text-sm sm:text-base font-bold text-[#E2136E] dark:text-[#FF4D94] break-words">
               {formatTaka(summary.actualTotal, { lang })}
             </p>
           </div>
-          <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-100 dark:border-slate-800">
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+          <div className="p-2.5 rounded-[14px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536]">
+            <p className="text-[11px] text-[#7A8190] dark:text-slate-400">
               {summary.doneCount === 0
                 ? isEn
                   ? 'Completed'
@@ -513,10 +589,10 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
             <p
               className={`mt-0.5 text-sm sm:text-base font-bold break-words ${
                 summary.doneCount === 0
-                  ? 'text-slate-700 dark:text-slate-300'
+                  ? 'text-[#1F2430] dark:text-slate-300'
                   : summary.diff >= 0
-                    ? 'text-emerald-600 dark:text-emerald-400'
-                    : 'text-red-600 dark:text-red-400'
+                    ? 'text-[#1FA971] dark:text-[#34D399]'
+                    : 'text-[#E8590C] dark:text-[#FB923C]'
               }`}
             >
               {summary.doneCount === 0
@@ -530,7 +606,7 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
 
         {/* Completion count + Copy from Last Month */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
-          <span className="font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
+          <span className="font-semibold text-[#7A8190] dark:text-slate-300 tabular-nums">
             {summary.totalCount > 0
               ? isEn
                 ? `${summary.doneCount} of ${summary.totalCount} done`
@@ -544,7 +620,7 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
             <button
               type="button"
               onClick={() => onCopyEstimatedFromMonth(prevMonthOfSelected, selectedMonth)}
-              className="min-h-[36px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F14] text-xs font-semibold text-teal-700 dark:text-teal-400 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1.5 whitespace-nowrap"
+              className="min-h-[36px] px-3 rounded-[12px] border border-[#E2136E]/25 bg-[#FDE7F1]/70 dark:bg-[#FF4D94]/15 text-xs font-bold text-[#E2136E] dark:text-[#FF4D94] hover:opacity-90 flex items-center gap-1.5 whitespace-nowrap"
             >
               <Copy className="w-3.5 h-3.5 shrink-0" />
               <span>
@@ -557,14 +633,14 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
 
       {/* Past Month Unspent Rollover Banner */}
       {isPastMonth && summary.pendingIds.length > 0 && (
-        <section className="rounded-2xl bg-amber-500/10 dark:bg-amber-950/30 border border-amber-500/35 p-3.5 flex flex-wrap items-center justify-between gap-2.5">
+        <section className="rounded-[18px] bg-[#F5A524]/10 border border-[#F5A524]/35 p-3.5 flex flex-wrap items-center justify-between gap-2.5">
           <div className="min-w-0">
-            <p className="text-xs font-bold text-amber-900 dark:text-amber-200">
+            <p className="text-xs font-bold text-[#1F2430] dark:text-amber-200">
               {isEn
                 ? `${summary.pendingIds.length} unticked item(s) left in ${formatBengaliMonthYear(selectedMonth, lang)}`
                 : `${formatBengaliMonthYear(selectedMonth, lang)}-এ ${formatDigits(summary.pendingIds.length, lang)}টি খরচ বাকি আছে`}
             </p>
-            <p className="text-[11px] text-amber-800/85 dark:text-amber-300/85">
+            <p className="text-[11px] text-[#7A8190] dark:text-amber-300/85">
               {isEn
                 ? `Move unticked items to ${formatBengaliMonthYear(getNextMonthKey(selectedMonth), lang)}`
                 : `বাকি খরচগুলো ${formatBengaliMonthYear(getNextMonthKey(selectedMonth), lang)}-এ নিতে পারেন`}
@@ -577,7 +653,7 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
               onMoveEstimatedToNextMonth(summary.pendingIds, targetMk);
               setSelectedMonth(targetMk);
             }}
-            className="min-h-[38px] px-3 rounded-xl bg-amber-600 hover:bg-amber-700 text-xs font-semibold text-white flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            className="min-h-[38px] px-3 rounded-[12px] bg-[#F5A524] hover:bg-[#D99018] text-xs font-bold text-white flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
             <span>{isEn ? 'Move all to next month' : 'পরের মাসে নিন'}</span>
             <ArrowRight className="w-3.5 h-3.5" />
@@ -587,13 +663,13 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
 
       {/* Category-Grouped Estimated Expenses List */}
       {categoryGroups.length === 0 ? (
-        <section className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-6 text-center space-y-2">
-          <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
+        <section className="wallet-card p-6 text-center space-y-2">
+          <p className="text-sm font-semibold text-[#1F2430] dark:text-[#F1EEF5]">
             {isEn
               ? `No estimated expenses for ${formatBengaliMonthYear(selectedMonth, lang)}`
               : `${formatBengaliMonthYear(selectedMonth, lang)}-এর কোনো সম্ভাব্য খরচ লেখা হয়নি`}
           </p>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
+          <p className="text-xs text-[#7A8190] dark:text-slate-400">
             {isEn
               ? 'Plan expected monthly expenses by category without exact dates. Tick them as you spend.'
               : 'নির্দিষ্ট তারিখ ছাড়াই মাসের সম্ভাব্য খরচ লিখে রাখুন। খরচ হলে টিক দিয়ে আসল টাকা লিখুন।'}
@@ -604,10 +680,10 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
           {categoryGroups.map((group) => (
             <section
               key={group.categoryId}
-              className="rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 p-4 space-y-2.5"
+              className="wallet-card p-4 space-y-2.5"
             >
               {/* Category Header with Estimated Total, Actual Total, Diff & Count */}
-              <div className="pb-2 border-b border-slate-100 dark:border-slate-800 space-y-1">
+              <div className="pb-2 border-b border-[#ECECF1] dark:border-[#2A2536] space-y-1">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
                     <CategoryIcon
@@ -615,11 +691,11 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
                       customCategories={data.customCategories}
                       className="w-4 h-4 shrink-0"
                     />
-                    <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+                    <h2 className="text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5] truncate">
                       {getCategoryLabel(group.categoryId, lang, data.customCategories)}
                     </h2>
                   </div>
-                  <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+                  <span className="text-[11px] font-semibold text-[#7A8190] dark:text-slate-400 tabular-nums shrink-0">
                     {isEn
                       ? `${group.doneCount} of ${group.pendingItems.length + group.doneItems.length} done`
                       : `${formatDigits(group.pendingItems.length + group.doneItems.length, lang)}টির মধ্যে ${formatDigits(group.doneCount, lang)}টি হয়েছে`}
@@ -627,16 +703,16 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-600 dark:text-slate-400">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[#7A8190] dark:text-slate-400">
                     <span>
                       {isEn ? 'Est:' : 'সম্ভাব্য:'}{' '}
-                      <strong className="text-slate-900 dark:text-slate-100">
+                      <strong className="text-[#1F2430] dark:text-[#F1EEF5]">
                         {formatTaka(group.estimatedSum, { lang })}
                       </strong>
                     </span>
                     <span>
                       {isEn ? 'Actual:' : 'আসল:'}{' '}
-                      <strong className="text-teal-700 dark:text-teal-400">
+                      <strong className="text-[#E2136E] dark:text-[#FF4D94]">
                         {formatTaka(group.actualSum, { lang })}
                       </strong>
                     </span>
@@ -654,28 +730,31 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
                   {group.pendingItems.map((item) => (
                     <div
                       key={item.id}
-                      className="rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-[#0B0F14]/45 p-3 flex items-start justify-between gap-2"
+                      className="rounded-[14px] border border-[#ECECF1] dark:border-[#2A2536] bg-[#F6F6F8] dark:bg-[#121018]/70 p-3 flex items-start justify-between gap-2"
                     >
                       <div className="flex items-start gap-2.5 min-w-0 flex-1">
                         <button
                           type="button"
-                          onClick={() => handleTickItem(item)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleTickItem(item);
+                          }}
                           aria-label={
                             isEn
                               ? `Mark ${item.name} as spent`
                               : `${item.name} খরচ হিসেবে চিহ্নিত করুন`
                           }
-                          className="min-h-[42px] min-w-[42px] -ml-1 -mt-1 flex items-center justify-center rounded-xl hover:bg-slate-200/50 dark:hover:bg-slate-800 shrink-0"
+                          className="min-h-[42px] min-w-[42px] -ml-1 -mt-1 flex items-center justify-center rounded-xl hover:bg-[#FDE7F1]/60 dark:hover:bg-[#FF4D94]/10 shrink-0 transition-colors"
                         >
-                          <span className="w-6 h-6 rounded-lg border-2 border-teal-700 dark:border-teal-400 flex items-center justify-center" />
+                          <span className="w-6 h-6 rounded-lg border-2 border-[#E2136E] dark:border-[#FF4D94] flex items-center justify-center" />
                         </button>
 
                         <div className="min-w-0 pt-0.5 flex-1">
-                          <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 break-words">
+                          <p className="text-sm font-semibold text-[#1F2430] dark:text-[#F1EEF5] break-words">
                             {item.name}
                           </p>
                           {item.note && (
-                            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 break-words">
+                            <p className="text-xs text-[#7A8190] dark:text-slate-400 mt-0.5 break-words">
                               {item.note}
                             </p>
                           )}
@@ -688,7 +767,7 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
                                   getNextMonthKey(selectedMonth)
                                 )
                               }
-                              className="mt-1.5 inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-500/12 text-amber-800 dark:text-amber-300 text-[11px] font-semibold hover:bg-amber-500/20"
+                              className="mt-1.5 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F5A524]/15 text-amber-800 dark:text-amber-300 text-[11px] font-semibold hover:bg-[#F5A524]/25"
                             >
                               <span>{isEn ? 'Move to next month' : 'পরের মাসে নিন'}</span>
                               <ArrowRight className="w-3 h-3" />
@@ -698,22 +777,28 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
                       </div>
 
                       <div className="flex items-center gap-0.5 shrink-0">
-                        <span className="text-sm font-bold text-slate-900 dark:text-slate-100 tabular-nums mr-1">
+                        <span className="text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5] tabular-nums mr-1">
                           {formatTaka(item.estimatedAmount, { lang })}
                         </span>
                         <button
                           type="button"
-                          onClick={() => openEditModal(item)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openEditModal(item);
+                          }}
                           aria-label={isEn ? 'Edit estimated expense' : 'সম্পাদনা'}
-                          className="min-h-[38px] min-w-[36px] flex items-center justify-center rounded-xl text-slate-400 hover:text-teal-700 dark:hover:text-teal-400"
+                          className="min-h-[38px] min-w-[36px] flex items-center justify-center rounded-xl text-[#7A8190] hover:text-[#E2136E] dark:hover:text-[#FF4D94]"
                         >
                           <Pencil className="w-4 h-4" />
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleRequestDelete(item)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleRequestDelete(item);
+                          }}
                           aria-label={isEn ? 'Delete estimated expense' : 'মুছুন'}
-                          className="min-h-[38px] min-w-[36px] flex items-center justify-center rounded-xl text-slate-400 hover:text-red-600 dark:hover:text-red-400"
+                          className="min-h-[38px] min-w-[36px] flex items-center justify-center rounded-xl text-[#7A8190] hover:text-[#E8590C] dark:hover:text-[#FB923C]"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -725,7 +810,7 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
 
               {/* Ticked / Completed Items (Struck-through, moved below within category) */}
               {group.doneItems.length > 0 && (
-                <div className="divide-y divide-slate-100 dark:divide-slate-800 pt-1">
+                <div className="divide-y divide-[#ECECF1] dark:divide-[#2A2536] pt-1">
                   {group.doneItems.map((item) => {
                     const actualAmt = item.actualAmount ?? item.estimatedAmount;
                     const itemDiff =
@@ -749,7 +834,10 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
                         <div className="flex items-start gap-2.5 min-w-0 flex-1">
                           <button
                             type="button"
-                            onClick={() => handleTickItem(item)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleTickItem(item);
+                            }}
                             aria-label={
                               isEn
                                 ? `Undo ${item.name}`
@@ -757,16 +845,16 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
                             }
                             className="min-h-[40px] min-w-[40px] -ml-1 -mt-0.5 flex items-center justify-center rounded-xl shrink-0"
                           >
-                            <span className="w-6 h-6 rounded-lg bg-teal-700 dark:bg-teal-600 text-white flex items-center justify-center">
+                            <span className="w-6 h-6 rounded-lg bg-[#1FA971] text-white flex items-center justify-center">
                               <Check className="w-4 h-4" />
                             </span>
                           </button>
                           <div className="min-w-0 flex-1">
-                            <p className="text-sm font-medium text-slate-500 dark:text-slate-400 line-through break-words">
+                            <p className="text-sm font-medium text-[#7A8190] dark:text-slate-400 line-through break-words">
                               {item.name}
                             </p>
                             <p className="text-xs tabular-nums mt-0.5 break-words">
-                              <span className="text-slate-600 dark:text-slate-300 font-medium">
+                              <span className="text-[#1F2430] dark:text-[#F1EEF5] font-medium">
                                 {isEn
                                   ? `Est ${formatTaka(item.estimatedAmount, { lang })} → Actual ${formatTaka(actualAmt, { lang })}`
                                   : `সম্ভাব্য ${formatTaka(item.estimatedAmount, { lang })} → আসল ${formatTaka(actualAmt, { lang })}`}
@@ -775,15 +863,15 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
                                 <span
                                   className={`font-bold ${
                                     itemDiff > 0
-                                      ? 'text-emerald-600 dark:text-emerald-400'
-                                      : 'text-red-600 dark:text-red-400'
+                                      ? 'text-[#1FA971] dark:text-[#34D399]'
+                                      : 'text-[#E8590C] dark:text-[#FB923C]'
                                   }`}
                                 >
                                   {diffText}
                                 </span>
                               )}
                             </p>
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                            <p className="text-[11px] text-[#7A8190] dark:text-slate-400 mt-0.5">
                               {item.paidDate
                                 ? formatBengaliDate(item.paidDate, true, lang)
                                 : ''}
@@ -798,17 +886,23 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
                         <div className="flex items-center gap-0.5 shrink-0">
                           <button
                             type="button"
-                            onClick={() => openEditModal(item)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openEditModal(item);
+                            }}
                             aria-label={isEn ? 'Edit completed item' : 'সম্পাদনা'}
-                            className="min-h-[38px] min-w-[36px] flex items-center justify-center rounded-xl text-slate-400 hover:text-teal-700 dark:hover:text-teal-400"
+                            className="min-h-[38px] min-w-[36px] flex items-center justify-center rounded-xl text-[#7A8190] hover:text-[#E2136E] dark:hover:text-[#FF4D94]"
                           >
                             <Pencil className="w-4 h-4" />
                           </button>
                           <button
                             type="button"
-                            onClick={() => handleRequestDelete(item)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleRequestDelete(item);
+                            }}
                             aria-label={isEn ? 'Delete completed item' : 'মুছুন'}
-                            className="min-h-[38px] min-w-[36px] flex items-center justify-center rounded-xl text-slate-400 hover:text-red-600"
+                            className="min-h-[38px] min-w-[36px] flex items-center justify-center rounded-xl text-[#7A8190] hover:text-[#E8590C] dark:hover:text-[#FB923C]"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -830,15 +924,21 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
           role="dialog"
           aria-modal="true"
           aria-label={isEn ? 'Enter Actual Expense' : 'আসল খরচ লিখুন'}
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isSubmittingRef.current) closeDialog();
+          }}
         >
-          <div className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#131A22] border-t sm:border border-slate-200 dark:border-slate-800 p-5 shadow-2xl">
-            <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-3 sm:hidden" />
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl animate-wallet-in"
+          >
+            <div className="w-10 h-1.5 bg-[#ECECF1] dark:bg-[#2A2536] rounded-full mx-auto mb-3 sm:hidden" />
             <div className="flex items-center justify-between mb-3">
               <div>
-                <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                <h3 className="text-base font-bold text-[#1F2430] dark:text-[#F1EEF5]">
                   {isEn ? 'How much was actually spent?' : 'আসল খরচ কত হলো?'}
                 </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                <p className="text-xs text-[#7A8190] dark:text-slate-400 mt-0.5">
                   {tickingItem.name} ·{' '}
                   {getCategoryLabel(tickingItem.category, lang, data.customCategories)} ·{' '}
                   {isEn ? 'Est.' : 'সম্ভাব্য'}{' '}
@@ -847,8 +947,9 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
               </div>
               <button
                 type="button"
-                onClick={() => setTickingItem(null)}
-                className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                disabled={isSubmitting}
+                onClick={closeDialog}
+                className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-[#7A8190] hover:bg-[#F6F6F8] dark:hover:bg-[#2A2536] disabled:opacity-50"
                 aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
               >
                 <X className="w-5 h-5" />
@@ -858,7 +959,7 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
             <form onSubmit={confirmTickEstimated} className="space-y-3.5">
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  <label className="block text-xs font-medium text-[#7A8190] dark:text-slate-400 mb-1">
                     {isEn ? 'Actual Amount (৳)' : 'আসল খরচ (৳)'}
                   </label>
                   <input
@@ -870,11 +971,11 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
                       setTickActualStr(e.target.value);
                       setTickError('');
                     }}
-                    className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-base font-bold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600 tabular-nums"
+                    className="w-full min-h-[46px] px-3 rounded-[14px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-base font-bold text-[#1F2430] dark:text-[#F1EEF5] focus:outline-none focus:ring-2 focus:ring-[#E2136E] tabular-nums"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  <label className="block text-xs font-medium text-[#7A8190] dark:text-slate-400 mb-1">
                     {isEn ? 'Date' : 'তারিখ'}
                   </label>
                   <input
@@ -884,7 +985,7 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
                       setTickDate(e.target.value);
                       setTickError('');
                     }}
-                    className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+                    className="w-full min-h-[46px] px-3 rounded-[14px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-[#1F2430] dark:text-[#F1EEF5] focus:outline-none focus:ring-2 focus:ring-[#E2136E]"
                   />
                 </div>
               </div>
@@ -902,8 +1003,8 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
               />
 
               {tickExceedsBalance && (
-                <div className="rounded-xl bg-amber-500/12 border border-amber-600/30 px-3 py-2 flex items-start gap-2 text-xs text-amber-800 dark:text-amber-200">
-                  <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                <div className="rounded-[14px] bg-[#F5A524]/15 border border-[#F5A524]/30 px-3 py-2 flex items-start gap-2 text-xs text-amber-800 dark:text-amber-200">
+                  <AlertTriangle className="w-4 h-4 text-[#F5A524] shrink-0 mt-0.5" />
                   <span>
                     {isEn
                       ? `Warning: ${getAccountLabel(tickAccount, lang)} only has ${formatTaka(balances[tickAccount], { lang })}.`
@@ -913,7 +1014,7 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
               )}
 
               {tickError && (
-                <p className="text-xs font-medium text-red-600 dark:text-red-400">
+                <p className="text-xs font-medium text-[#E8590C] dark:text-[#FB923C]">
                   {tickError}
                 </p>
               )}
@@ -921,16 +1022,24 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
               <div className="flex gap-2.5 pt-1">
                 <button
                   type="button"
-                  onClick={() => setTickingItem(null)}
-                  className="flex-1 min-h-[46px] rounded-xl border border-slate-300 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-300"
+                  disabled={isSubmitting}
+                  onClick={closeDialog}
+                  className="flex-1 min-h-[48px] rounded-[14px] wallet-btn-secondary text-sm font-semibold disabled:opacity-50"
                 >
                   {isEn ? 'Cancel' : 'বাতিল'}
                 </button>
                 <button
                   type="submit"
-                  className="flex-[2] min-h-[46px] rounded-xl bg-teal-700 hover:bg-teal-800 text-sm font-semibold text-white"
+                  disabled={isSubmitting}
+                  className="flex-[2] min-h-[48px] rounded-[14px] wallet-btn-primary text-sm font-bold disabled:opacity-60 disabled:pointer-events-none"
                 >
-                  {isEn ? 'Confirm & Record Expense' : 'নিশ্চিত ও খরচ যোগ করুন'}
+                  {isSubmitting
+                    ? isEn
+                      ? 'Saving...'
+                      : 'সংরক্ষণ হচ্ছে...'
+                    : isEn
+                      ? 'Confirm & Record Expense'
+                      : 'নিশ্চিত ও খরচ যোগ করুন'}
                 </button>
               </div>
             </form>
@@ -945,15 +1054,21 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
           role="dialog"
           aria-modal="true"
           aria-label={isEn ? 'Confirm Action' : 'নিশ্চিত করুন'}
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isSubmittingRef.current) closeDialog();
+          }}
         >
-          <div className="w-full sm:max-w-sm max-h-full overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#131A22] border-t sm:border border-slate-200 dark:border-slate-800 p-5 shadow-2xl space-y-4">
-            <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-1 sm:hidden" />
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-sm max-h-full overflow-y-auto rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl space-y-4 animate-wallet-in"
+          >
+            <div className="w-10 h-1.5 bg-[#ECECF1] dark:bg-[#2A2536] rounded-full mx-auto mb-1 sm:hidden" />
             <div className="flex items-start gap-3">
-              <div className="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-700 dark:text-amber-400 flex items-center justify-center shrink-0">
+              <div className="w-10 h-10 rounded-xl bg-[#F5A524]/15 text-[#F5A524] flex items-center justify-center shrink-0">
                 <AlertTriangle className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                <h3 className="text-base font-bold text-[#1F2430] dark:text-[#F1EEF5]">
                   {confirmAction.kind === 'untick'
                     ? isEn
                       ? 'Mark as Unspent?'
@@ -962,7 +1077,7 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
                       ? 'Delete Completed Item?'
                       : 'খরচ হওয়া আইটেম মুছবেন?'}
                 </h3>
-                <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+                <p className="text-xs text-[#7A8190] dark:text-slate-400 mt-1">
                   {confirmAction.kind === 'untick'
                     ? isEn
                       ? `This will remove "${confirmAction.item.name}" from Daily Expenses and restore ${formatTaka(confirmAction.item.actualAmount ?? confirmAction.item.estimatedAmount, { lang })} to your account balance.`
@@ -977,34 +1092,45 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
             <div className="flex gap-2.5">
               <button
                 type="button"
-                onClick={() => setConfirmAction(null)}
-                className="flex-1 min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-300"
+                disabled={isSubmitting}
+                onClick={closeDialog}
+                className="flex-1 min-h-[46px] rounded-[14px] wallet-btn-secondary text-sm font-semibold disabled:opacity-50"
               >
                 {isEn ? 'Cancel' : 'বাতিল'}
               </button>
               <button
                 type="button"
+                disabled={isSubmitting}
                 onClick={() => {
+                  if (isSubmittingRef.current) return;
+                  isSubmittingRef.current = true;
+                  setIsSubmitting(true);
                   if (confirmAction.kind === 'untick') {
                     onToggleEstimatedComplete(confirmAction.item.id);
                   } else {
                     onDeleteEstimated(confirmAction.item.id);
                   }
-                  setConfirmAction(null);
+                  isSubmittingRef.current = false;
+                  setIsSubmitting(false);
+                  closeDialog();
                 }}
-                className={`flex-1 min-h-[44px] rounded-xl text-sm font-semibold text-white ${
+                className={`flex-1 min-h-[46px] rounded-[14px] text-sm font-bold text-white transition-colors disabled:opacity-60 disabled:pointer-events-none ${
                   confirmAction.kind === 'delete_paid'
-                    ? 'bg-red-600 hover:bg-red-700'
-                    : 'bg-amber-600 hover:bg-amber-700'
+                    ? 'bg-[#E8590C] hover:bg-[#D14B05]'
+                    : 'bg-[#F5A524] hover:bg-[#D99018]'
                 }`}
               >
-                {confirmAction.kind === 'untick'
+                {isSubmitting
                   ? isEn
-                    ? 'Yes, Undo'
-                    : 'হ্যাঁ, ফেরান'
-                  : isEn
-                    ? 'Yes, Delete'
-                    : 'হ্যাঁ, মুছুন'}
+                    ? 'Saving...'
+                    : 'সংরক্ষণ হচ্ছে...'
+                  : confirmAction.kind === 'untick'
+                    ? isEn
+                      ? 'Yes, Undo'
+                      : 'হ্যাঁ, ফেরান'
+                    : isEn
+                      ? 'Yes, Delete'
+                      : 'হ্যাঁ, মুছুন'}
               </button>
             </div>
           </div>
@@ -1018,18 +1144,24 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
           role="dialog"
           aria-modal="true"
           aria-label={isEn ? 'Confirm Update' : 'আপডেট নিশ্চিত করুন'}
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isSubmittingRef.current) closeDialog();
+          }}
         >
-          <div className="w-full sm:max-w-sm max-h-full overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#131A22] border-t sm:border border-slate-200 dark:border-slate-800 p-5 shadow-2xl space-y-4">
-            <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-1 sm:hidden" />
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-sm max-h-full overflow-y-auto rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl space-y-4 animate-wallet-in"
+          >
+            <div className="w-10 h-1.5 bg-[#ECECF1] dark:bg-[#2A2536] rounded-full mx-auto mb-1 sm:hidden" />
             <div className="flex items-start gap-3">
-              <div className="w-10 h-10 rounded-xl bg-teal-600/15 text-teal-700 dark:text-teal-400 flex items-center justify-center shrink-0">
+              <div className="w-10 h-10 rounded-xl bg-[#FDE7F1] dark:bg-[#FF4D94]/15 text-[#E2136E] dark:text-[#FF4D94] flex items-center justify-center shrink-0">
                 <AlertTriangle className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                <h3 className="text-base font-bold text-[#1F2430] dark:text-[#F1EEF5]">
                   {isEn ? 'Update Linked Expense?' : 'যুক্ত দৈনিক খরচ আপডেট করবেন?'}
                 </h3>
-                <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+                <p className="text-xs text-[#7A8190] dark:text-slate-400 mt-1">
                   {isEn
                     ? 'Saving these edits will also update the linked Daily Expense entry and recalculate your account balance.'
                     : 'এই পরিবর্তন সেভ করলে “দৈনিক খরচ”-এর যুক্ত হিসাব এবং অ্যাকাউন্ট ব্যালেন্সও আপডেট হবে।'}
@@ -1039,28 +1171,37 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
             <div className="flex gap-2.5">
               <button
                 type="button"
-                onClick={() => {
-                  setPendingPaidEditConfirm(null);
-                  setEditingItem(null);
-                }}
-                className="flex-1 min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-300"
+                disabled={isSubmitting}
+                onClick={closeDialog}
+                className="flex-1 min-h-[46px] rounded-[14px] wallet-btn-secondary text-sm font-semibold disabled:opacity-50"
               >
                 {isEn ? 'Cancel' : 'বাতিল'}
               </button>
               <button
                 type="button"
+                disabled={isSubmitting}
                 onClick={() => {
+                  if (isSubmittingRef.current) return;
+                  isSubmittingRef.current = true;
+                  setIsSubmitting(true);
                   onSaveEstimated(
                     pendingPaidEditConfirm.itemPayload,
                     pendingPaidEditConfirm.editId,
                     pendingPaidEditConfirm.paidUpdates
                   );
-                  setPendingPaidEditConfirm(null);
-                  setEditingItem(null);
+                  isSubmittingRef.current = false;
+                  setIsSubmitting(false);
+                  closeDialog();
                 }}
-                className="flex-1 min-h-[44px] rounded-xl bg-teal-700 hover:bg-teal-800 text-sm font-semibold text-white"
+                className="flex-1 min-h-[46px] rounded-[14px] wallet-btn-primary text-sm font-bold disabled:opacity-60 disabled:pointer-events-none"
               >
-                {isEn ? 'Confirm Update' : 'আপডেট নিশ্চিত করুন'}
+                {isSubmitting
+                  ? isEn
+                    ? 'Saving...'
+                    : 'সংরক্ষণ হচ্ছে...'
+                  : isEn
+                    ? 'Confirm Update'
+                    : 'আপডেট নিশ্চিত করুন'}
               </button>
             </div>
           </div>
@@ -1068,7 +1209,7 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
       )}
 
       {/* Add / Edit Estimated Expense Modal */}
-      {showFormModal && (
+      {activeDialog.kind === 'form' && (
         <div
           className="fixed modal-above-nav z-[60] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs"
           role="dialog"
@@ -1082,11 +1223,17 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
                 ? 'Add Estimated Expense'
                 : 'নতুন সম্ভাব্য খরচ যোগ'
           }
+          onClick={(e) => {
+            if (e.target === e.currentTarget) closeDialog();
+          }}
         >
-          <div className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#131A22] border-t sm:border border-slate-200 dark:border-slate-800 p-5 shadow-2xl">
-            <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-3 sm:hidden" />
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl animate-wallet-in"
+          >
+            <div className="w-10 h-1.5 bg-[#ECECF1] dark:bg-[#2A2536] rounded-full mx-auto mb-3 sm:hidden" />
             <div className="flex items-center justify-between mb-4">
-              <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+              <h3 className="text-lg font-bold text-[#1F2430] dark:text-[#F1EEF5]">
                 {editingItem
                   ? isEn
                     ? 'Edit Estimated Expense'
@@ -1097,11 +1244,8 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
               </h3>
               <button
                 type="button"
-                onClick={() => {
-                  setShowFormModal(false);
-                  setEditingItem(null);
-                }}
-                className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                onClick={closeDialog}
+                className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-[#7A8190] hover:bg-[#F6F6F8] dark:hover:bg-[#2A2536]"
                 aria-label={isEn ? 'Close' : 'বন্ধ করুন'}
               >
                 <X className="w-5 h-5" />
@@ -1110,7 +1254,7 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
 
             <form onSubmit={handleSubmitForm} className="space-y-3.5">
               <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                <label className="block text-xs font-medium text-[#7A8190] dark:text-slate-400 mb-1">
                   {isEn ? 'Expense Name' : 'খরচের নাম'}
                 </label>
                 <input
@@ -1124,13 +1268,13 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
                     setName(e.target.value);
                     setFormError('');
                   }}
-                  className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600"
+                  className="w-full min-h-[46px] px-3 rounded-[14px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-[#1F2430] dark:text-[#F1EEF5] focus:outline-none focus:ring-2 focus:ring-[#E2136E]"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  <label className="block text-xs font-medium text-[#7A8190] dark:text-slate-400 mb-1">
                     {isEn ? 'Estimated Cost (৳)' : 'সম্ভাব্য খরচ (৳)'}
                   </label>
                   <input
@@ -1142,11 +1286,11 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
                       setEstimatedAmountStr(e.target.value);
                       setFormError('');
                     }}
-                    className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-base font-bold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600 tabular-nums"
+                    className="w-full min-h-[46px] px-3 rounded-[14px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-base font-bold text-[#1F2430] dark:text-[#F1EEF5] focus:outline-none focus:ring-2 focus:ring-[#E2136E] tabular-nums"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  <label className="block text-xs font-medium text-[#7A8190] dark:text-slate-400 mb-1">
                     {isEn ? 'Month' : 'মাস'}
                   </label>
                   <input
@@ -1156,19 +1300,19 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
                       setItemMonth(e.target.value);
                       setFormError('');
                     }}
-                    className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+                    className="w-full min-h-[46px] px-3 rounded-[14px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-[#1F2430] dark:text-[#F1EEF5] focus:outline-none focus:ring-2 focus:ring-[#E2136E]"
                   />
                 </div>
               </div>
 
               {editingItem?.completed && (
-                <div className="rounded-xl bg-teal-500/8 dark:bg-teal-950/20 border border-teal-500/25 p-3 space-y-3">
-                  <p className="text-xs font-semibold text-teal-800 dark:text-teal-300">
+                <div className="rounded-[14px] bg-[#FDE7F1]/60 dark:bg-[#FF4D94]/10 border border-[#E2136E]/25 p-3 space-y-3">
+                  <p className="text-xs font-semibold text-[#E2136E] dark:text-[#FF4D94]">
                     {isEn ? 'Actual Payment Details' : 'আসল খরচের তথ্য'}
                   </p>
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      <label className="block text-xs font-medium text-[#7A8190] dark:text-slate-400 mb-1">
                         {isEn ? 'Actual Amount (৳)' : 'আসল খরচ (৳)'}
                       </label>
                       <input
@@ -1179,18 +1323,18 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
                           setEditActualStr(e.target.value);
                           setFormError('');
                         }}
-                        className="w-full min-h-[42px] px-3 rounded-xl bg-white dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm font-bold text-slate-900 dark:text-slate-100 tabular-nums"
+                        className="w-full min-h-[42px] px-3 rounded-[12px] bg-white dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5] tabular-nums focus:outline-none focus:ring-2 focus:ring-[#E2136E]"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      <label className="block text-xs font-medium text-[#7A8190] dark:text-slate-400 mb-1">
                         {isEn ? 'Date' : 'তারিখ'}
                       </label>
                       <input
                         type="date"
                         value={editPaidDate}
                         onChange={(e) => setEditPaidDate(e.target.value)}
-                        className="w-full min-h-[42px] px-3 rounded-xl bg-white dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+                        className="w-full min-h-[42px] px-3 rounded-[12px] bg-white dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-[#1F2430] dark:text-[#F1EEF5] focus:outline-none focus:ring-2 focus:ring-[#E2136E]"
                       />
                     </div>
                   </div>
@@ -1217,7 +1361,7 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
               />
 
               <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                <label className="block text-xs font-medium text-[#7A8190] dark:text-slate-400 mb-1">
                   {isEn ? 'Note (Optional)' : 'নোট (ঐচ্ছিক)'}
                 </label>
                 <input
@@ -1225,12 +1369,12 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
                   placeholder={isEn ? 'e.g. Monthly haircut or snack' : 'যেমন: আনুমানিক বাজেট'}
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
-                  className="w-full min-h-[44px] px-3 rounded-xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600"
+                  className="w-full min-h-[46px] px-3 rounded-[14px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-[#1F2430] dark:text-[#F1EEF5] focus:outline-none focus:ring-2 focus:ring-[#E2136E]"
                 />
               </div>
 
               {formError && (
-                <p className="text-xs font-medium text-red-600 dark:text-red-400">
+                <p className="text-xs font-medium text-[#E8590C] dark:text-[#FB923C]">
                   {formError}
                 </p>
               )}
@@ -1238,17 +1382,14 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
               <div className="flex gap-2.5 pt-1">
                 <button
                   type="button"
-                  onClick={() => {
-                    setShowFormModal(false);
-                    setEditingItem(null);
-                  }}
-                  className="flex-1 min-h-[46px] rounded-xl border border-slate-300 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-300"
+                  onClick={closeDialog}
+                  className="flex-1 min-h-[48px] rounded-[14px] wallet-btn-secondary text-sm font-semibold"
                 >
                   {isEn ? 'Cancel' : 'বাতিল'}
                 </button>
                 <button
                   type="submit"
-                  className="flex-[2] min-h-[46px] rounded-xl bg-teal-700 hover:bg-teal-800 text-sm font-semibold text-white"
+                  className="flex-[2] min-h-[48px] rounded-[14px] wallet-btn-primary text-sm font-bold"
                 >
                   {editingItem
                     ? isEn

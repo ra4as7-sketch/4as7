@@ -1,13 +1,21 @@
 import {
   AccountId,
   CashAccountId,
+  CreditRecordKind,
   DebtTransaction,
   ExpenseEntry,
+  Friend,
   HisabData,
   Language,
   LoanEntry,
   LoanRepayment,
 } from '../types';
+import {
+  getCreditKind,
+  getCreditRemaining,
+  isCreditRecord,
+  roundMoney,
+} from './creditRecords';
 import {
   ALL_CATEGORIES,
   BUILTIN_CATEGORIES,
@@ -32,7 +40,9 @@ export {
   getCategoryLabel,
   normalizeCategoryId,
   PRIMARY_BUDGET_CATEGORY_IDS,
+  roundMoney,
 };
+
 
 const BENGALI_DIGITS = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
 const BENGALI_MONTHS = [
@@ -92,17 +102,17 @@ export const ACCOUNT_LABELS: Record<AccountId, { bn: string; en: string }> = {
 };
 
 export const ACCOUNT_COLORS: Record<AccountId, string> = {
-  bkash: '#DB2777',
+  bkash: '#E2136E',
   bank: '#0284C7',
-  cash: '#0F766E',
-  loan: '#DC2626',
+  cash: '#1FA971',
+  loan: '#7C5CFC',
 };
 
 export const ACCOUNT_DOT_BG: Record<AccountId, string> = {
-  bkash: 'bg-pink-600',
-  bank: 'bg-sky-600',
-  cash: 'bg-teal-700',
-  loan: 'bg-red-600',
+  bkash: 'bg-[#E2136E]',
+  bank: 'bg-[#0284C7]',
+  cash: 'bg-[#1FA971]',
+  loan: 'bg-[#7C5CFC]',
 };
 
 export function getAccountLabel(account: AccountId, lang: Language = 'bn'): string {
@@ -255,18 +265,71 @@ export function getDebtTxRemaining(tx: DebtTransaction): number {
     return getBazarExtraDebtSummary(tx).remaining;
   }
   if (!tx.isLoanExpense) return tx.amount;
-  const settled = getDebtTxSettledAmount(tx);
-  return Math.max(0, Math.round((tx.amount - settled) * 100) / 100);
+  return getCreditRemaining(tx);
 }
 
-export function computeUnsettledLoanDebtsTotal(data: HisabData): number {
+export function computeUnsettledLoanDebtsTotal(
+  data: HisabData,
+  kindFilter?: CreditRecordKind
+): number {
+  const friendMap = new Map<string, Friend>();
+  for (const f of data.friends || []) friendMap.set(f.id, f);
+
   let total = 0;
-  for (const tx of data.debtTransactions) {
-    if (tx.isLoanExpense) {
-      total += getDebtTxRemaining(tx);
+  for (const tx of data.debtTransactions || []) {
+    if (!isCreditRecord(tx)) continue;
+    const rem = getCreditRemaining(tx);
+    if (rem <= 0) continue;
+    if (kindFilter && getCreditKind(tx, friendMap) !== kindFilter) continue;
+    total += rem;
+  }
+  return roundMoney(total);
+}
+
+export interface OpenCreditBreakdown {
+  personLoanTotal: number;
+  personLoanCount: number;
+  storeCreditTotal: number;
+  storeCreditCount: number;
+  storeCount: number;
+  total: number;
+  openCount: number;
+}
+
+export function computeOpenCreditBreakdown(data: HisabData): OpenCreditBreakdown {
+  const friendMap = new Map<string, Friend>();
+  for (const f of data.friends || []) friendMap.set(f.id, f);
+
+  let personLoanTotal = 0;
+  let personLoanCount = 0;
+  let storeCreditTotal = 0;
+  let storeCreditCount = 0;
+  const openStoreIds = new Set<string>();
+
+  for (const tx of data.debtTransactions || []) {
+    if (!isCreditRecord(tx)) continue;
+    const rem = getCreditRemaining(tx);
+    if (rem <= 0) continue;
+    const kind = getCreditKind(tx, friendMap);
+    if (kind === 'store_credit') {
+      storeCreditTotal += rem;
+      storeCreditCount++;
+      openStoreIds.add(tx.friendId);
+    } else {
+      personLoanTotal += rem;
+      personLoanCount++;
     }
   }
-  return Math.round(total * 100) / 100;
+
+  return {
+    personLoanTotal: roundMoney(personLoanTotal),
+    personLoanCount,
+    storeCreditTotal: roundMoney(storeCreditTotal),
+    storeCreditCount,
+    storeCount: openStoreIds.size,
+    total: roundMoney(personLoanTotal + storeCreditTotal),
+    openCount: personLoanCount + storeCreditCount,
+  };
 }
 
 export function computeAccountBalances(data: HisabData): Record<AccountId, number> {

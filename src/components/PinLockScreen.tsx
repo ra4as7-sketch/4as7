@@ -43,15 +43,15 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
   const digits = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'del'];
 
   return (
-    <div className="app-shell pt-safe pb-safe overflow-y-auto overflow-x-hidden flex flex-col items-center justify-center bg-[#F6F7F5] dark:bg-[#0B0F14] px-4 py-6">
+    <div className="app-shell pt-safe pb-safe overflow-y-auto overflow-x-hidden flex flex-col items-center justify-center bg-[#F6F6F8] dark:bg-[#121018] px-4 py-6">
       <div className="w-full max-w-xs flex flex-col items-center">
-        <div className="w-14 h-14 rounded-2xl bg-teal-700/10 dark:bg-teal-500/15 text-teal-700 dark:text-teal-400 flex items-center justify-center mb-4">
-          <Lock className="w-6 h-6" />
+        <div className="w-16 h-16 rounded-full bg-[#FDE7F1] dark:bg-[#FF4D94]/15 text-[#E2136E] dark:text-[#FF4D94] flex items-center justify-center mb-4 shadow-sm">
+          <Lock className="w-7 h-7" />
         </div>
-        <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100">
+        <h1 className="text-2xl font-bold text-[#1F2430] dark:text-[#F1EEF5]">
           {isEn ? 'Hisab' : 'হিসাব'}
         </h1>
-        <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+        <p className="mt-1 text-sm text-[#7A8190] dark:text-slate-400">
           {isEn ? 'Enter your 4-digit PIN to unlock' : 'প্রবেশ করতে ৪ সংখ্যার পিন দিন'}
         </p>
 
@@ -61,15 +61,15 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
               key={idx}
               className={`w-4 h-4 rounded-full border-2 transition-colors ${
                 idx < pin.length
-                  ? 'bg-teal-700 border-teal-700 dark:bg-teal-400 dark:border-teal-400'
-                  : 'border-slate-300 dark:border-slate-600'
+                  ? 'bg-[#E2136E] border-[#E2136E] dark:bg-[#FF4D94] dark:border-[#FF4D94]'
+                  : 'border-[#D5D5DF] dark:border-[#2A2536]'
               }`}
             />
           ))}
         </div>
 
         <div className="h-6 mt-3 flex items-center justify-center">
-          {error && <p className="text-xs font-medium text-red-600 dark:text-red-400">{error}</p>}
+          {error && <p className="text-xs font-medium text-[#E8590C] dark:text-[#FB923C]">{error}</p>}
         </div>
 
         <div className="mt-4 grid grid-cols-3 gap-3 w-full">
@@ -84,7 +84,7 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
                   type="button"
                   onClick={handleBackspace}
                   aria-label={isEn ? 'Backspace' : 'মুছুন'}
-                  className="h-14 rounded-2xl flex items-center justify-center text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 active:scale-95 transition-transform"
+                  className="h-14 rounded-[16px] flex items-center justify-center text-[#1F2430] dark:text-[#F1EEF5] hover:bg-[#FDE7F1]/60 dark:hover:bg-[#FF4D94]/15 active:scale-95 transition-transform"
                 >
                   <Delete className="w-6 h-6" />
                 </button>
@@ -95,7 +95,7 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
                 key={idx}
                 type="button"
                 onClick={() => handleDigit(item)}
-                className="h-14 rounded-2xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 text-xl font-semibold text-slate-900 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800/80 active:scale-95 transition-transform tabular-nums"
+                className="h-14 rounded-[16px] bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-xl font-bold text-[#1F2430] dark:text-[#F1EEF5] hover:bg-[#FDE7F1]/50 dark:hover:bg-[#FF4D94]/10 active:scale-95 transition-transform tabular-nums shadow-xs"
               >
                 {formatDigits(item, lang)}
               </button>

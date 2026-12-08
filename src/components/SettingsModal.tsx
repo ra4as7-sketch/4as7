@@ -4,17 +4,29 @@ import {
   Bell,
   Database,
   Download,
+  ExternalLink,
   FolderPlus,
+  Globe,
   Languages,
   Lock,
   Moon,
   PieChart,
+  RotateCcw,
   ShieldCheck,
   Sun,
   Trash2,
   Upload,
+  Wrench,
   X,
 } from 'lucide-react';
+import {
+  runDataConsistencyCheck,
+  ConsistencyCheckResult,
+} from '../utils/balanceCarryForward';
+import { runSettleControllerSelfTest } from '../utils/settleController';
+import { REPORT_PAGE_URL, normalizeReportPageUrl } from '../config/reportViewer';
+import { openReportLinkExternally } from '../utils/reportLinkOpener';
+import { isNativeCapacitor } from '../utils/notifications';
 import {
   CashAccountId,
   CategoryGroupId,
@@ -44,13 +56,16 @@ interface SettingsContentProps {
   data: HisabData;
   onToggleTheme: () => void;
   onToggleCountExpensesInBudget: () => void;
+  onToggleBudgetCarryForward?: () => void;
   onChangeLanguage: (lang: Language) => void;
+
   onUpdatePin: (enabled: boolean, pinHash: string) => void;
   onUpdateLowBalanceSettings: (
     total: number,
     byAccount: Partial<Record<CashAccountId, number>>
   ) => void;
   onUpdateReminderSettings: (reminders: ReminderSettings) => void;
+  onUpdateReportPageUrl: (url: string) => void;
   onCreateCustomCategory: (input: {
     nameBn: string;
     nameEn: string;
@@ -60,7 +75,12 @@ interface SettingsContentProps {
   onRestoreData: (newData: HisabData) => void;
   onLoadSampleData: () => void;
   onResetAllData: () => void;
+  onRepairData?: () => void;
+  onUndoDataRepair?: () => void;
+  hasRepairBackup?: boolean;
+  lastRepairResult?: any;
   onNotify: (msg: string) => void;
+  onBackupExported?: () => void;
   onClose?: () => void;
 }
 
@@ -74,16 +94,23 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
   data,
   onToggleTheme,
   onToggleCountExpensesInBudget,
+  onToggleBudgetCarryForward,
   onChangeLanguage,
   onUpdatePin,
   onUpdateLowBalanceSettings,
   onUpdateReminderSettings,
+  onUpdateReportPageUrl,
   onCreateCustomCategory,
   onDeleteCustomCategory,
   onRestoreData,
   onLoadSampleData,
   onResetAllData,
+  onRepairData,
+  onUndoDataRepair,
+  hasRepairBackup,
+  lastRepairResult,
   onNotify,
+  onBackupExported,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [pinInput, setPinInput] = useState('');
@@ -91,6 +118,10 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
   const [pinError, setPinError] = useState('');
   const [confirmReset, setConfirmReset] = useState(false);
   const [confirmSample, setConfirmSample] = useState(false);
+
+  // Consistency check
+  const [consistencyResult, setConsistencyResult] = useState<ConsistencyCheckResult | null>(null);
+  const [checkingConsistency, setCheckingConsistency] = useState(false);
 
   // Low balance alert inputs
   const [lowTotalStr, setLowTotalStr] = useState('');
@@ -106,6 +137,17 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
   const [catGroupId, setCatGroupId] = useState<CategoryGroupId>('others');
   const [catError, setCatError] = useState('');
 
+  // Report viewer link input
+  const [reportUrlInput, setReportUrlInput] = useState(
+    data.settings.reportPageUrl || REPORT_PAGE_URL
+  );
+
+  const [selfTestResult, setSelfTestResult] = useState<{
+    allPassed: boolean;
+    results: { entryPoint: string; labelBn: string; labelEn: string; ok: boolean; stepsTrace: string[]; finalStep: string }[];
+  } | null>(null);
+
+
   useEffect(() => {
     setLowTotalStr(data.settings.lowBalanceTotal > 0 ? String(data.settings.lowBalanceTotal) : '');
     setLowAccStrs({
@@ -114,7 +156,8 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
       cash: (data.settings.lowBalanceByAccount?.cash || 0) > 0 ? String(data.settings.lowBalanceByAccount.cash) : '',
     });
     setCatError('');
-  }, [data.settings.lowBalanceTotal, data.settings.lowBalanceByAccount]);
+    setReportUrlInput(data.settings.reportPageUrl || REPORT_PAGE_URL);
+  }, [data.settings.lowBalanceTotal, data.settings.lowBalanceByAccount, data.settings.reportPageUrl]);
 
   const isDark = data.settings.theme === 'dark';
   const lang = data.settings.language;
@@ -133,10 +176,13 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
     const filename = `hisab-backup-${new Date().toISOString().slice(0, 10)}.json`;
     const res = await deliverFileOrFallback(blob, filename, json);
     if (res === 'shared') {
+      onBackupExported?.();
       onNotify(isEn ? 'Backup file shared/saved' : 'ব্যাকআপ ফাইল শেয়ার/সংরক্ষিত হয়েছে');
     } else if (res === 'copied') {
+      onBackupExported?.();
       onNotify(isEn ? 'Backup JSON copied to clipboard' : 'ব্যাকআপ ডাটা ক্লিপবোর্ডে কপি হয়েছে');
     } else if (res === 'downloaded') {
+      onBackupExported?.();
       onNotify(isEn ? 'Backup file downloaded' : 'ব্যাকআপ ফাইল ডাউনলোড হয়েছে');
     } else {
       onNotify(isEn ? 'Backup export failed' : 'ব্যাকআপ এক্সপোর্ট ব্যর্থ হয়েছে');
@@ -205,6 +251,42 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
     });
   };
 
+  const handleSaveReportUrl = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = normalizeReportPageUrl(reportUrlInput);
+    onUpdateReportPageUrl(cleaned);
+    setReportUrlInput(cleaned);
+    onNotify(isEn ? 'Report link address saved' : 'রিপোর্ট লিংক ঠিকানা সংরক্ষিত হয়েছে');
+  };
+
+  const handleResetDefaultReportUrl = () => {
+    onUpdateReportPageUrl(REPORT_PAGE_URL);
+    setReportUrlInput(REPORT_PAGE_URL);
+    onNotify(
+      isEn
+        ? 'Report link reset to default address'
+        : 'রিপোর্ট লিংক ডিফল্ট ঠিকানায় ফিরিয়ে আনা হয়েছে'
+    );
+  };
+
+  const handleTestReportUrl = async () => {
+    const targetUrl = normalizeReportPageUrl(reportUrlInput);
+    try {
+      await openReportLinkExternally(targetUrl, isNativeCapacitor());
+      onNotify(
+        isEn
+          ? 'Opening report link in Chrome...'
+          : 'Chrome-এ টেস্ট লিংক খোলা হচ্ছে...'
+      );
+    } catch {
+      onNotify(
+        isEn
+          ? 'Could not open Chrome automatically'
+          : 'স্বয়ংক্রিয়ভাবে Chrome খোলা যায়নি'
+      );
+    }
+  };
+
   const handleAddCustomCat = (e: React.FormEvent) => {
     e.preventDefault();
     if (!catNameBn.trim() && !catNameEn.trim()) {
@@ -242,26 +324,28 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
 
       <div className="space-y-4">
           {/* Language Option */}
-          <div className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800">
+          <div className="flex items-center justify-between gap-3 p-3.5 rounded-[18px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536]">
             <div className="flex items-center gap-3">
-              <Languages className="w-5 h-5 text-teal-700 dark:text-teal-400 shrink-0" />
+              <div className="w-9 h-9 rounded-full bg-[#FDE7F1] dark:bg-[#E2136E]/15 flex items-center justify-center shrink-0">
+                <Languages className="w-4 h-4 text-[#E2136E] dark:text-[#FF4D94]" />
+              </div>
               <div>
-                <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                <p className="text-sm font-semibold text-[#1F2430] dark:text-[#F1EEF5]">
                   {isEn ? 'Language / ভাষা' : 'ভাষা / Language'}
                 </p>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
+                <p className="text-xs text-[#7A8190] dark:text-slate-400">
                   {isEn ? 'Switch between Bengali & English' : 'বাংলা ও ইংরেজি পরিবর্তন করুন'}
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-1 p-1 rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-700 shrink-0">
+            <div className="flex items-center gap-1 p-1 rounded-xl bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] shrink-0">
               <button
                 type="button"
                 onClick={() => onChangeLanguage('bn')}
-                className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold transition-colors ${
+                className={`min-h-[34px] px-3 rounded-lg text-xs font-bold transition-colors ${
                   lang === 'bn'
-                    ? 'bg-teal-700 text-white'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    ? 'bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-white'
+                    : 'text-[#7A8190] dark:text-slate-300 hover:bg-[#FDE7F1]/50 dark:hover:bg-white/5'
                 }`}
               >
                 বাং
@@ -269,10 +353,10 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
               <button
                 type="button"
                 onClick={() => onChangeLanguage('en')}
-                className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold transition-colors ${
+                className={`min-h-[34px] px-3 rounded-lg text-xs font-bold transition-colors ${
                   lang === 'en'
-                    ? 'bg-teal-700 text-white'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    ? 'bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-white'
+                    : 'text-[#7A8190] dark:text-slate-300 hover:bg-[#FDE7F1]/50 dark:hover:bg-white/5'
                 }`}
               >
                 EN
@@ -281,13 +365,15 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
           </div>
 
           {/* Dark Mode */}
-          <div className="flex items-center justify-between p-3.5 rounded-2xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800">
+          <div className="flex items-center justify-between p-3.5 rounded-[18px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536]">
             <div className="flex items-center gap-3">
-              {isDark ? (
-                <Moon className="w-5 h-5 text-teal-400" />
-              ) : (
-                <Sun className="w-5 h-5 text-amber-600" />
-              )}
+              <div className="w-9 h-9 rounded-full bg-[#FDE7F1] dark:bg-[#E2136E]/15 flex items-center justify-center shrink-0">
+                {isDark ? (
+                  <Moon className="w-4 h-4 text-[#FF4D94]" />
+                ) : (
+                  <Sun className="w-4 h-4 text-[#F5A524]" />
+                )}
+              </div>
               <div>
                 <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                   {isEn ? 'Dark Mode' : 'ডার্ক মোড'}
@@ -308,10 +394,10 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
               role="switch"
               aria-checked={isDark}
               onClick={onToggleTheme}
-              className={`min-h-[40px] px-3.5 rounded-xl text-xs font-semibold transition-colors ${
+              className={`min-h-[40px] px-3.5 rounded-xl text-xs font-bold transition-colors ${
                 isDark
-                  ? 'bg-teal-600 text-white'
-                  : 'bg-slate-200 text-slate-800 hover:bg-slate-300'
+                  ? 'bg-[#E2136E] text-white'
+                  : 'bg-slate-200 text-[#1F2430] hover:bg-slate-300'
               }`}
             >
               {isDark ? (isEn ? 'On' : 'চালু') : isEn ? 'Off' : 'বন্ধ'}
@@ -319,14 +405,16 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
           </div>
 
           {/* Count All Expenses in Budget Toggle */}
-          <div className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800">
+          <div className="flex items-center justify-between gap-3 p-3.5 rounded-[18px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536]">
             <div className="flex items-center gap-3">
-              <PieChart className="w-5 h-5 text-teal-700 dark:text-teal-400 shrink-0" />
+              <div className="w-9 h-9 rounded-full bg-[#FDE7F1] dark:bg-[#E2136E]/15 flex items-center justify-center shrink-0">
+                <PieChart className="w-4 h-4 text-[#E2136E] dark:text-[#FF4D94]" />
+              </div>
               <div>
-                <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                <p className="text-sm font-semibold text-[#1F2430] dark:text-[#F1EEF5]">
                   {isEn ? 'Count all expenses in budget' : 'সব খরচ বাজেটে ধরুন'}
                 </p>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
+                <p className="text-xs text-[#7A8190] dark:text-slate-400">
                   {data.settings.countExpensesInBudget
                     ? isEn
                       ? 'On: every daily expense counts in the monthly budget'
@@ -342,10 +430,10 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
               role="switch"
               aria-checked={data.settings.countExpensesInBudget}
               onClick={onToggleCountExpensesInBudget}
-              className={`min-h-[40px] px-3.5 rounded-xl text-xs font-semibold transition-colors shrink-0 ${
+              className={`min-h-[40px] px-3.5 rounded-xl text-xs font-bold transition-colors shrink-0 ${
                 data.settings.countExpensesInBudget
-                  ? 'bg-teal-600 text-white'
-                  : 'bg-slate-200 dark:bg-slate-800 text-slate-800 dark:text-slate-200 hover:bg-slate-300'
+                  ? 'bg-[#E2136E] text-white'
+                  : 'bg-slate-200 dark:bg-[#2A2536] text-[#1F2430] dark:text-slate-200 hover:bg-slate-300'
               }`}
             >
               {data.settings.countExpensesInBudget
@@ -358,19 +446,64 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
             </button>
           </div>
 
+          {/* Budget Carry Forward Toggle */}
+          <div className="p-3.5 rounded-[18px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-full bg-[#1FA971]/10 flex items-center justify-center shrink-0">
+                <RotateCcw className="w-4 h-4 text-[#1FA971] dark:text-[#34D399]" />
+              </div>
+              <div>
+                <p className="text-sm font-semibold text-[#1F2430] dark:text-[#F1EEF5]">
+                  {isEn ? 'Carry Forward Leftover Budget' : 'বাকি বাজেট পরের মাসে যোগ করুন'}
+                </p>
+                <p className="text-xs text-[#7A8190] dark:text-slate-400">
+                  {data.settings.budgetCarryForward
+                    ? isEn
+                      ? 'On: Unspent budget automatically rolls over to the next month'
+                      : 'চালু: চলতি মাসের অবশিষ্টাংশ পরবর্তী মাসের বাজেটে যোগ হবে'
+                    : isEn
+                      ? 'Off: Each month starts with its own clean budget (default)'
+                      : 'বন্ধ: প্রতি মাসের বাজেট আলাদা থাকে (ডিফল্ট)'}
+                </p>
+              </div>
+            </div>
+            {onToggleBudgetCarryForward && (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={Boolean(data.settings.budgetCarryForward)}
+                onClick={onToggleBudgetCarryForward}
+                className={`min-h-[40px] px-3.5 rounded-xl text-xs font-bold transition-colors shrink-0 ${
+                  data.settings.budgetCarryForward
+                    ? 'bg-[#1FA971] text-white'
+                    : 'bg-slate-200 dark:bg-[#2A2536] text-[#1F2430] dark:text-slate-200 hover:bg-slate-300'
+                }`}
+              >
+                {data.settings.budgetCarryForward
+                  ? isEn
+                    ? 'On'
+                    : 'চালু'
+                  : isEn
+                    ? 'Off'
+                    : 'বন্ধ'}
+              </button>
+            )}
+          </div>
+
+
           {/* Low Balance Alert Thresholds */}
           <form
             onSubmit={handleSaveLowBalance}
-            className="p-3.5 rounded-2xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 space-y-2.5"
+            className="p-3.5 rounded-[18px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] space-y-2.5"
           >
             <div className="flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
-              <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              <AlertTriangle className="w-4 h-4 text-[#F5A524] shrink-0" />
+              <p className="text-sm font-semibold text-[#1F2430] dark:text-[#F1EEF5]">
                 {isEn ? 'Low Balance Alert Thresholds' : 'কম ব্যালেন্স সতর্কতার সীমা'}
               </p>
             </div>
             <div>
-              <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+              <label className="block text-[11px] font-medium text-[#7A8190] dark:text-slate-400 mb-1">
                 {isEn ? 'Total Available Balance Alert (৳)' : 'মোট ব্যালেন্স এর নিচে নামলে সতর্কতা (৳)'}
               </label>
               <input
@@ -379,13 +512,13 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
                 placeholder={isEn ? 'e.g. 500 (0 = off)' : 'যেমন: ৫০০ (০ = বন্ধ)'}
                 value={lowTotalStr}
                 onChange={(e) => setLowTotalStr(e.target.value)}
-                className="w-full min-h-[40px] px-3 rounded-xl bg-white dark:bg-[#131A22] border border-slate-300 dark:border-slate-700 text-sm font-bold text-slate-900 dark:text-slate-100 tabular-nums"
+                className="w-full min-h-[40px] px-3 rounded-xl bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5] tabular-nums focus:outline-none focus:ring-2 focus:ring-[#E2136E]"
               />
             </div>
             <div className="grid grid-cols-3 gap-2">
               {CASH_ACCOUNTS.map((acc) => (
                 <div key={acc}>
-                  <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1 truncate">
+                  <label className="block text-[11px] text-[#7A8190] dark:text-slate-400 mb-1 truncate">
                     {getAccountLabel(acc, lang)}
                   </label>
                   <input
@@ -396,25 +529,25 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
                     onChange={(e) =>
                       setLowAccStrs((prev) => ({ ...prev, [acc]: e.target.value }))
                     }
-                    className="w-full min-h-[38px] px-2.5 rounded-lg bg-white dark:bg-[#131A22] border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-slate-100 tabular-nums"
+                    className="w-full min-h-[38px] px-2.5 rounded-lg bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-xs font-bold text-[#1F2430] dark:text-[#F1EEF5] tabular-nums"
                   />
                 </div>
               ))}
             </div>
             <button
               type="submit"
-              className="w-full min-h-[40px] rounded-xl bg-teal-700 hover:bg-teal-800 text-xs font-semibold text-white"
+              className="w-full min-h-[42px] rounded-[14px] bg-gradient-to-r from-[#E2136E] to-[#FF4D94] hover:brightness-105 text-xs font-bold text-white shadow-[0_4px_12px_rgba(226,19,110,0.2)]"
             >
               {isEn ? 'Save Thresholds' : 'সতর্কতার সীমা সেভ করুন'}
             </button>
           </form>
 
           {/* Notification Reminders */}
-          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 space-y-2.5">
+          <div className="p-3.5 rounded-[18px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Bell className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0" />
-                <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                <Bell className="w-4 h-4 text-[#E2136E] dark:text-[#FF4D94] shrink-0" />
+                <p className="text-sm font-semibold text-[#1F2430] dark:text-[#F1EEF5]">
                   {isEn ? 'Notification Reminders' : 'নোটিফিকেশন রিমাইন্ডার'}
                 </p>
               </div>
@@ -432,7 +565,7 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
                         : 'নোটিফিকেশন অনুমতি দেওয়া হয়নি'
                   );
                 }}
-                className="min-h-[32px] px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131A22] text-[11px] font-semibold text-slate-700 dark:text-slate-200"
+                className="min-h-[32px] px-2.5 rounded-lg border border-[#ECECF1] dark:border-[#2A2536] bg-white dark:bg-[#1C1923] text-[11px] font-semibold text-[#1F2430] dark:text-slate-200"
               >
                 {isEn ? 'Test Alert' : 'টেস্ট করুন'}
               </button>
@@ -449,6 +582,11 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
                   key: 'debtDueEnabled',
                   labelBn: 'ঋণ ও দেনা পরিশোধের তারিখ',
                   labelEn: 'Loan & debt due date alerts',
+                },
+                {
+                  key: 'storeCreditWeeklyEnabled',
+                  labelBn: 'বাকিতে ক্রয় সাপ্তাহিক রিমাইন্ডার',
+                  labelEn: 'Weekly store credit reminder',
                 },
                 {
                   key: 'lowBalanceEnabled',
@@ -473,10 +611,10 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
                     role="switch"
                     aria-checked={checked}
                     onClick={() => void toggleReminder(item.key)}
-                    className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold shrink-0 ${
+                    className={`min-h-[34px] px-3 rounded-lg text-xs font-bold shrink-0 ${
                       checked
-                        ? 'bg-teal-600 text-white'
-                        : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                        ? 'bg-[#E2136E] text-white'
+                        : 'bg-slate-200 dark:bg-[#2A2536] text-slate-700 dark:text-slate-300'
                     }`}
                   >
                     {checked ? (isEn ? 'On' : 'চালু') : isEn ? 'Off' : 'বন্ধ'}
@@ -486,8 +624,8 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
             })}
 
             {reminders.dailyEnabled && (
-              <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200 dark:border-slate-800">
-                <label className="text-xs text-slate-600 dark:text-slate-400">
+              <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#ECECF1] dark:border-[#2A2536]">
+                <label className="text-xs text-[#7A8190] dark:text-slate-400">
                   {isEn ? 'Daily reminder time' : 'দৈনিক রিমাইন্ডারের সময়'}
                 </label>
                 <input
@@ -499,23 +637,23 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
                       dailyTime: e.target.value || '21:00',
                     })
                   }
-                  className="min-h-[38px] px-2.5 rounded-lg bg-white dark:bg-[#131A22] border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-900 dark:text-slate-100"
+                  className="min-h-[38px] px-2.5 rounded-lg bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-xs font-semibold text-[#1F2430] dark:text-[#F1EEF5]"
                 />
               </div>
             )}
           </div>
 
           {/* Custom Categories Manager */}
-          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 space-y-2.5">
+          <div className="p-3.5 rounded-[18px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] space-y-2.5">
             <div className="flex items-center gap-2">
-              <FolderPlus className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0" />
-              <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              <FolderPlus className="w-4 h-4 text-[#E2136E] dark:text-[#FF4D94] shrink-0" />
+              <p className="text-sm font-semibold text-[#1F2430] dark:text-[#F1EEF5]">
                 {isEn ? 'Custom Categories' : 'কাস্টম ক্যাটাগরি'}
               </p>
             </div>
 
             {data.customCategories.length > 0 && (
-              <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-xl bg-white dark:bg-[#131A22] border border-slate-200 dark:border-slate-800 px-3">
+              <div className="divide-y divide-[#ECECF1] dark:divide-[#2A2536] rounded-xl bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] px-3">
                 {data.customCategories.map((c) => (
                   <div key={c.id} className="py-2 flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
@@ -524,7 +662,7 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
                         customCategories={data.customCategories}
                         className="w-4 h-4 shrink-0"
                       />
-                      <span className="text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">
+                      <span className="text-xs font-semibold text-[#1F2430] dark:text-slate-200 truncate">
                         {c.nameBn}
                         {c.nameEn && c.nameEn !== c.nameBn ? ` · ${c.nameEn}` : ''}
                       </span>
@@ -552,7 +690,7 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
                     setCatNameBn(e.target.value);
                     setCatError('');
                   }}
-                  className="min-h-[38px] px-2.5 rounded-lg bg-white dark:bg-[#131A22] border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100"
+                  className="min-h-[38px] px-2.5 rounded-lg bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-xs text-[#1F2430] dark:text-[#F1EEF5]"
                 />
                 <input
                   type="text"
@@ -562,14 +700,14 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
                     setCatNameEn(e.target.value);
                     setCatError('');
                   }}
-                  className="min-h-[38px] px-2.5 rounded-lg bg-white dark:bg-[#131A22] border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100"
+                  className="min-h-[38px] px-2.5 rounded-lg bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-xs text-[#1F2430] dark:text-[#F1EEF5]"
                 />
               </div>
               <div className="flex gap-2">
                 <select
                   value={catGroupId}
                   onChange={(e) => setCatGroupId(e.target.value as CategoryGroupId)}
-                  className="flex-1 min-h-[38px] px-2.5 rounded-lg bg-white dark:bg-[#131A22] border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-slate-100"
+                  className="flex-1 min-h-[38px] px-2.5 rounded-lg bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-xs text-[#1F2430] dark:text-[#F1EEF5]"
                 >
                   {CATEGORY_GROUPS.filter((g) => g.id !== 'system').map((g) => (
                     <option key={g.id} value={g.id}>
@@ -579,7 +717,7 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
                 </select>
                 <button
                   type="submit"
-                  className="min-h-[38px] px-3 rounded-lg bg-teal-700 hover:bg-teal-800 text-xs font-semibold text-white whitespace-nowrap"
+                  className="min-h-[38px] px-3 rounded-lg bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-xs font-bold text-white whitespace-nowrap"
                 >
                   {isEn ? '+ Add' : '+ যোগ করুন'}
                 </button>
@@ -589,19 +727,19 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
           </div>
 
           {/* PIN Lock */}
-          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 space-y-3">
+          <div className="p-3.5 rounded-[18px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-3">
                 {data.settings.pinEnabled ? (
-                  <ShieldCheck className="w-5 h-5 text-teal-700 dark:text-teal-400 shrink-0" />
+                  <ShieldCheck className="w-5 h-5 text-[#1FA971] dark:text-[#34D399] shrink-0" />
                 ) : (
-                  <Lock className="w-5 h-5 text-slate-500 dark:text-slate-400 shrink-0" />
+                  <Lock className="w-5 h-5 text-[#7A8190] dark:text-slate-400 shrink-0" />
                 )}
                 <div>
-                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  <p className="text-sm font-semibold text-[#1F2430] dark:text-[#F1EEF5]">
                     {isEn ? 'PIN Lock Security' : 'পিন লক নিরাপত্তা'}
                   </p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                  <p className="text-xs text-[#7A8190] dark:text-slate-400">
                     {data.settings.pinEnabled
                       ? isEn
                         ? '4-digit PIN required to open'
@@ -620,7 +758,7 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
                       setPinMode(pinMode === 'setup' ? 'idle' : 'setup');
                       setPinError('');
                     }}
-                    className="min-h-[38px] px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200"
+                    className="min-h-[38px] px-2.5 rounded-lg border border-[#ECECF1] dark:border-[#2A2536] text-xs font-medium text-[#1F2430] dark:text-slate-200"
                   >
                     {isEn ? 'Change' : 'বদলান'}
                   </button>
@@ -643,7 +781,7 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
                     setPinMode(pinMode === 'setup' ? 'idle' : 'setup');
                     setPinError('');
                   }}
-                  className="min-h-[40px] px-3 rounded-xl bg-teal-700 text-xs font-semibold text-white hover:bg-teal-800"
+                  className="min-h-[40px] px-3 rounded-xl bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-xs font-bold text-white"
                 >
                   {isEn ? 'Set PIN' : 'সেট করুন'}
                 </button>
@@ -651,8 +789,8 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
             </div>
 
             {pinMode === 'setup' && (
-              <form onSubmit={handleSavePin} className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">
+              <form onSubmit={handleSavePin} className="pt-2 border-t border-[#ECECF1] dark:border-[#2A2536] space-y-2.5">
+                <label className="block text-xs font-medium text-[#7A8190] dark:text-slate-400">
                   {isEn
                     ? 'Enter new 4-digit PIN (e.g. 1234)'
                     : `নতুন ৪ সংখ্যার পিন লিখুন (যেমন: ${formatDigits('1234', lang)})`}
@@ -668,11 +806,11 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
                       setPinError('');
                     }}
                     placeholder="••••"
-                    className="flex-1 min-h-[44px] px-3 rounded-xl bg-white dark:bg-[#131A22] border border-slate-300 dark:border-slate-700 text-base tracking-widest text-center text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600"
+                    className="flex-1 min-h-[44px] px-3 rounded-xl bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-base tracking-widest text-center text-[#1F2430] dark:text-[#F1EEF5] focus:outline-none focus:ring-2 focus:ring-[#E2136E]"
                   />
                   <button
                     type="submit"
-                    className="min-h-[44px] px-4 rounded-xl bg-teal-700 text-sm font-semibold text-white hover:bg-teal-800"
+                    className="min-h-[44px] px-4 rounded-xl bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-sm font-bold text-white"
                   >
                     {isEn ? 'Save' : 'সংরক্ষণ'}
                   </button>
@@ -682,8 +820,174 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
             )}
           </div>
 
+          {/* Report Link Configuration (রিপোর্ট লিংক) */}
+          <form
+            onSubmit={handleSaveReportUrl}
+            className="p-3.5 rounded-[18px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] space-y-3"
+          >
+            <div className="flex items-center gap-2">
+              <Globe className="w-5 h-5 text-[#E2136E] dark:text-[#FF4D94] shrink-0" />
+              <div>
+                <p className="text-sm font-semibold text-[#1F2430] dark:text-[#F1EEF5]">
+                  {isEn ? 'Report Image Link (রিপোর্ট লিংক)' : 'রিপোর্ট লিংক'}
+                </p>
+                <p className="text-xs text-[#7A8190] dark:text-slate-400">
+                  {isEn
+                    ? 'The fixed web address where Chrome opens and renders report.html'
+                    : 'Chrome-এ ছবি রিপোর্ট তৈরির মূল ঠিকানা (report.html)'}
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <input
+                type="url"
+                value={reportUrlInput}
+                onChange={(e) => setReportUrlInput(e.target.value)}
+                placeholder={REPORT_PAGE_URL}
+                className="w-full min-h-[42px] px-3 rounded-xl bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-xs font-mono text-[#1F2430] dark:text-[#F1EEF5] break-all focus:outline-none focus:ring-2 focus:ring-[#E2136E]"
+              />
+            </div>
+
+            <div className="flex flex-wrap gap-2 pt-1">
+              <button
+                type="submit"
+                className="flex-1 min-h-[38px] px-3 rounded-xl bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-xs font-bold text-white whitespace-nowrap"
+              >
+                {isEn ? 'Save' : 'সংরক্ষণ'}
+              </button>
+              <button
+                type="button"
+                onClick={handleResetDefaultReportUrl}
+                className="min-h-[38px] px-3 rounded-xl border border-[#ECECF1] dark:border-[#2A2536] bg-white dark:bg-[#1C1923] text-xs font-semibold text-[#1F2430] dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/5 flex items-center justify-center gap-1.5 whitespace-nowrap"
+              >
+                <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                <span>{isEn ? 'Reset to Default' : 'ডিফল্টে ফিরুন'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleTestReportUrl()}
+                className="min-h-[38px] px-3 rounded-xl border border-[#E2136E]/25 bg-[#FDE7F1] dark:bg-[#E2136E]/15 text-xs font-semibold text-[#E2136E] dark:text-[#FF4D94] hover:brightness-95 flex items-center justify-center gap-1.5 whitespace-nowrap"
+              >
+                <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                <span>{isEn ? 'Open Test Link' : 'টেস্ট লিংক খুলুন'}</span>
+              </button>
+            </div>
+          </form>
+
+          {/* Data Repair ("ডেটা ঠিক করুন") */}
+          <div className="p-3.5 rounded-[18px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] space-y-2.5">
+            <div className="flex items-center gap-2">
+              <Wrench className="w-4 h-4 text-[#E2136E] dark:text-[#FF4D94] shrink-0" />
+              <p className="text-sm font-semibold text-[#1F2430] dark:text-[#F1EEF5]">
+                {isEn ? 'Data Repair & Deduplication' : 'ডাটা ঠিক ও ডুপ্লিকেট দূর করুন'}
+              </p>
+            </div>
+            <p className="text-xs text-[#7A8190] dark:text-slate-400">
+              {isEn
+                ? 'Fix and merge duplicate loan/credit records and clean up data consistency.'
+                : 'ডুপ্লিকেট ঋণ বা ক্রেডিট রেকর্ড একত্র করুন এবং ডাটা ঠিক করুন।'}
+            </p>
+            {lastRepairResult && (
+              <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/25 px-3 py-2 text-xs font-semibold text-emerald-800 dark:text-emerald-300 tabular-nums">
+                {isEn ? lastRepairResult.summaryEn : lastRepairResult.summaryBn}
+              </div>
+            )}
+            <div className="flex gap-2 pt-1">
+              {onRepairData && (
+                <button
+                  type="button"
+                  onClick={() => onRepairData()}
+                  className="flex-1 min-h-[40px] px-3 rounded-xl bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-xs font-bold text-white shadow-xs"
+                >
+                  {isEn ? 'Fix Data Now' : 'ডেটা ঠিক করুন'}
+                </button>
+              )}
+              {hasRepairBackup && onUndoDataRepair && (
+                <button
+                  type="button"
+                  onClick={() => onUndoDataRepair()}
+                  className="min-h-[40px] px-3 rounded-xl border border-[#ECECF1] dark:border-[#2A2536] bg-white dark:bg-[#1C1923] text-xs font-semibold text-[#1F2430] dark:text-slate-200 hover:bg-slate-100 flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                  <span>{isEn ? 'Undo Repair' : 'আগের অবস্থায় ফিরুন'}</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Data Consistency Check ("ডেটা মিল চেক") */}
+          <div className="p-3.5 rounded-[18px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] space-y-2.5">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-[#1FA971] dark:text-[#34D399] shrink-0" />
+              <p className="text-sm font-semibold text-[#1F2430] dark:text-[#F1EEF5]">
+                {isEn ? 'Data Consistency Check (Balance Audit)' : 'ডেটা মিল চেক (ব্যালেন্স অডিট)'}
+              </p>
+            </div>
+            <p className="text-xs text-[#7A8190] dark:text-slate-400">
+              {isEn
+                ? 'Verify that every month\'s closing balance equals the next month\'s opening balance and matches today\'s live balance.'
+                : 'প্রতি মাসের শেষ ব্যালেন্সের সাথে পরের মাসের শুরুর ব্যালেন্সের নিখুঁত মিল এবং আজকের লাইভ ব্যালেন্স যাচাই করুন।'}
+            </p>
+            {consistencyResult && (
+              <div
+                className={`rounded-xl p-3 border text-xs space-y-1.5 ${
+                  consistencyResult.allConsistent
+                    ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-800 dark:text-emerald-300'
+                    : 'bg-amber-500/10 border-amber-500/25 text-amber-800 dark:text-amber-300'
+                }`}
+              >
+                <p className="font-bold">
+                  {consistencyResult.allConsistent
+                    ? isEn
+                      ? '✓ All balances and carry-forwards are 100% consistent!'
+                      : '✓ সব মাসের ব্যালেন্স ও ক্যারি-ফরওয়ার্ড সম্পূর্ণ নির্ভুল ও মিলেছে!'
+                    : isEn
+                      ? '⚠ Some balance mismatches detected:'
+                      : '⚠ কিছু ব্যালেন্সে অমিল পাওয়া গেছে:'}
+                </p>
+                <div className="space-y-1">
+                  {(isEn ? consistencyResult.messagesEn : consistencyResult.messages).map(
+                    (msg, idx) => (
+                      <p key={idx} className="tabular-nums">
+                        {msg}
+                      </p>
+                    )
+                  )}
+                </div>
+              </div>
+            )}
+            <div className="pt-1">
+              <button
+                type="button"
+                disabled={checkingConsistency}
+                onClick={() => {
+                  setCheckingConsistency(true);
+                  setTimeout(() => {
+                    const res = runDataConsistencyCheck(data);
+                    setConsistencyResult(res);
+                    setCheckingConsistency(false);
+                  }, 120);
+                }}
+                className="w-full min-h-[40px] px-3 rounded-xl border border-[#ECECF1] dark:border-[#2A2536] bg-white dark:bg-[#1C1923] text-xs font-semibold text-[#1F2430] dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/5 flex items-center justify-center gap-1.5 transition-colors"
+              >
+                <ShieldCheck className="w-3.5 h-3.5 text-[#1FA971] dark:text-[#34D399]" />
+                <span>
+                  {checkingConsistency
+                    ? isEn
+                      ? 'Checking...'
+                      : 'চেক করা হচ্ছে...'
+                    : isEn
+                      ? 'Run Data Consistency Check'
+                      : 'ডেটা মিল চেক করুন'}
+                </span>
+              </button>
+            </div>
+          </div>
+
+
           {/* Backup & Restore */}
-          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 space-y-2.5">
+          <div className="p-3.5 rounded-[18px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] space-y-2.5">
             <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
               {isEn ? 'Backup & Restore (JSON)' : 'ডাটা ব্যাকআপ ও রিস্টোর (JSON)'}
             </p>
@@ -696,7 +1000,7 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
               <button
                 type="button"
                 onClick={handleExport}
-                className="min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131A22] flex items-center justify-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="min-h-[44px] px-3 rounded-xl border border-[#ECECF1] dark:border-[#2A2536] bg-white dark:bg-[#1C1923] flex items-center justify-center gap-2 text-xs font-semibold text-[#1F2430] dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/5"
               >
                 <Download className="w-4 h-4 shrink-0" />
                 <span>{isEn ? 'Export Backup' : 'ব্যাকআপ নিন'}</span>
@@ -704,7 +1008,7 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131A22] flex items-center justify-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="min-h-[44px] px-3 rounded-xl border border-[#ECECF1] dark:border-[#2A2536] bg-white dark:bg-[#1C1923] flex items-center justify-center gap-2 text-xs font-semibold text-[#1F2430] dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/5"
               >
                 <Upload className="w-4 h-4 shrink-0" />
                 <span>{isEn ? 'Restore File' : 'রিস্টোর করুন'}</span>
@@ -723,8 +1027,8 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
           <PWAInstallButton variant="full" lang={lang} />
 
           {/* Sample data & Reset */}
-          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-[#0B0F14] border border-slate-200 dark:border-slate-800 space-y-2.5">
-            <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+          <div className="p-3.5 rounded-[18px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] space-y-2.5">
+            <p className="text-sm font-semibold text-[#1F2430] dark:text-[#F1EEF5]">
               {isEn ? 'Sample Data & Reset' : 'নমুনা ও রিসেট'}
             </p>
 
@@ -732,7 +1036,7 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
               <button
                 type="button"
                 onClick={() => setConfirmSample(true)}
-                className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131A22] flex items-center justify-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="w-full min-h-[44px] px-3 rounded-xl border border-[#ECECF1] dark:border-[#2A2536] bg-white dark:bg-[#1C1923] flex items-center justify-center gap-2 text-xs font-semibold text-[#1F2430] dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/5"
               >
                 <Database className="w-4 h-4 shrink-0" />
                 <span>{isEn ? 'Load Sample Data' : 'নমুনা ডাটা লোড করুন'}</span>
@@ -748,7 +1052,7 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
                   <button
                     type="button"
                     onClick={() => setConfirmSample(false)}
-                    className="flex-1 min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300"
+                    className="flex-1 min-h-[38px] rounded-lg border border-[#ECECF1] dark:border-[#2A2536] text-xs font-medium text-[#1F2430] dark:text-slate-300"
                   >
                     {isEn ? 'No' : 'না'}
                   </button>
@@ -787,7 +1091,7 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
                   <button
                     type="button"
                     onClick={() => setConfirmReset(false)}
-                    className="flex-1 min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-300"
+                    className="flex-1 min-h-[38px] rounded-lg border border-[#ECECF1] dark:border-[#2A2536] text-xs font-medium text-[#1F2430] dark:text-slate-300"
                   >
                     {isEn ? 'Cancel' : 'বাতিল'}
                   </button>
@@ -802,6 +1106,54 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
                   >
                     {isEn ? 'Yes, Delete All' : 'হ্যাঁ, সব মুছুন'}
                   </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Developer Self-Test Section */}
+          <div className="rounded-2xl bg-slate-50 dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Wrench className="w-4 h-4 text-[#7C5CFC]" />
+                <h4 className="text-xs font-bold text-[#1F2430] dark:text-[#F1EEF5]">
+                  {isEn ? 'Developer Settle & Data Self-Test' : 'ডেভেলপার সেটেল ও ডাটা সেলফ-টেস্ট'}
+                </h4>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const res = runSettleControllerSelfTest();
+                  setSelfTestResult(res);
+                  if (res.allPassed) {
+                    onNotify(isEn ? 'All settle controller tests passed successfully!' : 'সব সেটেল টেস্ট সফলভাবে পাস করেছে!');
+                  } else {
+                    onNotify(isEn ? 'Some settle tests failed!' : 'কিছু সেটেল টেস্ট ব্যর্থ হয়েছে!');
+                  }
+                }}
+                className="min-h-[36px] px-3 rounded-xl bg-[#7C5CFC]/15 border border-[#7C5CFC]/30 text-xs font-bold text-[#7C5CFC] hover:bg-[#7C5CFC]/25"
+              >
+                {isEn ? 'Run Test' : 'টেস্ট রান করুন'}
+              </button>
+            </div>
+            {selfTestResult && (
+              <div className="space-y-2 pt-2 border-t border-[#ECECF1] dark:border-[#2A2536]">
+                <div className={`text-xs font-bold px-2.5 py-1.5 rounded-lg ${selfTestResult.allPassed ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-red-500/15 text-red-700 dark:text-red-300'}`}>
+                  {selfTestResult.allPassed
+                    ? (isEn ? '✓ All 4 Settle Flows Passed Cleanly without Reopening' : '✓ ৪টি সেটেল ফ্লোই সঠিকভাবে বন্ধ হয়েছে (রিওপেন হয়নি)')
+                    : (isEn ? '✗ Test issues detected' : '✗ টেস্টে ত্রুটি পাওয়া গেছে')}
+                </div>
+                <div className="space-y-1">
+                  {selfTestResult.results.map((r, idx) => (
+                    <div key={idx} className="flex items-center justify-between text-[11px] bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] px-2.5 py-1.5 rounded-lg">
+                      <span className="font-semibold text-[#1F2430] dark:text-slate-300">
+                        {isEn ? r.labelEn : r.labelBn}
+                      </span>
+                      <span className={r.ok ? 'text-emerald-600 font-bold' : 'text-red-600 font-bold'}>
+                        {r.ok ? (isEn ? 'Passed' : 'পাস') : (isEn ? 'Failed' : 'ফেইল')}
+                      </span>
+                    </div>
+                  ))}
                 </div>
               </div>
             )}
@@ -822,7 +1174,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, .
       aria-modal="true"
       aria-label={isEn ? 'Settings' : 'সেটিংস'}
     >
-      <div className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#131A22] border-t sm:border border-slate-200 dark:border-slate-800 p-5 shadow-2xl">
+      <div className="w-full sm:max-w-md max-h-full overflow-y-auto rounded-t-[24px] sm:rounded-[20px] bg-white dark:bg-[#1C1923] border-t sm:border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl animate-wallet-in">
         <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-3 sm:hidden" />
         <SettingsView onClose={onClose} {...rest} />
       </div>
