@@ -45,6 +45,7 @@ interface QuickExpenseSheetProps {
     nameBn: string;
     nameEn: string;
     groupId: CategoryGroupId;
+    emoji?: string;
   }) => string;
   onClose: () => void;
   onSave: (
@@ -490,15 +491,14 @@ export const QuickExpenseSheet: React.FC<QuickExpenseSheetProps> = ({
 
             <div className="wallet-receipt-card p-4 text-left space-y-2.5 bg-[#F6F6F8] dark:bg-[#121018]">
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <div className="w-8 h-8 rounded-full bg-[#FDF1EA] dark:bg-[#E8590C]/20 flex items-center justify-center shrink-0">
-                    <CategoryIcon
-                      categoryId={savedSummary.category}
-                      customCategories={customCategories}
-                      className="w-4 h-4 text-[#E8590C]"
-                    />
-                  </div>
-                  <span className="text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5] truncate">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <CategoryIcon
+                    categoryId={savedSummary.category}
+                    customCategories={customCategories}
+                    tile
+                    tileSize="sm"
+                  />
+                  <span className="text-sm font-bold text-[#1F2430] dark:text-[#F5EFF4] truncate">
                     {getCategoryLabel(savedSummary.category, lang, customCategories)}
                   </span>
                 </div>

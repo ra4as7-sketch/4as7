@@ -25,6 +25,10 @@ import {
   getTodayISO,
 } from '../utils/bengali';
 import { CATEGORY_GROUPS, getAllCategories } from '../utils/categories';
+import {
+  buildInitialErrandCategories,
+  hasErrandCategoryConflict,
+} from '../utils/errandCategories';
 import { isNativeCapacitor } from '../utils/notifications';
 import {
   BazarReportOptions,
@@ -32,6 +36,7 @@ import {
   BuiltHtmlReport,
   DailyReportOptions,
   EstimatedReportOptions,
+  FamilyReportOptions,
   MonthlyReportOptions,
   ReportKind,
   ReportLinkPart,
@@ -88,6 +93,26 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
     [data.bazarCustomNodes]
   );
 
+  const sortedErrands = useMemo(
+    () =>
+      [...(data.errands || [])].sort(
+        (a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt
+      ),
+    [data.errands]
+  );
+
+  const errandCategories = useMemo(() => {
+    const raw =
+      data.errandCategories && data.errandCategories.length > 0
+        ? data.errandCategories
+        : buildInitialErrandCategories(data.customCategories);
+    const unique: typeof raw = [];
+    for (const c of raw) {
+      if (!hasErrandCategoryConflict(unique, c)) unique.push(c);
+    }
+    return unique;
+  }, [data.errandCategories, data.customCategories]);
+
   const allExpenseCategories = useMemo(
     () => getAllCategories(data.customCategories, true),
     [data.customCategories]
@@ -115,6 +140,15 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
   const [bazarMonthKey, setBazarMonthKey] = useState(initialMonth || currentMonth);
   const [bazarCatFilter, setBazarCatFilter] = useState('all');
 
+  // Family options
+  const [familyMode, setFamilyMode] = useState<'month' | 'range' | 'errand'>('month');
+  const [familyScope, setFamilyScope] = useState<'all' | 'bazar' | 'errands'>('all');
+  const [familyErrandId, setFamilyErrandId] = useState<string>('');
+  const [familyFrom, setFamilyFrom] = useState(getOffsetIsoDate(-30));
+  const [familyTo, setFamilyTo] = useState(todayIso);
+  const [familyMonthKey, setFamilyMonthKey] = useState(initialMonth || currentMonth);
+  const [familyCatFilter, setFamilyCatFilter] = useState('all');
+
   // Estimated options
   const [estimatedMonthKey, setEstimatedMonthKey] = useState(initialMonth || currentMonth);
   const [estimatedStatus, setEstimatedStatus] = useState<'all' | 'pending' | 'completed'>('all');
@@ -135,10 +169,15 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
     setReportLang(data.settings.language);
     setMonthlyKey(initialMonth || currentMonth);
     setBazarMonthKey(initialMonth || currentMonth);
+    setFamilyMonthKey(initialMonth || currentMonth);
     setEstimatedMonthKey(initialMonth || currentMonth);
     setEstimatedStatus('all');
     setBazarTripId(sortedTrips[0]?.id || '');
     setBazarMode(sortedTrips.length > 0 && initialKind === 'bazar' ? 'trip' : 'month');
+    setFamilyErrandId(sortedErrands[0]?.id || '');
+    setFamilyMode('month');
+    setFamilyScope('all');
+    setFamilyCatFilter('all');
     setBuiltReport(null);
     setReportParts([]);
     setWasSplit(false);
@@ -146,7 +185,7 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
     setOpenedNotice(false);
     setCopiedPartIdx(null);
     setNoDataMessage(null);
-  }, [isOpen, initialKind, initialMonth, currentMonth, data.settings.language, sortedTrips]);
+  }, [isOpen, initialKind, initialMonth, currentMonth, data.settings.language, sortedTrips, sortedErrands]);
 
   if (!isOpen) return null;
 
@@ -181,6 +220,21 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
         includeNotes,
         categoryFilter: expenseCategoryFilter,
         status: estimatedStatus,
+      };
+      return opts;
+    }
+    if (kind === 'family') {
+      const opts: FamilyReportOptions = {
+        mode: familyMode,
+        scope: familyScope,
+        errandId: familyErrandId || sortedErrands[0]?.id,
+        fromDate: familyFrom,
+        toDate: familyTo,
+        monthKey: familyMonthKey,
+        lang: reportLang,
+        includeCharts,
+        includeNotes,
+        categoryFilter: familyCatFilter,
       };
       return opts;
     }
@@ -300,6 +354,9 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
     if (nextKind === 'bazar' && !bazarTripId && sortedTrips[0]) {
       setBazarTripId(sortedTrips[0].id);
     }
+    if (nextKind === 'family' && !familyErrandId && sortedErrands[0]) {
+      setFamilyErrandId(sortedErrands[0].id);
+    }
   };
 
   return (
@@ -341,12 +398,13 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
         {/* Report Type Switcher */}
         {!builtReport && (
           <div className="px-4 pt-3 shrink-0">
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-[16px] bg-[#ECECF1]/80 dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536]">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 p-1 rounded-[16px] bg-[#ECECF1]/80 dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536]">
               {(
                 [
                   { id: 'daily', bn: 'দৈনিক খরচ', en: 'Daily' },
                   { id: 'monthly', bn: 'মাসিক খরচ', en: 'Monthly' },
                   { id: 'bazar', bn: 'বাজারের খরচ', en: 'Bazar' },
+                  { id: 'family', bn: 'ফ্যামিলি খরচ', en: 'Family' },
                   { id: 'estimated', bn: 'সম্ভাব্য খরচ', en: 'Estimated' },
                 ] as const
               ).map((tab) => (
@@ -657,6 +715,157 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
                   </div>
                 )}
 
+                {/* Family Period & Scope Controls */}
+                {kind === 'family' && (
+                  <div className="space-y-2.5">
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(
+                        [
+                          { id: 'month', bn: 'মাসিক', en: 'Month' },
+                          { id: 'range', bn: 'তারিখ সীমা', en: 'Range' },
+                          { id: 'errand', bn: 'নির্দিষ্ট কাজ', en: 'Single Errand' },
+                        ] as const
+                      ).map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => {
+                            setFamilyMode(m.id);
+                            setNoDataMessage(null);
+                          }}
+                          className={`min-h-[38px] px-2 rounded-[10px] text-xs font-semibold border transition-colors ${
+                            familyMode === m.id
+                              ? 'bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-white border-transparent shadow-xs'
+                              : 'bg-white dark:bg-[#1C1923] border-[#ECECF1] dark:border-[#2A2536] text-[#1F2430] dark:text-[#F1EEF5]'
+                          }`}
+                        >
+                          {isUiEn ? m.en : m.bn}
+                        </button>
+                      ))}
+                    </div>
+
+                    {familyMode !== 'errand' && (
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {(
+                          [
+                            { id: 'all', bn: 'বাজার + কাজ', en: 'All Family' },
+                            { id: 'bazar', bn: 'শুধু বাজার', en: 'Bazar Only' },
+                            { id: 'errands', bn: 'শুধু কাজ', en: 'Errands Only' },
+                          ] as const
+                        ).map((sc) => (
+                          <button
+                            key={sc.id}
+                            type="button"
+                            onClick={() => {
+                              setFamilyScope(sc.id);
+                              setNoDataMessage(null);
+                            }}
+                            className={`min-h-[36px] px-2 rounded-[10px] text-[11px] font-semibold border transition-colors ${
+                              familyScope === sc.id
+                                ? 'border-[#E2136E] bg-[#FDE7F1] dark:bg-[#FF4D94]/15 text-[#E2136E] dark:text-[#FF4D94]'
+                                : 'bg-white dark:bg-[#1C1923] border-[#ECECF1] dark:border-[#2A2536] text-[#7A8190] dark:text-slate-400'
+                            }`}
+                          >
+                            {isUiEn ? sc.en : sc.bn}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {familyMode === 'errand' && (
+                      <div>
+                        {sortedErrands.length === 0 ? (
+                          <p className="text-xs text-amber-800 dark:text-amber-300 bg-[#F5A524]/15 rounded-[12px] p-3">
+                            {isUiEn
+                              ? 'No family errands found yet. Add an errand in Family → Errands first.'
+                              : 'এখনো কোনো ফ্যামিলি কাজ যোগ করা হয়নি। ফ্যামিলি → কাজ ট্যাব থেকে যোগ করুন।'}
+                          </p>
+                        ) : (
+                          <select
+                            value={familyErrandId || sortedErrands[0]?.id || ''}
+                            onChange={(e) => {
+                              setFamilyErrandId(e.target.value);
+                              setNoDataMessage(null);
+                            }}
+                            className="w-full min-h-[42px] px-3 rounded-[12px] bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-[#1F2430] dark:text-[#F1EEF5] focus:outline-none focus:ring-2 focus:ring-[#E2136E]"
+                          >
+                            {sortedErrands.map((err) => {
+                              const tot = err.lines.reduce((s, l) => s + l.amount, 0);
+                              return (
+                                <option key={err.id} value={err.id}>
+                                  {err.title} · {formatBengaliDate(err.date, false, uiLang)} ·{' '}
+                                  {formatTaka(tot, { lang: uiLang })}
+                                </option>
+                              );
+                            })}
+                          </select>
+                        )}
+                      </div>
+                    )}
+
+                    {familyMode === 'month' && (
+                      <div className="flex items-center justify-between gap-2 bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] rounded-[14px] p-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFamilyMonthKey(getPrevMonthKey(familyMonthKey));
+                            setNoDataMessage(null);
+                          }}
+                          className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-[#1F2430] dark:text-[#F1EEF5] hover:bg-[#FDE7F1]/60 dark:hover:bg-[#FF4D94]/10"
+                        >
+                          <ChevronLeft className="w-4 h-4" />
+                        </button>
+                        <span className="text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5]">
+                          {formatBengaliMonthYear(familyMonthKey, uiLang)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFamilyMonthKey(getNextMonthKey(familyMonthKey));
+                            setNoDataMessage(null);
+                          }}
+                          className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-[#1F2430] dark:text-[#F1EEF5] hover:bg-[#FDE7F1]/60 dark:hover:bg-[#FF4D94]/10"
+                        >
+                          <ChevronRight className="w-4 h-4" />
+                        </button>
+                      </div>
+                    )}
+
+                    {familyMode === 'range' && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[#7A8190] dark:text-slate-400 mb-1">
+                            {isUiEn ? 'From Date' : 'শুরুর তারিখ'}
+                          </label>
+                          <input
+                            type="date"
+                            value={familyFrom}
+                            onChange={(e) => {
+                              if (e.target.value) setFamilyFrom(e.target.value);
+                              setNoDataMessage(null);
+                            }}
+                            className="w-full min-h-[42px] px-3 rounded-[12px] bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-[#1F2430] dark:text-[#F1EEF5] focus:outline-none focus:ring-2 focus:ring-[#E2136E]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[#7A8190] dark:text-slate-400 mb-1">
+                            {isUiEn ? 'To Date' : 'শেষ তারিখ'}
+                          </label>
+                          <input
+                            type="date"
+                            value={familyTo}
+                            onChange={(e) => {
+                              if (e.target.value) setFamilyTo(e.target.value);
+                              setNoDataMessage(null);
+                            }}
+                            className="w-full min-h-[42px] px-3 rounded-[12px] bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-[#1F2430] dark:text-[#F1EEF5] focus:outline-none focus:ring-2 focus:ring-[#E2136E]"
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {/* Estimated Expenses Period & Status Controls */}
                 {kind === 'estimated' && (
                   <div className="space-y-2.5">
@@ -811,6 +1020,31 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
                           {getBazarNodeName(l1, uiLang)}
                         </option>
                       ))}
+                    </select>
+                  ) : kind === 'family' ? (
+                    <select
+                      value={familyCatFilter}
+                      onChange={(e) => {
+                        setFamilyCatFilter(e.target.value);
+                        setNoDataMessage(null);
+                      }}
+                      className="w-full min-h-[42px] px-3 rounded-[12px] bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-[#1F2430] dark:text-[#F1EEF5] focus:outline-none focus:ring-2 focus:ring-[#E2136E]"
+                    >
+                      <option value="all">{isUiEn ? 'All Categories' : 'সব ক্যাটাগরি'}</option>
+                      <optgroup label={isUiEn ? 'Family Errand Categories' : 'ফ্যামিলি কাজের ক্যাটাগরি'}>
+                        {errandCategories.map((ec) => (
+                          <option key={ec.id} value={`errand:${ec.id}`}>
+                            {ec.emoji} {isUiEn ? ec.nameEn : ec.nameBn}
+                          </option>
+                        ))}
+                      </optgroup>
+                      <optgroup label={isUiEn ? 'Bazar Categories' : 'বাজারের ক্যাটাগরি'}>
+                        {bazarCatalog.l1.map((l1) => (
+                          <option key={l1.id} value={`bazar:${l1.id}`}>
+                            {getBazarNodeName(l1, uiLang)}
+                          </option>
+                        ))}
+                      </optgroup>
                     </select>
                   ) : (
                     <select
@@ -978,7 +1212,8 @@ export const ReportImageModal: React.FC<ReportImageModalProps> = ({
               onClick={() => void handleCreateReportImage()}
               disabled={
                 busyAction !== null ||
-                (kind === 'bazar' && bazarMode === 'trip' && sortedTrips.length === 0)
+                (kind === 'bazar' && bazarMode === 'trip' && sortedTrips.length === 0) ||
+                (kind === 'family' && familyMode === 'errand' && sortedErrands.length === 0)
               }
               className="w-full min-h-[48px] px-4 rounded-[14px] wallet-btn-primary text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-50"
             >

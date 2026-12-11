@@ -2,6 +2,7 @@ import { REPORT_MAX_URL_LENGTH } from '../config/reportViewer';
 import {
   AccountId,
   BazarFinishedTrip,
+  FamilyErrand,
   HisabData,
   Language,
 } from '../types';
@@ -35,22 +36,26 @@ import {
 import { computeMonthBalances } from './balanceCarryForward';
 import { matchesExpenseCategoryFilter } from './exports';
 
+import { buildInitialErrandCategories } from './errandCategories';
 import {
   BazarReportPayload,
   CompactBazarItem,
   CompactBazarTrip,
+  CompactErrandLine,
   CompactEstimatedItem,
   CompactEstimatedReportRow,
   CompactExpenseRow,
+  CompactFamilyErrand,
   CompactReportPayload,
   CompactResolvedCategory,
   compressPayloadToBase64Url,
   DailyReportPayload,
   EstimatedReportPayload,
+  FamilyReportPayload,
   MonthlyReportPayload,
 } from './reportPayload';
 
-export type ReportKind = 'daily' | 'monthly' | 'bazar' | 'estimated';
+export type ReportKind = 'daily' | 'monthly' | 'bazar' | 'estimated' | 'family';
 
 export interface DailyReportOptions {
   mode: 'single' | 'range';
@@ -91,11 +96,25 @@ export interface EstimatedReportOptions {
   status: 'all' | 'pending' | 'completed';
 }
 
+export interface FamilyReportOptions {
+  mode: 'month' | 'range' | 'errand';
+  scope?: 'all' | 'bazar' | 'errands';
+  errandId?: string;
+  fromDate?: string;
+  toDate?: string;
+  monthKey?: string;
+  lang: Language;
+  includeCharts: boolean;
+  includeNotes: boolean;
+  categoryFilter: string;
+}
+
 export type ReportOptions =
   | DailyReportOptions
   | MonthlyReportOptions
   | BazarReportOptions
-  | EstimatedReportOptions;
+  | EstimatedReportOptions
+  | FamilyReportOptions;
 
 export interface BuiltHtmlReport {
   hasData: boolean;
@@ -622,7 +641,7 @@ function toCompactBazarTrip(
   data: HisabData,
   trip: BazarFinishedTrip,
   items: BazarFinishedTrip['items'],
-  opts: BazarReportOptions
+  opts: { lang: Language; includeNotes: boolean }
 ): CompactBazarTrip {
   const isHome =
     (trip.sourceType || (trip.linkedExpenseIds.length === 0 ? 'home_budget' : 'own_money')) ===
@@ -920,6 +939,256 @@ function buildEstimatedPayload(
   };
 }
 
+function toCompactFamilyErrand(
+  data: HisabData,
+  errand: FamilyErrand,
+  lines: FamilyErrand['lines'],
+  opts: { lang: Language; includeNotes: boolean }
+): CompactFamilyErrand {
+  const extraCashAdded = (errand.extraCashHistory || []).reduce((s, x) => s + x.amount, 0);
+  const totalBudget = (errand.budgetReceived || 0) + extraCashAdded;
+  const homeSpent = errand.lines
+    .filter((l) => l.paidFrom === 'home_budget')
+    .reduce((s, l) => s + l.amount, 0);
+  const ownSpent = errand.lines
+    .filter((l) => l.paidFrom === 'own_money')
+    .reduce((s, l) => s + l.amount, 0);
+
+  const linkedDebt = errand.linkedDebtTxId
+    ? data.debtTransactions.find((d) => d.id === errand.linkedDebtTxId)
+    : undefined;
+  const debtSummary = linkedDebt ? getBazarExtraDebtSummary(linkedDebt) : null;
+
+  const resolutions = [...(linkedDebt?.bazarResolutions || [])]
+    .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt)
+    .map((r) => ({
+      k: r.kind,
+      d: r.date,
+      ts: r.createdAt,
+      amt: r.amount,
+      ...(r.account ? { acc: r.account } : {}),
+      ...(opts.includeNotes && r.note ? { n: r.note } : {}),
+    }));
+
+  const compactLines: CompactErrandLine[] = [...lines]
+    .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt)
+    .map((l) => ({
+      t: l.title,
+      amt: l.amount,
+      c: l.categoryId,
+      d: l.date,
+      pf: l.paidFrom,
+      ...(l.ownAccount ? { acc: l.ownAccount } : {}),
+      ...(opts.includeNotes && l.note ? { n: l.note } : {}),
+    }));
+
+  return {
+    id: errand.id,
+    t: errand.title,
+    c: errand.categoryId,
+    d: errand.date,
+    ...(errand.fromWhom ? { fw: errand.fromWhom } : {}),
+    st: errand.status,
+    b: totalBudget,
+    hs: homeSpent,
+    os: ownSpent,
+    ...(errand.leftoverReturnedAmount ? { lRet: errand.leftoverReturnedAmount } : {}),
+    ...(errand.leftoverKeptAmount ? { lKept: errand.leftoverKeptAmount } : {}),
+    ...(errand.extraPaidByOwn ? { exOwn: errand.extraPaidByOwn } : {}),
+    ...(errand.extraPaidAccount ? { exAcc: errand.extraPaidAccount } : {}),
+    ...(errand.extraResolution ? { exRes: errand.extraResolution } : {}),
+    ...(debtSummary
+      ? {
+          debt: {
+            tot: debtSummary.totalExtra,
+            rec: debtSummary.received,
+            wo: debtSummary.writtenOff,
+            rem: debtSummary.remaining,
+            st: debtSummary.status,
+            ...(linkedDebt?.account ? { acc: linkedDebt.account } : {}),
+            res: resolutions,
+          },
+        }
+      : {}),
+    ...(opts.includeNotes && errand.note ? { n: errand.note } : {}),
+    lines: compactLines,
+  };
+}
+
+function buildFamilyPayload(
+  data: HisabData,
+  opts: FamilyReportOptions
+): FamilyReportPayload | null {
+  const lang = opts.lang;
+  const isEn = lang === 'en';
+  const scope = opts.mode === 'errand' ? 'errands' : opts.scope || 'all';
+  const cf = opts.categoryFilter || 'all';
+  const isBazarCatFilter = cf.startsWith('bazar:');
+  const isErrandCatFilter = cf.startsWith('errand:');
+  const bazarTargetL1 = isBazarCatFilter ? cf.slice(6) : null;
+  const errandTargetCat = isErrandCatFilter ? cf.slice(7) : null;
+
+  const catalog: ResolvedBazarCatalog = resolveBazarCatalog(data.bazarCustomNodes);
+  const allErrandCats =
+    data.errandCategories && data.errandCategories.length > 0
+      ? data.errandCategories
+      : buildInitialErrandCategories(data.customCategories);
+  const errandCatMap = new Map(allErrandCats.map((c) => [c.id, c]));
+
+  const lo =
+    opts.fromDate && opts.toDate
+      ? opts.fromDate <= opts.toDate
+        ? opts.fromDate
+        : opts.toDate
+      : opts.fromDate || '0000-00-00';
+  const hi =
+    opts.fromDate && opts.toDate
+      ? opts.fromDate <= opts.toDate
+        ? opts.toDate
+        : opts.fromDate
+      : opts.toDate || '9999-12-31';
+
+  // 1. Filter Bazar trips
+  const history = [...(data.bazarHistory || [])].sort(
+    (a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt
+  );
+  const selectedTrips =
+    scope === 'errands' || isErrandCatFilter
+      ? []
+      : history.filter((t) => {
+          if (opts.mode === 'month') {
+            return opts.monthKey ? getMonthKeyFromDate(t.date) === opts.monthKey : true;
+          }
+          if (opts.mode === 'range') {
+            return t.date >= lo && t.date <= hi;
+          }
+          return false;
+        });
+
+  const filteredByTrip = selectedTrips
+    .map((trip) => ({
+      trip,
+      items: trip.items.filter((it) => !bazarTargetL1 || it.l1Id === bazarTargetL1),
+    }))
+    .filter((entry) => entry.items.length > 0);
+
+  // 2. Filter Family errands
+  const errandsList = [...(data.errands || [])].sort(
+    (a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt
+  );
+  const selectedErrands =
+    scope === 'bazar' || isBazarCatFilter
+      ? []
+      : errandsList.filter((err) => {
+          if (opts.mode === 'errand') {
+            return opts.errandId ? err.id === opts.errandId : false;
+          }
+          if (opts.mode === 'month' && opts.monthKey) {
+            return (
+              getMonthKeyFromDate(err.date) === opts.monthKey ||
+              err.lines.some((l) => getMonthKeyFromDate(l.date) === opts.monthKey)
+            );
+          }
+          if (opts.mode === 'range') {
+            return (
+              (err.date >= lo && err.date <= hi) ||
+              err.lines.some((l) => l.date >= lo && l.date <= hi)
+            );
+          }
+          return true;
+        });
+
+  const filteredByErrand = selectedErrands
+    .map((err) => {
+      const catLines = errandTargetCat
+        ? err.lines.filter((l) => l.categoryId === errandTargetCat)
+        : err.lines;
+      return { err, lines: catLines };
+    })
+    .filter(({ err, lines }) => {
+      if (!errandTargetCat) return true;
+      return lines.length > 0 || (err.lines.length === 0 && err.categoryId === errandTargetCat);
+    });
+
+  if (filteredByTrip.length === 0 && filteredByErrand.length === 0) return null;
+
+  const l1Dict: Record<string, { bn: string; en: string }> = {};
+  for (const { items } of filteredByTrip) {
+    for (const it of items) {
+      if (!l1Dict[it.l1Id]) {
+        const node = catalog.l1Map.get(it.l1Id);
+        l1Dict[it.l1Id] = {
+          bn: node ? getBazarNodeName(node, 'bn') : it.l1Id,
+          en: node ? getBazarNodeName(node, 'en') : it.l1Id,
+        };
+      }
+    }
+  }
+
+  const eCatsDict: FamilyReportPayload['eCats'] = {};
+  const addErrCat = (cid: string) => {
+    if (!cid || eCatsDict[cid]) return;
+    const found = errandCatMap.get(cid);
+    if (found) {
+      eCatsDict[cid] = {
+        bn: found.nameBn,
+        en: found.nameEn,
+        color: found.color,
+        emoji: found.emoji,
+      };
+    } else {
+      eCatsDict[cid] = {
+        bn: getCategoryLabel(cid, 'bn', data.customCategories),
+        en: getCategoryLabel(cid, 'en', data.customCategories),
+        color: getCategoryColor(cid, data.customCategories),
+      };
+    }
+  };
+  for (const { err, lines } of filteredByErrand) {
+    addErrCat(err.categoryId);
+    for (const l of lines) addErrCat(l.categoryId);
+  }
+
+  const title = isEn ? 'Family Expense Report' : 'ফ্যামিলি খরচের রিপোর্ট';
+  let periodLabel = isEn ? 'Family Expenses' : 'ফ্যামিলি খরচ';
+  if (opts.mode === 'errand' && filteredByErrand[0]) {
+    const firstErr = filteredByErrand[0].err;
+    periodLabel = `${firstErr.title} · ${formatBengaliDate(firstErr.date, false, lang)}`;
+  } else if (opts.mode === 'month' && opts.monthKey) {
+    periodLabel = formatBengaliMonthYear(opts.monthKey, lang);
+  } else if (opts.mode === 'range' && opts.fromDate && opts.toDate) {
+    periodLabel = `${formatBengaliDate(lo, false, lang)} — ${formatBengaliDate(hi, false, lang)}`;
+  }
+
+  const trips = filteredByTrip.map(({ trip, items }) =>
+    toCompactBazarTrip(data, trip, items, opts)
+  );
+  const errands = filteredByErrand.map(({ err, lines }) =>
+    toCompactFamilyErrand(data, err, lines, opts)
+  );
+
+  return {
+    v: 1,
+    k: 'family',
+    l: lang,
+    t: title,
+    p: periodLabel,
+    g: getTodayISO(),
+    c: opts.includeCharts,
+    n: opts.includeNotes,
+    cf,
+    fMode: opts.mode,
+    fScope: scope,
+    ...(opts.fromDate ? { from: lo } : {}),
+    ...(opts.toDate ? { to: hi } : {}),
+    ...(opts.monthKey ? { m: opts.monthKey } : {}),
+    l1: l1Dict,
+    eCats: eCatsDict,
+    trips,
+    errands,
+  };
+}
+
 export function buildCompactReportPayload(
   data: HisabData,
   kind: ReportKind,
@@ -928,6 +1197,7 @@ export function buildCompactReportPayload(
   if (kind === 'daily') return buildDailyPayload(data, options as DailyReportOptions);
   if (kind === 'monthly') return buildMonthlyPayload(data, options as MonthlyReportOptions);
   if (kind === 'estimated') return buildEstimatedPayload(data, options as EstimatedReportOptions);
+  if (kind === 'family') return buildFamilyPayload(data, options as FamilyReportOptions);
   return buildBazarPayload(data, options as BazarReportOptions);
 }
 
@@ -2863,12 +3133,392 @@ function renderEstimatedFromPayload(
   };
 }
 
+function renderCompactErrandCardAndTableHtml(
+  errand: CompactFamilyErrand,
+  eCats: FamilyReportPayload['eCats'],
+  includeNotes: boolean,
+  lang: Language
+): string {
+  const isEn = lang === 'en';
+  const catInfo = eCats[errand.c];
+  const catName = catInfo ? `${catInfo.emoji ? `${catInfo.emoji} ` : ''}${isEn ? catInfo.en : catInfo.bn}` : errand.c;
+  const statusBadge =
+    errand.st === 'completed'
+      ? `<span style="display:inline-block;padding:1px 6px;border-radius:4px;background:#DCFCE7;color:#15803D;font-weight:700;font-size:10.5px;">${escapeHtml(
+          isEn ? 'Completed' : 'সম্পন্ন'
+        )}</span>`
+      : `<span style="display:inline-block;padding:1px 6px;border-radius:4px;background:#FEF3C7;color:#B45309;font-weight:700;font-size:10.5px;">${escapeHtml(
+          isEn ? 'Active' : 'চলমান'
+        )}</span>`;
+
+  const totalSpent = errand.hs + errand.os;
+  const infoParts: string[] = [catName];
+  if (errand.fw) {
+    infoParts.push(`${isEn ? 'From: ' : 'দিয়েছেন: '}${errand.fw}`);
+  }
+  if (errand.b > 0) {
+    infoParts.push(`${isEn ? 'Home Budget: ' : 'বাড়ির বাজেট: '}${formatTaka(errand.b, { lang })}`);
+  }
+  if (errand.hs > 0) {
+    infoParts.push(`${isEn ? 'From Budget: ' : 'বাজেট থেকে: '}${formatTaka(errand.hs, { lang })}`);
+  }
+  if (errand.os > 0) {
+    infoParts.push(`${isEn ? 'Own Pocket: ' : 'নিজের পকেট: '}${formatTaka(errand.os, { lang })}`);
+  }
+  if ((errand.lRet || 0) > 0) {
+    infoParts.push(`${isEn ? 'Returned Home: ' : 'বাড়িতে ফেরত: '}${formatTaka(errand.lRet || 0, { lang })}`);
+  }
+  if ((errand.lKept || 0) > 0) {
+    infoParts.push(`${isEn ? 'Kept in Balance: ' : 'নিজের ব্যালেন্সে যোগ: '}${formatTaka(errand.lKept || 0, { lang })}`);
+  }
+
+  let extraDetailsHtml = '';
+  const extraOwnAmt = errand.exOwn || errand.debt?.tot || 0;
+  if (extraOwnAmt > 0 || errand.debt) {
+    const accName = getAccountLabel(errand.exAcc || errand.debt?.acc || 'cash', lang);
+    const st = errand.debt
+      ? getBazarDebtStatusMeta(errand.debt.st, lang)
+      : errand.exRes === 'writeoff'
+        ? { text: isEn ? 'Written Off (My Cost)' : 'ছেড়ে দিয়েছি (আমার খরচ)', color: '#B45309' }
+        : null;
+    const resolutions = [...(errand.debt?.res || [])].sort(
+      (a, b) => a.d.localeCompare(b.d) || a.ts - b.ts
+    );
+
+    const resolutionLis = resolutions
+      .map((r) => {
+        const dStr = formatShortBengaliDate(r.d, lang);
+        const noteSuffix = includeNotes && r.n ? ` — ${r.n}` : '';
+        if (r.k === 'receive') {
+          const toAcc = getAccountLabel(r.acc || 'cash', lang);
+          const line = isEn
+            ? `${dStr}: received ${formatTaka(r.amt, { lang })} → ${toAcc}${noteSuffix}`
+            : `${dStr}: ফেরত আদায় ${formatTaka(r.amt, { lang })} → ${toAcc}${noteSuffix}`;
+          return `<li style="color:#065F46;">• ${escapeHtml(line)}</li>`;
+        }
+        const line = isEn
+          ? `${dStr}: written off ${formatTaka(r.amt, { lang })} (my cost)${noteSuffix}`
+          : `${dStr}: ছেড়ে দেওয়া হয়েছে ${formatTaka(r.amt, { lang })} (আমার খরচ)${noteSuffix}`;
+        return `<li style="color:#92400E;">• ${escapeHtml(line)}</li>`;
+      })
+      .join('');
+
+    const paidFromLine = isEn
+      ? `Extra ${formatTaka(extraOwnAmt, { lang })} paid from ${accName}${st ? ` · Status: ${st.text}` : ''}`
+      : `নিজের পকেট থেকে অতিরিক্ত ${formatTaka(extraOwnAmt, { lang })} (${accName})${st ? ` · অবস্থা: ${st.text}` : ''}`;
+
+    extraDetailsHtml = `
+      <div class="report-trip-debt-box" style="margin-top:6px;">
+        <div style="font-size:11.5px;font-weight:700;color:${st ? st.color : '#334155'};">
+          ${escapeHtml(paidFromLine)}
+        </div>
+        ${resolutions.length > 0 ? `<ul class="report-action-list">${resolutionLis}</ul>` : ''}
+      </div>
+    `;
+  }
+
+  const linesFilteredTotal = errand.lines.reduce((s, l) => s + l.amt, 0);
+  const lineRowsHtml = errand.lines
+    .map((l) => {
+      const lc = eCats[l.c];
+      const lcLabel = lc ? `${lc.emoji ? `${lc.emoji} ` : ''}${isEn ? lc.en : lc.bn}` : l.c;
+      const paidLabel =
+        l.pf === 'home_budget'
+          ? isEn
+            ? 'Home Budget'
+            : 'বাড়ির বাজেট'
+          : `${isEn ? 'Own' : 'নিজের'} (${getAccountLabel(l.acc || 'cash', lang)})`;
+      return `
+        <tr>
+          <td style="white-space:nowrap;">${escapeHtml(formatShortBengaliDate(l.d, lang))}</td>
+          <td>
+            <div style="font-weight:600;color:#0F172A;">${escapeHtml(l.t)}</div>
+            ${includeNotes && l.n ? `<div style="font-size:10.5px;color:#64748B;">${escapeHtml(l.n)}</div>` : ''}
+          </td>
+          <td>${escapeHtml(lcLabel)}</td>
+          <td>${escapeHtml(paidLabel)}</td>
+          <td class="num" style="font-weight:700;">${escapeHtml(formatTaka(l.amt, { lang }))}</td>
+        </tr>
+      `;
+    })
+    .join('');
+
+  const lineCountTxt = formatCountUnit(errand.lines.length, 'entry', 'entries', 'খরচ', lang);
+
+  return `
+    <div class="report-trip-meta">
+      <div class="report-trip-meta-top" style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
+        <span style="font-size:13.5px;font-weight:700;color:#0F172A;">
+          ${escapeHtml(errand.t)} · ${escapeHtml(formatBengaliDate(errand.d, false, lang))} ${statusBadge}
+        </span>
+        <span class="num" style="font-size:13.5px;font-weight:700;color:#0F766E;">${escapeHtml(
+          `${isEn ? 'Spent: ' : 'মোট খরচ: '}${formatTaka(totalSpent, { lang })}`
+        )}</span>
+      </div>
+      <div class="report-trip-summary-line" style="font-size:11.5px;font-weight:600;color:#334155;">
+        ${escapeHtml(infoParts.join(' · '))}
+      </div>
+      ${extraDetailsHtml}
+      ${
+        includeNotes && errand.n
+          ? `<div style="font-size:11px;color:#475569;margin-top:4px;">${escapeHtml(
+              `${isEn ? 'Note: ' : 'নোট: '}${errand.n}`
+            )}</div>`
+          : ''
+      }
+    </div>
+    ${
+      errand.lines.length > 0
+        ? `<table>
+            <thead>
+              <tr>
+                <th style="width:15%;">${escapeHtml(isEn ? 'Date' : 'তারিখ')}</th>
+                <th style="width:33%;">${escapeHtml(isEn ? 'Item / Task' : 'খরচের বিবরণ')}</th>
+                <th style="width:20%;">${escapeHtml(isEn ? 'Category' : 'ক্যাটাগরি')}</th>
+                <th style="width:16%;">${escapeHtml(isEn ? 'Source' : 'উৎস')}</th>
+                <th class="num" style="width:16%;">${escapeHtml(isEn ? 'Amount' : 'পরিমাণ')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${lineRowsHtml}
+              <tr class="totals">
+                <td colspan="4">${escapeHtml(
+                  isEn ? `Errand Total (${lineCountTxt})` : `কাজের মোট (${lineCountTxt})`
+                )}</td>
+                <td class="num" style="color:#0F766E;">${escapeHtml(formatTaka(linesFilteredTotal, { lang }))}</td>
+              </tr>
+            </tbody>
+          </table>`
+        : `<div class="report-inline-summary-line">${escapeHtml(
+            isEn ? 'No spending lines recorded for this errand.' : 'এই কাজে এখনো কোনো খরচের লাইন লেখা হয়নি।'
+          )}</div>`
+    }
+  `;
+}
+
+function renderFamilyFromPayload(
+  payload: FamilyReportPayload
+): BuiltHtmlReport {
+  const lang = payload.l;
+  const isEn = lang === 'en';
+  const generatedLabel = isEn
+    ? `Generated: ${formatBengaliDate(payload.g, false, 'en')}`
+    : `তৈরির তারিখ: ${formatBengaliDate(payload.g, false, 'bn')}`;
+  const partSuffix = payload.part
+    ? ` (${isEn ? `Part ${payload.part.i}/${payload.part.n}: ${payload.part.label}` : `অংশ ${formatDigits(payload.part.i, lang)}/${formatDigits(payload.part.n, lang)}: ${payload.part.label}`})`
+    : '';
+  const effectivePeriod = `${payload.p}${partSuffix}`;
+  const docTitle = sanitizeFileSlug(
+    isEn
+      ? `Hisab-Family-Expenses-${effectivePeriod}`
+      : `হিসাব-ফ্যামিলি-খরচ-${effectivePeriod}`
+  );
+  let baseFilename = 'hisab-family-report';
+  if (payload.fMode === 'month' && payload.m) {
+    baseFilename = `hisab-family-${payload.m}`;
+  } else if (payload.fMode === 'range' && payload.from && payload.to) {
+    baseFilename = `hisab-family-${payload.from}_to_${payload.to}`;
+  } else if (payload.fMode === 'errand' && payload.errands[0]) {
+    baseFilename = `hisab-errand-${payload.errands[0].d}`;
+  }
+  const filenameBase = `${baseFilename}${payload.part ? `-part${payload.part.i}` : ''}`;
+
+  if (payload.trips.length === 0 && payload.errands.length === 0) {
+    return {
+      hasData: false,
+      title: payload.t,
+      periodLabel: effectivePeriod,
+      documentTitle: docTitle,
+      filenameBase,
+      bodyHtml: '',
+      lang,
+    };
+  }
+
+  let bazarTotal = 0;
+  let errandsTotal = 0;
+  let homeBudgetSpent = 0;
+  let ownPocketSpent = 0;
+  let receivedBack = 0;
+  let writtenOff = 0;
+  let pendingDue = 0;
+
+  const catTotals = new Map<string, { label: string; amount: number; color: string }>();
+  const isFilteredByCat = Boolean(payload.cf && payload.cf !== 'all');
+
+  for (const trip of payload.trips) {
+    const tripFilteredSum = trip.items.reduce((s, it) => s + it.amt, 0);
+    const tSpent = isFilteredByCat ? tripFilteredSum : trip.tot;
+    bazarTotal += tSpent;
+
+    const stats = getCompactTripHomeCostStats(trip);
+    if (stats.isHome) {
+      homeBudgetSpent += stats.homeBudgetSpent;
+      ownPocketSpent += stats.extraAmt;
+      receivedBack += stats.receivedBack;
+      writtenOff += stats.writtenOff;
+    } else {
+      ownPocketSpent += trip.tot;
+    }
+    pendingDue += stats.pendingDue;
+
+    for (const it of trip.items) {
+      const l1 = payload.l1[it.l1];
+      const name = l1 ? (isEn ? l1.en : l1.bn) : it.l1;
+      const key = `bazar:${it.l1}`;
+      const existing = catTotals.get(key) || {
+        label: isEn ? `${name} (Bazar)` : `${name} (বাজার)`,
+        amount: 0,
+        color: CHART_PALETTE[catTotals.size % CHART_PALETTE.length],
+      };
+      existing.amount += it.amt;
+      catTotals.set(key, existing);
+    }
+  }
+
+  for (const err of payload.errands) {
+    const linesFilteredSum = err.lines.reduce((s, l) => s + l.amt, 0);
+    const eSpent = isFilteredByCat ? linesFilteredSum : err.hs + err.os;
+    errandsTotal += eSpent;
+    homeBudgetSpent += err.hs;
+    ownPocketSpent += err.os;
+    if (err.debt) {
+      receivedBack += err.debt.rec;
+      writtenOff += err.debt.wo;
+      pendingDue += err.debt.rem;
+    } else if (err.exRes === 'writeoff' && err.exOwn) {
+      writtenOff += err.exOwn;
+    }
+
+    for (const l of err.lines) {
+      const cInfo = payload.eCats[l.c];
+      const label = cInfo ? (isEn ? cInfo.en : cInfo.bn) : l.c;
+      const color = cInfo?.color || CHART_PALETTE[catTotals.size % CHART_PALETTE.length];
+      const key = `errand:${l.c}`;
+      const existing = catTotals.get(key) || { label, amount: 0, color };
+      existing.amount += l.amt;
+      catTotals.set(key, existing);
+    }
+  }
+
+  const totalFamily = bazarTotal + errandsTotal;
+  const tripsCountStr = formatCountUnit(payload.trips.length, 'trip', 'trips', 'বাজার', lang, 'টি');
+  const errandsCountStr = formatCountUnit(payload.errands.length, 'errand', 'errands', 'কাজ', lang, 'টি');
+
+  const summaryHtml = renderSummaryCardsHtml([
+    {
+      label: isEn ? 'Total Family Expense' : 'মোট ফ্যামিলি খরচ',
+      value: formatTaka(totalFamily, { lang }),
+      color: '#E2136E',
+      highlight: true,
+      sub: `${tripsCountStr} · ${errandsCountStr}`,
+    },
+    {
+      label: isEn ? 'Bazar / Errands' : 'বাজার / ফ্যামিলি কাজ',
+      value: `${formatTaka(bazarTotal, { lang })} / ${formatTaka(errandsTotal, { lang })}`,
+      sub: isEn ? 'Split by type' : 'ধরন অনুযায়ী',
+    },
+    {
+      label: isEn ? 'Home Budget / Own' : 'বাড়ির বাজেট / নিজের',
+      value: `${formatTaka(homeBudgetSpent, { lang })} / ${formatTaka(ownPocketSpent, { lang })}`,
+      color: '#0F766E',
+    },
+    {
+      label: isEn ? 'Pending Extra Due' : 'বাকি পাওনা (নিজের)',
+      value: formatTaka(pendingDue, { lang }),
+      color: pendingDue > 0 ? '#DC2626' : '#059669',
+    },
+  ]);
+
+  const showMyCostBanner =
+    homeBudgetSpent > 0 || receivedBack > 0 || writtenOff > 0 || pendingDue > 0;
+  const myCostBannerHtml = showMyCostBanner
+    ? `<div class="report-my-cost-banner">
+         ${renderMyCostLineHtml(
+           {
+             homeBudgetSpent,
+             receivedBack,
+             writtenOff,
+             pendingDue,
+           },
+           lang,
+           isEn ? 'Family & Own Cost Summary' : 'বাড়ির ও আমার খরচের সারাংশ'
+         )}
+       </div>`
+    : '';
+
+  const catBreakdown = Array.from(catTotals.values())
+    .map((c) => ({
+      label: c.label,
+      amount: c.amount,
+      percent: totalFamily > 0 ? (c.amount / totalFamily) * 100 : 0,
+      color: c.color,
+    }))
+    .sort((a, b) => b.amount - a.amount);
+
+  const catCardHtml = renderCategoryBreakdownHtml(
+    isEn ? 'Spending by Category' : 'ক্যাটাগরি অনুযায়ী ফ্যামিলি খরচ',
+    catBreakdown,
+    payload.c,
+    lang
+  );
+
+  const errandsSectionHtml =
+    payload.errands.length > 0
+      ? `
+        <h2 class="report-section-heading">
+          <span>${escapeHtml(isEn ? 'Family Errands & Tasks' : 'ফ্যামিলি কাজ ও খরচের বিবরণ')}</span>
+          <span class="report-section-sub">${escapeHtml(errandsCountStr)}</span>
+        </h2>
+        ${payload.errands
+          .map((err) => renderCompactErrandCardAndTableHtml(err, payload.eCats, payload.n, lang))
+          .join('')}
+      `
+      : '';
+
+  const bazarSectionHtml =
+    payload.trips.length > 0
+      ? `
+        <h2 class="report-section-heading">
+          <span>${escapeHtml(isEn ? 'Bazar Trips & Item Details' : 'বাজারের ট্রিপ ও বিস্তারিত তালিকা')}</span>
+          <span class="report-section-sub">${escapeHtml(tripsCountStr)}</span>
+        </h2>
+        ${payload.trips
+          .map((trip) => renderCompactTripCardAndTableHtml(trip, payload.n, lang))
+          .join('')}
+      `
+      : '';
+
+  const bodyHtml = `
+    <div class="report-document">
+      ${renderHeaderHtml(payload.t, effectivePeriod, generatedLabel)}
+      ${summaryHtml}
+      ${myCostBannerHtml}
+      ${catCardHtml}
+      ${errandsSectionHtml}
+      ${bazarSectionHtml}
+      ${renderFooterHtml(generatedLabel, lang)}
+    </div>
+  `;
+
+  return {
+    hasData: true,
+    title: payload.t,
+    periodLabel: effectivePeriod,
+    documentTitle: docTitle,
+    filenameBase,
+    bodyHtml,
+    lang,
+  };
+}
+
 export function buildReportDocumentFromPayload(
   payload: CompactReportPayload
 ): BuiltHtmlReport {
   if (payload.k === 'daily') return renderDailyFromPayload(payload);
   if (payload.k === 'monthly') return renderMonthlyFromPayload(payload);
   if (payload.k === 'estimated') return renderEstimatedFromPayload(payload);
+  if (payload.k === 'family') return renderFamilyFromPayload(payload);
   return renderBazarFromPayload(payload);
 }
 
@@ -2896,9 +3546,13 @@ export function buildReportDocument(
               ? isEn
                 ? 'Estimated Expenses Plan Report'
                 : 'সম্ভাব্য খরচের রিপোর্ট'
-              : isEn
-                ? 'Bazar Expense Report'
-                : 'বাজার খরচের রিপোর্ট',
+              : kind === 'family'
+                ? isEn
+                  ? 'Family Expense Report'
+                  : 'ফ্যামিলি খরচের রিপোর্ট'
+                : isEn
+                  ? 'Bazar Expense Report'
+                  : 'বাজার খরচের রিপোর্ট',
       periodLabel: '',
       documentTitle: 'hisab-report',
       filenameBase: 'hisab-report',
@@ -3141,6 +3795,51 @@ export async function buildReportLinks(
       makeEstLabel,
       baseUrl
     );
+    return {
+      hasData: true,
+      report,
+      wasSplit: packed.length > 1,
+      parts: packed.map((p, idx) => ({
+        index: idx + 1,
+        total: packed.length,
+        label: p.label,
+        url: p.url,
+        charLength: p.url.length,
+      })),
+    };
+  }
+
+  if (fullPayload.k === 'family') {
+    type FamilyBucketEntry =
+      | { entryKind: 'trip'; trip: CompactBazarTrip; d: string }
+      | { entryKind: 'errand'; errand: CompactFamilyErrand; d: string };
+
+    const entries: FamilyBucketEntry[] = [
+      ...fullPayload.trips.map((trip) => ({ entryKind: 'trip' as const, trip, d: trip.d })),
+      ...fullPayload.errands.map((errand) => ({ entryKind: 'errand' as const, errand, d: errand.d })),
+    ].sort((a, b) => a.d.localeCompare(b.d));
+
+    const makeFamilyLabel = (list: FamilyBucketEntry[]) => {
+      const span = formatDateSpanLabel(
+        list.map((x) => x.d),
+        lang
+      );
+      const countTxt = formatCountUnit(list.length, 'item', 'items', 'টি', lang, '');
+      return span ? `${span} (${countTxt})` : countTxt;
+    };
+
+    const packed = await packBucketsWithBisect(
+      entries.map((entry) => ({ label: makeFamilyLabel([entry]), items: [entry] })),
+      (items, idx, total, label) => ({
+        ...fullPayload,
+        part: { i: idx, n: total, label },
+        trips: items.filter((x): x is { entryKind: 'trip'; trip: CompactBazarTrip; d: string } => x.entryKind === 'trip').map((x) => x.trip),
+        errands: items.filter((x): x is { entryKind: 'errand'; errand: CompactFamilyErrand; d: string } => x.entryKind === 'errand').map((x) => x.errand),
+      }),
+      makeFamilyLabel,
+      baseUrl
+    );
+
     return {
       hasData: true,
       report,

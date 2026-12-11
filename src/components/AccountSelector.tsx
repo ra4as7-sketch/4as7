@@ -1,12 +1,12 @@
 import React from 'react';
 import { AccountId, ExpensePaymentSource, Language } from '../types';
 import {
-  ACCOUNT_DOT_BG,
   ALL_ACCOUNTS,
   CASH_ACCOUNTS,
   formatTaka,
   getAccountLabel,
 } from '../utils/bengali';
+import { getAccountEmoji } from '../utils/emoji';
 
 type AccountSelectorChangeArg<T extends ExpensePaymentSource> =
   'credit' extends T ? ExpensePaymentSource : AccountId;
@@ -46,7 +46,7 @@ export function AccountSelector<T extends ExpensePaymentSource = AccountId>({
   return (
     <div>
       {label && (
-        <span className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+        <span className="block text-xs font-medium text-[#7A8190] dark:text-[#A496A4] mb-1.5">
           {label}
         </span>
       )}
@@ -60,29 +60,25 @@ export function AccountSelector<T extends ExpensePaymentSource = AccountId>({
               ? 'Buy on Credit'
               : 'বাকিতে ক্রয়'
             : getAccountLabel(acc, lang);
-          const dotBg = isCredit ? 'bg-[#E8590C]' : ACCOUNT_DOT_BG[acc];
+          const emoji = getAccountEmoji(acc);
 
           return (
             <button
               key={acc}
               type="button"
               onClick={() => onChange(acc as unknown as AccountSelectorChangeArg<T>)}
-              className={`min-h-[46px] px-2 py-1.5 rounded-xl border text-center flex flex-col items-center justify-center transition-colors ${
+              className={`min-h-[48px] px-2 py-1.5 rounded-[14px] border text-center flex flex-col items-center justify-center transition-colors ${
                 selected
                   ? isLoan
                     ? 'bg-[#7C5CFC] text-white border-[#7C5CFC] shadow-xs'
                     : isCredit
                       ? 'bg-[#E8590C] text-white border-[#E8590C] shadow-xs'
                       : 'bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-white border-transparent shadow-xs'
-                  : 'bg-white dark:bg-[#1C1923] text-[#1F2430] dark:text-[#F1EEF5] border-[#ECECF1] dark:border-[#2A2536] hover:bg-pink-50/50 dark:hover:bg-slate-800'
+                  : 'bg-white dark:bg-[#211421] text-[#1F2430] dark:text-[#F5EFF4] border-[rgba(226,19,110,0.12)] dark:border-[rgba(255,77,148,0.14)] hover:bg-[#FFF4F9] dark:hover:bg-[#2A1A29]'
               }`}
             >
-              <span className="flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap">
-                <span
-                  className={`w-2 h-2 rounded-full shrink-0 ${
-                    selected ? 'bg-white' : dotBg
-                  }`}
-                />
+              <span className="flex items-center gap-1 text-xs font-semibold whitespace-nowrap">
+                <span className="text-sm leading-none" aria-hidden="true">{emoji}</span>
                 <span>{optionLabel}</span>
               </span>
               {balances && !isCredit && (
@@ -92,7 +88,7 @@ export function AccountSelector<T extends ExpensePaymentSource = AccountId>({
                       ? 'text-white/90'
                       : isLoan || balances[acc] < 0
                         ? 'text-red-600 dark:text-red-400'
-                        : 'text-slate-500 dark:text-slate-400'
+                        : 'text-[#7A8190] dark:text-[#A496A4]'
                   }`}
                 >
                   {formatTaka(balances[acc], { lang })}
@@ -101,7 +97,7 @@ export function AccountSelector<T extends ExpensePaymentSource = AccountId>({
               {isCredit && (
                 <span
                   className={`text-[10px] mt-0.5 ${
-                    selected ? 'text-white/90' : 'text-[#7A8190] dark:text-[#9CA3AF]'
+                    selected ? 'text-white/90' : 'text-[#7A8190] dark:text-[#A496A4]'
                   }`}
                 >
                   {lang === 'en' ? 'Store due' : 'দোকান বাকি'}

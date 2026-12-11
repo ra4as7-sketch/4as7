@@ -350,8 +350,8 @@ export function computeAccountBalances(data: HisabData): Record<AccountId, numbe
   const expenseMap = new Map<string, ExpenseEntry>();
   for (const exp of data.expenses) {
     expenseMap.set(exp.id, exp);
-    // Write-off expense for a Bazar extra spending debt was already deducted from balance when extra was paid
-    if (exp.isBazarWriteoff) continue;
+    // Write-off expense for a Bazar / Errand extra spending debt was already deducted from balance when extra was paid
+    if (exp.isBazarWriteoff || exp.isErrandWriteoff) continue;
     const acc = exp.account || 'cash';
     if (acc !== 'loan') {
       balances[acc] -= exp.amount;
@@ -462,6 +462,8 @@ export function toBengaliDigits(input: number | string): string {
   return String(input).replace(/\d/g, (d) => BENGALI_DIGITS[Number(d)]);
 }
 
+export const toBengaliNumber = toBengaliDigits;
+
 export function formatDigits(input: number | string, lang: Language = 'bn'): string {
   return lang === 'en' ? String(input) : toBengaliDigits(input);
 }
@@ -509,6 +511,10 @@ export function formatTaka(
   const formattedDec = decPart ? `.${formatDigits(decPart, lang)}` : '';
   const sign = isNeg ? '-' : options?.showSign && amount > 0 ? '+' : '';
   return `${sign}৳${formattedInt}${formattedDec}`;
+}
+
+export function formatCurrency(amount: number, lang: Language = 'bn'): string {
+  return formatTaka(amount, { lang });
 }
 
 export function formatPercent(value: number, lang: Language = 'bn'): string {
@@ -565,6 +571,8 @@ export function formatBengaliMonthYear(monthKey: string, lang: Language = 'bn'):
   return `${BENGALI_MONTHS[idx] || ''} ${toBengaliDigits(y)}`;
 }
 
+export const getMonthLabel = formatBengaliMonthYear;
+
 export function formatBengaliDate(
   isoDate: string,
   includeTodayLabel = false,
@@ -588,6 +596,10 @@ export function formatBengaliDate(
     return `${d} ${ENGLISH_SHORT_MONTHS[idx] || ''}, ${y}`;
   }
   return `${toBengaliDigits(d)} ${BENGALI_MONTHS[idx] || ''}, ${toBengaliDigits(y)}`;
+}
+
+export function formatDate(isoDate: string, lang: Language = 'bn'): string {
+  return formatBengaliDate(isoDate, false, lang);
 }
 
 export function formatShortBengaliDate(isoDate: string, lang: Language = 'bn'): string {
@@ -663,6 +675,41 @@ export function formatBengaliTime(timestamp: number, lang: Language = 'bn'): str
   else if (h >= 18 && h < 20) period = 'সন্ধ্যা';
   else if (h >= 20 || h < 5) period = 'রাত';
   return `${period} ${toBengaliDigits(h12)}:${toBengaliDigits(minStr)}`;
+}
+
+export function formatRelativeTime(
+  timestamp: number,
+  dateISO: string,
+  lang: Language = 'bn'
+): string {
+  const todayISO = getTodayISO();
+  const yesterdayISO = getYesterdayISO(todayISO);
+
+  if (dateISO === todayISO) {
+    if (timestamp && Number.isFinite(timestamp)) {
+      const diffMs = Date.now() - timestamp;
+      if (diffMs >= 0 && diffMs < 60 * 60 * 1000) {
+        const mins = Math.max(1, Math.floor(diffMs / 60000));
+        if (mins < 2) return lang === 'en' ? 'Just now' : 'এইমাত্র';
+        return lang === 'en'
+          ? `${mins} mins ago`
+          : `${toBengaliDigits(mins)} মিনিট আগে`;
+      }
+      if (diffMs >= 60 * 60 * 1000 && diffMs < 12 * 60 * 60 * 1000) {
+        const hrs = Math.floor(diffMs / 3600000);
+        return lang === 'en'
+          ? `${hrs} hour${hrs > 1 ? 's' : ''} ago`
+          : `${toBengaliDigits(hrs)} ঘণ্টা আগে`;
+      }
+    }
+    return lang === 'en' ? 'Today' : 'আজ';
+  }
+
+  if (dateISO === yesterdayISO) {
+    return lang === 'en' ? 'Yesterday' : 'গতকাল';
+  }
+
+  return formatShortBengaliDate(dateISO, lang);
 }
 
 export interface NoSpendStats {

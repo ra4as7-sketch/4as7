@@ -26,6 +26,11 @@ import {
   normalizeIncomeSource,
 } from '../utils/categories';
 import {
+  buildInitialErrandCategories,
+  mergeErrandCategoryDuplicates,
+  STARTER_ERRAND_TEMPLATES,
+} from '../utils/errandCategories';
+import {
   normalizeReportPageUrl,
   REPORT_PAGE_URL,
 } from '../config/reportViewer';
@@ -61,6 +66,7 @@ export function createDefaultReminderSettings(): ReminderSettings {
     dailyTime: '21:00',
     lowBalanceEnabled: true,
     storeCreditWeeklyEnabled: true,
+    errandStaleEnabled: true,
   };
 }
 
@@ -136,7 +142,11 @@ export function createEmptyData(): HisabData {
       renamedNodes: {},
       hiddenNodeIds: [],
     },
+    errands: [],
+    errandCategories: buildInitialErrandCategories([]),
+    errandTemplates: [...STARTER_ERRAND_TEMPLATES],
     trash: [],
+    closedMonths: {},
     settings,
   };
 }
@@ -566,7 +576,7 @@ export function applyMonthRollover(data: HisabData): HisabData {
     if (!updated.months[nextM]) {
       if (updated.settings.budgetCarryForward) {
         const prevExpenses = (updated.expenses || [])
-          .filter((e) => e.date.startsWith(cursor) && !e.isBazarWriteoff)
+          .filter((e) => e.date.startsWith(cursor) && !e.isBazarWriteoff && !e.isErrandWriteoff)
           .reduce((s, e) => s + e.amount, 0);
         const leftover = Math.max(0, (prevRecord.budget || 0) - prevExpenses);
         updated.months[nextM] = {
@@ -759,6 +769,10 @@ function normalizeLoadedData(raw: Partial<HisabData>): HisabData {
       typeof rawRem?.storeCreditWeeklyEnabled === 'boolean'
         ? rawRem.storeCreditWeeklyEnabled
         : defaultReminders.storeCreditWeeklyEnabled,
+    errandStaleEnabled:
+      typeof rawRem?.errandStaleEnabled === 'boolean'
+        ? rawRem.errandStaleEnabled
+        : defaultReminders.errandStaleEnabled,
   };
 
   const lowBalanceByAccount: Partial<Record<CashAccountId, number>> = {};
@@ -886,6 +900,17 @@ function normalizeLoadedData(raw: Partial<HisabData>): HisabData {
     bazarItemMeta:
       raw.bazarItemMeta && typeof raw.bazarItemMeta === 'object' ? raw.bazarItemMeta : {},
     bazarCustomNodes,
+    errands: Array.isArray(raw.errands) ? raw.errands : [],
+    errandCategories:
+      Array.isArray(raw.errandCategories) && raw.errandCategories.length > 0
+        ? raw.errandCategories
+        : buildInitialErrandCategories(customCategories),
+    errandTemplates:
+      Array.isArray(raw.errandTemplates) && raw.errandTemplates.length > 0
+        ? raw.errandTemplates
+        : [...STARTER_ERRAND_TEMPLATES],
+    closedMonths:
+      raw.closedMonths && typeof raw.closedMonths === 'object' ? raw.closedMonths : {},
     trash: Array.isArray(raw.trash)
       ? raw.trash.filter(
           (entry) =>
@@ -908,6 +933,8 @@ function normalizeLoadedData(raw: Partial<HisabData>): HisabData {
           : raw.settings?.language === 'bn'
             ? 'bn'
             : empty.settings.language,
+      userName: typeof raw.settings?.userName === 'string' ? raw.settings.userName : '',
+      hideBalances: Boolean(raw.settings?.hideBalances),
       lastUsedAccount: isValidCashAccount(raw.settings?.lastUsedAccount)
         ? raw.settings.lastUsedAccount
         : 'cash',
@@ -932,11 +959,48 @@ function normalizeLoadedData(raw: Partial<HisabData>): HisabData {
         /^\d{4}-\d{2}-\d{2}$/.test(raw.settings.lastBackupDate)
           ? raw.settings.lastBackupDate
           : undefined,
+      budgetCarryForward: Boolean(raw.settings?.budgetCarryForward),
     },
   };
 
   const repaired = repairDuplicateData(normalized).data;
-  return applyMonthRollover(repaired);
+  const errandDeduped = mergeErrandCategoryDuplicates(repaired, {
+    includeSemanticAliases: false,
+  });
+  if (errandDeduped.mergedCount > 0 && !lastAutoErrandMergeBackupJson) {
+    lastAutoErrandMergeBackupJson = JSON.stringify(repaired);
+    lastAutoErrandMergeSummary = {
+      summaryBn: errandDeduped.summaryBn,
+      summaryEn: errandDeduped.summaryEn,
+      remappedIds: errandDeduped.remappedIds,
+    };
+  }
+  return applyMonthRollover(errandDeduped.data);
+}
+
+let lastAutoErrandMergeBackupJson: string | null = null;
+let lastAutoErrandMergeSummary: {
+  summaryBn: string;
+  summaryEn: string;
+  remappedIds: Record<string, string>;
+} | null = null;
+
+export function getInitialAutoErrandMergeInfo(): {
+  backupJson: string | null;
+  summaryBn: string;
+  summaryEn: string;
+  remappedIds: Record<string, string>;
+} | null {
+  if (!lastAutoErrandMergeBackupJson || !lastAutoErrandMergeSummary) return null;
+  return {
+    backupJson: lastAutoErrandMergeBackupJson,
+    ...lastAutoErrandMergeSummary,
+  };
+}
+
+export function clearInitialAutoErrandMergeInfo(): void {
+  lastAutoErrandMergeBackupJson = null;
+  lastAutoErrandMergeSummary = null;
 }
 
 function openIDB(): Promise<IDBDatabase | null> {

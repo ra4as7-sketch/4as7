@@ -61,6 +61,7 @@ interface HomeDailyExpensesCardProps {
     nameBn: string;
     nameEn: string;
     groupId: import('../types').CategoryGroupId;
+    emoji?: string;
   }) => string;
   onViewAllWithFilters: (filters: ExpensesNavigationFilters) => void;
   onOpenLoanExpensesSection: () => void;
@@ -285,7 +286,8 @@ export const HomeDailyExpensesCard: React.FC<HomeDailyExpensesCardProps> = ({
             <CategoryIcon
               categoryId={exp.category}
               customCategories={data.customCategories}
-              className="w-4 h-4"
+              tile
+              tileSize="sm"
             />
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5 min-w-0">
@@ -307,7 +309,12 @@ export const HomeDailyExpensesCard: React.FC<HomeDailyExpensesCardProps> = ({
                     · {isEn ? 'Bazar' : 'বাজার'}
                   </span>
                 )}
-                {exp.isBazarWriteoff && (
+                {exp.linkedErrandId && !exp.isErrandWriteoff && (
+                  <span className="text-[11px] font-semibold text-[#E2136E] dark:text-[#FF4D94] shrink-0">
+                    · {isEn ? 'Errand' : 'কাজ'}
+                  </span>
+                )}
+                {(exp.isBazarWriteoff || exp.isErrandWriteoff) && (
                   <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 shrink-0">
                     · {isEn ? 'Written off' : 'ছেড়ে দেওয়া'}
                   </span>

@@ -361,4 +361,26 @@ export async function syncAppNotifications(data: HisabData): Promise<void> {
       }
     }
   }
+
+  // 5. Active Family Errands open >= 3 days
+  if (reminders.errandStaleEnabled !== false) {
+    const staleErrands = (data.errands || []).filter(
+      (e) => e.status === 'active' && e.date <= today && daysBetween(e.date, today) >= 3
+    );
+    if (staleErrands.length > 0) {
+      const first = staleErrands[0];
+      const age = daysBetween(first.date, today);
+      const flagKey = `errand_stale_${today}_${staleErrands.length}`;
+      if (!flags[flagKey]) {
+        await sendLocalNotification(
+          3601,
+          isEn ? 'Pending Family Errand' : 'চলমান ফ্যামিলি কাজ',
+          isEn
+            ? `"${first.title}" has been open for ${age} days. Finish and settle when done.`
+            : `"${first.title}" কাজটি ${age} দিন ধরে চলমান। শেষ হলে হিসাব ক্লোজ করুন।`
+        );
+        markSentFlag(flagKey);
+      }
+    }
+  }
 }

@@ -17,11 +17,14 @@ import {
   CategoryGroupId,
   CustomCategory,
   DebtTransaction,
+  ErrandCategory,
+  ErrandLeftoverAction,
   EstimatedExpenseItem,
   ExpenseCategory,
   ExpenseEntry,
   ExpensePaymentSource,
   ExpenseTemplate,
+  FamilyErrand,
   Friend,
   HisabData,
   IncomeEntry,
@@ -34,11 +37,14 @@ import {
   SavingsTransaction,
   TabId,
   TransferEntry,
+  TrashEntry,
   UpcomingItem,
 } from './types';
 import {
+  clearInitialAutoErrandMergeInfo,
   createEmptyData,
   createSampleData,
+  getInitialAutoErrandMergeInfo,
   loadFromIndexedDB,
   loadInitialDataSync,
   persistData,
@@ -46,6 +52,7 @@ import {
 import { normalizeReportPageUrl } from './config/reportViewer';
 import {
   computeAccountBalances,
+  daysBetween,
   formatTaka,
   generateId,
   getAccountLabel,
@@ -76,12 +83,19 @@ import {
   mapBazarL1ToExpenseCategory,
   resolveBazarCatalog,
 } from './utils/bazarCatalog';
+import {
+  buildInitialErrandCategories,
+  hasErrandCategoryConflict,
+  importMissingDailyToErrandCategories,
+  mergeErrandCategoryDuplicates,
+  STARTER_ERRAND_TEMPLATES,
+} from './utils/errandCategories';
 import { syncAppNotifications } from './utils/notifications';
 import { settleControllerReducer, INITIAL_SETTLE_STATE } from './utils/settleController';
 import { UnifiedSettleModal } from './components/UnifiedSettleModal';
 import { BottomNav } from './components/BottomNav';
 import { MoreMenuSheet } from './components/MoreMenuSheet';
-import { OfflineIndicator, PWAInstallButton } from './components/PWAComponents';
+import { OfflineIndicator } from './components/PWAComponents';
 import { PinLockScreen } from './components/PinLockScreen';
 import { QuickExpenseSheet } from './components/QuickExpenseSheet';
 import { SettingsView } from './components/SettingsModal';
@@ -90,11 +104,14 @@ import { ExpensesNavigationFilters } from './components/HomeDailyExpensesCard';
 import { HomeView } from './components/HomeView';
 import { ExpensesView } from './components/ExpensesView';
 import { UpcomingView } from './components/UpcomingView';
-import { BazarView } from './components/BazarView';
+import { FamilyExpenseView } from './components/FamilyExpenseView';
 import { DebtsView } from './components/DebtsView';
 import { ReportsView } from './components/ReportsView';
 import { AccountsView } from './components/AccountsView';
 import { SavingsView } from './components/SavingsView';
+import { SupportModal } from './components/SupportModal';
+import { MyRealCostModal } from './components/MyRealCostModal';
+import { TrashModal } from './components/TrashModal';
 import { ReportKind, ReportImageModal } from './components/ReportImageModal';
 import { ReportPdfModal } from './components/ReportPdfModal';
 
@@ -126,11 +143,31 @@ export default function App() {
     kind: ReportKind;
     monthKey?: string;
   }>({ open: false, kind: 'monthly' });
+  const [supportOpen, setSupportOpen] = useState(false);
+  const [myRealCostOpen, setMyRealCostOpen] = useState(false);
+  const [trashOpen, setTrashOpen] = useState(false);
 
   const [toast, setToast] = useState<{ msg: string; onUndo?: () => void } | null>(null);
   const [settleState, settleDispatch] = useReducer(settleControllerReducer, INITIAL_SETTLE_STATE);
   const [preRepairBackup, setPreRepairBackup] = useState<HisabData | null>(null);
   const [lastRepairResult, setLastRepairResult] = useState<DataRepairResult | null>(null);
+  const [preErrandMergeBackupJson, setPreErrandMergeBackupJson] = useState<string | null>(
+    () => getInitialAutoErrandMergeInfo()?.backupJson ?? null
+  );
+  const [lastErrandMergeResult, setLastErrandMergeResult] = useState<{
+    summaryBn: string;
+    summaryEn: string;
+    mergedCount: number;
+  } | null>(() => {
+    const info = getInitialAutoErrandMergeInfo();
+    return info
+      ? {
+          summaryBn: info.summaryBn,
+          summaryEn: info.summaryEn,
+          mergedCount: Object.keys(info.remappedIds).length,
+        }
+      : null;
+  });
 
   const mainScrollRef = useRef<HTMLElement | null>(null);
   const savedScrollTopRef = useRef<number>(0);
@@ -145,6 +182,9 @@ export default function App() {
     searchOpen: false,
     reportImageOpen: false,
     reportPdfOpen: false,
+    supportOpen: false,
+    myRealCostOpen: false,
+    trashOpen: false,
   });
 
   useEffect(() => {
@@ -158,12 +198,54 @@ export default function App() {
       searchOpen,
       reportImageOpen: reportImageState.open,
       reportPdfOpen: reportPdfState.open,
+      supportOpen,
+      myRealCostOpen,
+      trashOpen,
     };
-  }, [moreMenuOpen, expenseSheetOpen, searchOpen, reportImageState.open, reportPdfState.open]);
+  }, [
+    moreMenuOpen,
+    expenseSheetOpen,
+    searchOpen,
+    reportImageState.open,
+    reportPdfState.open,
+    supportOpen,
+    myRealCostOpen,
+    trashOpen,
+  ]);
 
   const lang = data.settings.language;
   const isEn = lang === 'en';
   const accountBalances = useMemo(() => computeAccountBalances(data), [data]);
+
+  const validTrash = useMemo(() => {
+    const now = Date.now();
+    return (data.trash || []).filter((t) => t.expiresAt > now);
+  }, [data.trash]);
+
+  const hasDueDot = useMemo(() => {
+    const today = getTodayISO();
+    if (data.upcoming.some((u) => !u.completed && u.expectedDate < today)) {
+      return true;
+    }
+    if (
+      data.debtTransactions.some(
+        (t) =>
+          t.isLoanExpense &&
+          getCreditRemaining(t) > 0 &&
+          Boolean(t.dueDate && t.dueDate <= today)
+      )
+    ) {
+      return true;
+    }
+    if (
+      (data.errands || []).some(
+        (e) => e.status === 'active' && daysBetween(e.date, today) >= 3
+      )
+    ) {
+      return true;
+    }
+    return false;
+  }, [data.upcoming, data.debtTransactions, data.errands]);
 
   const notify = useCallback((msg: string, onUndo?: () => void) => {
     setToast({ msg, onUndo });
@@ -188,6 +270,7 @@ export default function App() {
         idbData.upcoming.length > 0 ||
         (idbData.bazarList && idbData.bazarList.length > 0) ||
         (idbData.bazarHistory && idbData.bazarHistory.length > 0) ||
+        (idbData.errands && idbData.errands.length > 0) ||
         (idbData.transfers && idbData.transfers.length > 0) ||
         (idbData.loans && idbData.loans.length > 0) ||
         (idbData.savingsGoals && idbData.savingsGoals.length > 0) ||
@@ -205,6 +288,27 @@ export default function App() {
     };
   }, [isBrandNew]);
 
+  // Seed errand categories/templates if missing and purge expired trash items
+  useEffect(() => {
+    const now = Date.now();
+    const needsErrandCats = !data.errandCategories || data.errandCategories.length === 0;
+    const needsErrandTpls = !data.errandTemplates || data.errandTemplates.length === 0;
+    const hasExpiredTrash = (data.trash || []).some((t) => t.expiresAt <= now);
+    if (!needsErrandCats && !needsErrandTpls && !hasExpiredTrash) return;
+    setData((prev) => ({
+      ...prev,
+      errandCategories:
+        prev.errandCategories && prev.errandCategories.length > 0
+          ? prev.errandCategories
+          : buildInitialErrandCategories(prev.customCategories),
+      errandTemplates:
+        prev.errandTemplates && prev.errandTemplates.length > 0
+          ? prev.errandTemplates
+          : STARTER_ERRAND_TEMPLATES,
+      trash: (prev.trash || []).filter((t) => t.expiresAt > now),
+    }));
+  }, [data.errandCategories, data.errandTemplates, data.trash]);
+
   // Persist data & sync theme/language/notifications
   useEffect(() => {
     persistData(data);
@@ -217,7 +321,7 @@ export default function App() {
         : 'হিসাব — ব্যক্তিগত বাজেট ও খরচ';
     const themeMeta = document.querySelector('meta[name="theme-color"]');
     if (themeMeta) {
-      themeMeta.setAttribute('content', isDark ? '#121018' : '#E2136E');
+      themeMeta.setAttribute('content', isDark ? '#150B14' : '#E2136E');
     }
     void syncAppNotifications(data);
   }, [data]);
@@ -413,10 +517,32 @@ export default function App() {
     }));
   };
 
+  const handleUpdateUserName = (userName: string) => {
+    updateData((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        userName: userName.trim(),
+      },
+    }));
+    notify(isEn ? 'Name updated' : 'নাম সেভ হয়েছে');
+  };
+
+  const handleToggleHideBalances = (hidden: boolean) => {
+    updateData((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        hideBalances: hidden,
+      },
+    }));
+  };
+
   const handleCreateCustomCategory = (input: {
     nameBn: string;
     nameEn: string;
     groupId: CategoryGroupId;
+    emoji?: string;
   }): string => {
     const id = `custom_${generateId()}`;
     const newCat: CustomCategory = {
@@ -425,6 +551,7 @@ export default function App() {
       nameBn: input.nameBn.trim(),
       nameEn: input.nameEn.trim() || input.nameBn.trim(),
       color: '#0F766E',
+      emoji: input.emoji,
       createdAt: Date.now(),
     };
     updateData((prev) => ({
@@ -434,12 +561,150 @@ export default function App() {
     return id;
   };
 
+  const handleCreateErrandCategory = (input: {
+    nameBn: string;
+    nameEn: string;
+    groupId: CategoryGroupId;
+    emoji?: string;
+  }): string => {
+    const cleanBn = input.nameBn.trim();
+    const cleanEn = input.nameEn.trim() || cleanBn;
+    const currentList =
+      dataRef.current.errandCategories && dataRef.current.errandCategories.length > 0
+        ? dataRef.current.errandCategories
+        : buildInitialErrandCategories(dataRef.current.customCategories);
+    const existingConflict = hasErrandCategoryConflict(currentList, {
+      nameBn: cleanBn,
+      nameEn: cleanEn,
+    });
+    if (existingConflict) {
+      notify(
+        isEn
+          ? `Category already exists: ${existingConflict.nameEn || existingConflict.nameBn}`
+          : `এই ক্যাটাগরি আগে থেকেই আছে: ${existingConflict.nameBn || existingConflict.nameEn}`
+      );
+      return existingConflict.id;
+    }
+
+    const id = `err_c_${generateId()}`;
+    const newErrCat: ErrandCategory = {
+      id,
+      nameBn: cleanBn,
+      nameEn: cleanEn,
+      emoji: input.emoji || '📦',
+      color: '#0F766E',
+      groupId: input.groupId === 'system' ? 'others' : input.groupId || 'others',
+      isBuiltinErrandOnly: false,
+      createdAt: Date.now(),
+    };
+    updateData((prev) => {
+      const base =
+        prev.errandCategories && prev.errandCategories.length > 0
+          ? prev.errandCategories
+          : buildInitialErrandCategories(prev.customCategories);
+      const dup = hasErrandCategoryConflict(base, newErrCat);
+      if (dup) return prev;
+      return {
+        ...prev,
+        errandCategories: [...base, newErrCat],
+      };
+    });
+    return id;
+  };
+
   const handleDeleteCustomCategory = (id: string) => {
     updateData((prev) => ({
       ...prev,
       customCategories: (prev.customCategories || []).filter((c) => c.id !== id),
     }));
     notify(isEn ? 'Custom category removed' : 'কাস্টম ক্যাটাগরি মুছে ফেলা হয়েছে');
+  };
+
+  const handleDeleteErrandCategory = (id: string) => {
+    updateData((prev) => {
+      const base =
+        prev.errandCategories && prev.errandCategories.length > 0
+          ? prev.errandCategories
+          : buildInitialErrandCategories(prev.customCategories);
+      return {
+        ...prev,
+        errandCategories: base.filter((c) => c.id !== id),
+      };
+    });
+    notify(isEn ? 'Errand category removed' : 'কাজের ক্যাটাগরি মুছে ফেলা হয়েছে');
+  };
+
+  const handleImportDailyToErrandCategories = () => {
+    let added = 0;
+    updateData((prev) => {
+      const base =
+        prev.errandCategories && prev.errandCategories.length > 0
+          ? prev.errandCategories
+          : buildInitialErrandCategories(prev.customCategories);
+      const res = importMissingDailyToErrandCategories(base, prev.customCategories);
+      added = res.addedCount;
+      if (res.addedCount === 0) return prev;
+      return {
+        ...prev,
+        errandCategories: res.next,
+      };
+    });
+    if (added > 0) {
+      notify(
+        isEn
+          ? `Imported ${added} new daily categories`
+          : `${added}টি নতুন ডেইলি ক্যাটাগরি যোগ হয়েছে`
+      );
+    } else {
+      notify(isEn ? 'Nothing new to add' : 'নতুন কিছু নেই');
+    }
+  };
+
+  const handleFixErrandCategoryDuplicates = (selectedPairKeys?: Set<string>) => {
+    const backupJson = JSON.stringify(dataRef.current);
+    const parsedSnapshot: HisabData = JSON.parse(backupJson);
+    const res = mergeErrandCategoryDuplicates(parsedSnapshot, {
+      includeSemanticAliases: Boolean(selectedPairKeys),
+      selectedPairKeys,
+    });
+    if (res.mergedCount > 0 || res.data !== parsedSnapshot) {
+      setPreErrandMergeBackupJson(backupJson);
+      setData(res.data);
+      setLastErrandMergeResult({
+        summaryBn: res.summaryBn,
+        summaryEn: res.summaryEn,
+        mergedCount: res.mergedCount,
+      });
+      clearInitialAutoErrandMergeInfo();
+      notify(isEn ? res.summaryEn : res.summaryBn);
+    } else {
+      setLastErrandMergeResult({
+        summaryBn: 'কোনো ডুপ্লিকেট ক্যাটাগরি পাওয়া যায়নি',
+        summaryEn: 'No duplicate errand categories found',
+        mergedCount: 0,
+      });
+      notify(
+        isEn ? 'No duplicate errand categories found' : 'কোনো ডুপ্লিকেট ক্যাটাগরি পাওয়া যায়নি'
+      );
+    }
+  };
+
+  const handleUndoErrandCategoryMerge = () => {
+    if (!preErrandMergeBackupJson) return;
+    try {
+      const restored = JSON.parse(preErrandMergeBackupJson) as HisabData;
+      setData(restored);
+      setPreErrandMergeBackupJson(null);
+      setLastErrandMergeResult(null);
+      clearInitialAutoErrandMergeInfo();
+      notify(
+        isEn
+          ? 'Restored categories to previous state'
+          : 'আগের অবস্থায় ফিরিয়ে আনা হয়েছে'
+      );
+    } catch {
+      notify(isEn ? 'Could not restore backup' : 'আগের অবস্থায় ফেরানো যায়নি');
+    }
   };
 
   const handleSaveTemplate = (
@@ -3132,6 +3397,605 @@ export default function App() {
     });
   };
 
+  // =========================================================================
+  // FAMILY ERRANDS (কাজ) & TRASH HANDLERS
+  // =========================================================================
+  const handleCreateErrand = (payload: {
+    title: string;
+    categoryId: string;
+    fromWhom: string;
+    budgetReceived: number;
+    date: string;
+    note?: string;
+    saveAsTemplate?: boolean;
+  }) => {
+    const now = Date.now();
+    const newErrand: FamilyErrand = {
+      id: generateId(),
+      title: payload.title.trim(),
+      categoryId: payload.categoryId,
+      fromWhom: payload.fromWhom.trim() || (isEn ? 'Home' : 'বাড়ি'),
+      date: payload.date,
+      budgetReceived: roundMoney(payload.budgetReceived),
+      extraCashHistory: [],
+      lines: [],
+      status: 'active',
+      note: payload.note?.trim() || undefined,
+      createdAt: now,
+    };
+
+    updateData((prev) => {
+      let nextTemplates = prev.errandTemplates || STARTER_ERRAND_TEMPLATES;
+      if (payload.saveAsTemplate) {
+        const errCat = (prev.errandCategories || []).find(
+          (c) => c.id === payload.categoryId
+        );
+        nextTemplates = [
+          ...nextTemplates,
+          {
+            id: generateId(),
+            titleBn: payload.title.trim(),
+            titleEn: payload.title.trim(),
+            categoryId: payload.categoryId,
+            emoji: errCat?.emoji || '📋',
+            defaultBudget: roundMoney(payload.budgetReceived),
+            defaultFromWhom: payload.fromWhom.trim() || undefined,
+            createdAt: now,
+          },
+        ];
+      }
+      return {
+        ...prev,
+        errands: [...(prev.errands || []), newErrand],
+        errandTemplates: nextTemplates,
+        settings: { ...prev.settings, onboardingDismissed: true },
+      };
+    });
+    notify(isEn ? `Created "${newErrand.title}"` : `"${newErrand.title}" কাজ শুরু হয়েছে`);
+  };
+
+  const handleUpdateErrand = (
+    errandId: string,
+    payload: {
+      title: string;
+      categoryId: string;
+      fromWhom: string;
+      budgetReceived: number;
+      date: string;
+      note?: string;
+    }
+  ) => {
+    updateData((prev) => ({
+      ...prev,
+      errands: (prev.errands || []).map((e) =>
+        e.id === errandId
+          ? {
+              ...e,
+              title: payload.title.trim(),
+              categoryId: payload.categoryId,
+              fromWhom: payload.fromWhom.trim() || e.fromWhom,
+              budgetReceived: roundMoney(payload.budgetReceived),
+              date: payload.date,
+              note: payload.note?.trim() || undefined,
+            }
+          : e
+      ),
+    }));
+    notify(isEn ? 'Errand updated' : 'কাজের তথ্য আপডেট হয়েছে');
+  };
+
+  const handleDeleteErrand = (errandId: string) => {
+    const targetNow = (dataRef.current.errands || []).find((e) => e.id === errandId);
+    if (!targetNow) return;
+    const trashId = generateId();
+
+    updateData((prev) => {
+      const target = (prev.errands || []).find((e) => e.id === errandId);
+      if (!target) return prev;
+      const now = Date.now();
+      const linkedExpenses = prev.expenses.filter(
+        (exp) =>
+          exp.linkedErrandId === errandId ||
+          exp.id === target.linkedWriteoffExpenseId ||
+          target.lines.some((l) => l.linkedExpenseId === exp.id)
+      );
+      const linkedIncomes = prev.incomes.filter(
+        (inc) => inc.linkedErrandId === errandId || inc.id === target.linkedIncomeId
+      );
+      const linkedDebts = prev.debtTransactions.filter(
+        (tx) => tx.linkedErrandId === errandId || tx.id === target.linkedDebtTxId
+      );
+      const trashEntry: TrashEntry = {
+        id: trashId,
+        deletedAt: now,
+        expiresAt: now + 30 * 24 * 60 * 60 * 1000,
+        kind: 'errand',
+        labelBn: `কাজ: ${target.title}`,
+        labelEn: `Errand: ${target.title}`,
+        friends: [],
+        debtTransactions: linkedDebts,
+        expenses: linkedExpenses,
+        incomes: linkedIncomes,
+        errands: [target],
+      };
+
+      const expIds = new Set(linkedExpenses.map((e) => e.id));
+      const incIds = new Set(linkedIncomes.map((i) => i.id));
+      const debtIds = new Set(linkedDebts.map((d) => d.id));
+
+      return {
+        ...prev,
+        errands: (prev.errands || []).filter((e) => e.id !== errandId),
+        expenses: prev.expenses.filter((e) => !expIds.has(e.id)),
+        incomes: prev.incomes.filter((i) => !incIds.has(i.id)),
+        debtTransactions: prev.debtTransactions.filter((d) => !debtIds.has(d.id)),
+        trash: [...(prev.trash || []).filter((t) => t.expiresAt > now), trashEntry],
+      };
+    });
+
+    notify(
+      isEn ? `Moved "${targetNow.title}" to Trash` : `"${targetNow.title}" ট্র্যাশে পাঠানো হয়েছে`,
+      () => handleRestoreTrash(trashId)
+    );
+  };
+
+  const handleAddErrandExtraCash = (
+    errandId: string,
+    amount: number,
+    date: string,
+    note?: string
+  ) => {
+    const cleanAmt = roundMoney(amount);
+    if (cleanAmt <= 0) return;
+    updateData((prev) => ({
+      ...prev,
+      errands: (prev.errands || []).map((e) =>
+        e.id === errandId
+          ? {
+              ...e,
+              extraCashHistory: [
+                ...(e.extraCashHistory || []),
+                {
+                  id: generateId(),
+                  amount: cleanAmt,
+                  date,
+                  note: note?.trim() || undefined,
+                  createdAt: Date.now(),
+                },
+              ],
+            }
+          : e
+      ),
+    }));
+    notify(isEn ? 'Extra home cash added' : 'বাড়তি পাওয়া টাকা যোগ হয়েছে');
+  };
+
+  const handleSaveErrandSpendingLine = (
+    errandId: string,
+    line: {
+      title: string;
+      amount: number;
+      categoryId: string;
+      date: string;
+      paidFrom: 'home_budget' | 'own_money';
+      ownAccount?: CashAccountId;
+      receiptPhotoDataUrl?: string;
+      note?: string;
+    },
+    editLineId?: string
+  ) => {
+    updateData((prev) => {
+      const errand = (prev.errands || []).find((e) => e.id === errandId);
+      if (!errand) return prev;
+      const now = Date.now();
+      const lineId = editLineId || generateId();
+      const oldLine = editLineId ? errand.lines.find((l) => l.id === editLineId) : undefined;
+      const errCat = (prev.errandCategories || []).find((c) => c.id === line.categoryId);
+      const dailyCategory = normalizeCategoryId(errCat?.sourceCategoryId || 'others');
+
+      let nextExpenses = [...prev.expenses];
+      let linkedExpenseId: string | undefined;
+
+      if (line.paidFrom === 'own_money') {
+        const usedAccount = line.ownAccount || prev.settings.lastUsedAccount || 'cash';
+        const existingExpId = oldLine?.linkedExpenseId;
+        const expNote = `${errand.title} — ${line.title.trim()}`;
+        if (existingExpId && nextExpenses.some((e) => e.id === existingExpId)) {
+          linkedExpenseId = existingExpId;
+          nextExpenses = nextExpenses.map((e) =>
+            e.id === existingExpId
+              ? {
+                  ...e,
+                  amount: roundMoney(line.amount),
+                  category: dailyCategory,
+                  account: usedAccount,
+                  date: line.date,
+                  note: expNote,
+                  linkedErrandId: errandId,
+                  linkedErrandLineId: lineId,
+                  noteMeta: {
+                    kind: 'errand_own_expense',
+                    errandTitle: errand.title,
+                    itemTitle: line.title.trim(),
+                  },
+                }
+              : e
+          );
+        } else {
+          linkedExpenseId = generateId();
+          nextExpenses.push({
+            id: linkedExpenseId,
+            amount: roundMoney(line.amount),
+            category: dailyCategory,
+            account: usedAccount,
+            date: line.date,
+            note: expNote,
+            createdAt: now,
+            linkedErrandId: errandId,
+            linkedErrandLineId: lineId,
+            noteMeta: {
+              kind: 'errand_own_expense',
+              errandTitle: errand.title,
+              itemTitle: line.title.trim(),
+            },
+          });
+        }
+      } else if (oldLine?.linkedExpenseId) {
+        nextExpenses = nextExpenses.filter(
+          (e) => e.id !== oldLine.linkedExpenseId && e.linkedErrandLineId !== lineId
+        );
+      }
+
+      const savedLine = {
+        id: lineId,
+        title: line.title.trim(),
+        amount: roundMoney(line.amount),
+        categoryId: line.categoryId,
+        date: line.date,
+        paidFrom: line.paidFrom,
+        ownAccount: line.paidFrom === 'own_money' ? line.ownAccount || 'cash' : undefined,
+        linkedExpenseId,
+        receiptPhotoDataUrl: line.receiptPhotoDataUrl,
+        note: line.note?.trim() || undefined,
+        createdAt: oldLine ? oldLine.createdAt : now,
+      };
+
+      const nextLines = editLineId
+        ? errand.lines.map((l) => (l.id === editLineId ? savedLine : l))
+        : [...errand.lines, savedLine];
+
+      return {
+        ...prev,
+        errands: (prev.errands || []).map((e) =>
+          e.id === errandId ? { ...e, lines: nextLines } : e
+        ),
+        expenses: nextExpenses,
+        settings:
+          line.paidFrom === 'own_money' && line.ownAccount
+            ? { ...prev.settings, lastUsedAccount: line.ownAccount }
+            : prev.settings,
+      };
+    });
+    notify(
+      editLineId
+        ? isEn
+          ? 'Spending item updated'
+          : 'খরচের আইটেম আপডেট হয়েছে'
+        : isEn
+          ? 'Spending item added'
+          : 'খরচের আইটেম যোগ হয়েছে'
+    );
+  };
+
+  const handleDeleteErrandSpendingLine = (errandId: string, lineId: string) => {
+    updateData((prev) => {
+      const errand = (prev.errands || []).find((e) => e.id === errandId);
+      if (!errand) return prev;
+      const targetLine = errand.lines.find((l) => l.id === lineId);
+      return {
+        ...prev,
+        errands: (prev.errands || []).map((e) =>
+          e.id === errandId
+            ? { ...e, lines: e.lines.filter((l) => l.id !== lineId) }
+            : e
+        ),
+        expenses: prev.expenses.filter(
+          (e) => e.id !== targetLine?.linkedExpenseId && e.linkedErrandLineId !== lineId
+        ),
+      };
+    });
+    notify(isEn ? 'Spending item removed' : 'খরচের আইটেম মুছে ফেলা হয়েছে');
+  };
+
+  const handleFinishErrand = (
+    errandId: string,
+    params: {
+      date: string;
+      leftoverAction?: ErrandLeftoverAction;
+      leftoverReturnedAmount?: number;
+      leftoverKeptAmount?: number;
+      returnAccount?: CashAccountId;
+      extraResolution?: 'receivable' | 'writeoff';
+      extraPaidAccount?: CashAccountId;
+    }
+  ) => {
+    updateData((prev) => {
+      const errand = (prev.errands || []).find((e) => e.id === errandId);
+      if (!errand || errand.status === 'completed') return prev;
+      const now = Date.now();
+      const totalHomeCash = roundMoney(
+        (errand.budgetReceived || 0) +
+          (errand.extraCashHistory || []).reduce((s, x) => s + x.amount, 0)
+      );
+      const homeSpent = roundMoney(
+        (errand.lines || [])
+          .filter((l) => l.paidFrom === 'home_budget')
+          .reduce((s, l) => s + l.amount, 0)
+      );
+      const diff = roundMoney(totalHomeCash - homeSpent);
+      const fromWhom = errand.fromWhom?.trim() || (isEn ? 'Home' : 'বাড়ি');
+      const errCat = (prev.errandCategories || []).find((c) => c.id === errand.categoryId);
+      const dailyCategory = normalizeCategoryId(errCat?.sourceCategoryId || 'others');
+
+      let leftoverAction: ErrandLeftoverAction | undefined;
+      let leftoverReturnedAmount: number | undefined;
+      let leftoverKeptAmount: number | undefined;
+      let returnAccount: CashAccountId | undefined;
+      let linkedIncomeId: string | undefined;
+      let extraPaidByOwn: number | undefined;
+      let extraPaidAccount: CashAccountId | undefined;
+      let extraResolution: 'receivable' | 'writeoff' | undefined;
+      let linkedDebtTxId: string | undefined;
+      let linkedWriteoffExpenseId: string | undefined;
+
+      let nextFriends = [...prev.friends];
+      const nextExpenses = [...prev.expenses];
+      const nextIncomes = [...prev.incomes];
+      const nextDebtTxs = [...prev.debtTransactions];
+
+      if (diff > 0) {
+        const action: ErrandLeftoverAction = params.leftoverAction || 'returned_home';
+        leftoverAction = action;
+        let retAmt = 0;
+        let keptAmt = 0;
+        if (action === 'kept_own_balance') {
+          keptAmt = diff;
+        } else if (action === 'split') {
+          retAmt = Math.min(diff, Math.max(0, roundMoney(params.leftoverReturnedAmount || 0)));
+          keptAmt = Math.max(0, roundMoney(diff - retAmt));
+        } else {
+          retAmt = diff;
+        }
+        leftoverReturnedAmount = retAmt;
+        leftoverKeptAmount = keptAmt;
+        if (keptAmt > 0) {
+          const targetAcc = params.returnAccount || prev.settings.lastUsedAccount || 'cash';
+          returnAccount = targetAcc;
+          linkedIncomeId = generateId();
+          nextIncomes.push({
+            id: linkedIncomeId,
+            amount: keptAmt,
+            account: targetAcc,
+            date: params.date,
+            note: isEn
+              ? `${fromWhom} — ${errand.title} leftover`
+              : `${fromWhom} থেকে (${errand.title} বেঁচে যাওয়া)`,
+            source: 'errand_leftover',
+            monthKey: getMonthKeyFromDate(params.date),
+            createdAt: now,
+            linkedErrandId: errand.id,
+            noteMeta: {
+              kind: 'errand_leftover_income',
+              fromWhom,
+              errandTitle: errand.title,
+            },
+          });
+        }
+      } else if (diff < 0) {
+        const extra = Math.abs(diff);
+        extraPaidByOwn = extra;
+        extraPaidAccount = params.extraPaidAccount || prev.settings.lastUsedAccount || 'cash';
+        extraResolution = params.extraResolution || 'receivable';
+
+        if (extraResolution === 'writeoff') {
+          linkedWriteoffExpenseId = generateId();
+          nextExpenses.push({
+            id: linkedWriteoffExpenseId,
+            amount: extra,
+            category: dailyCategory,
+            account: extraPaidAccount,
+            date: params.date,
+            note: `${fromWhom} — ${errand.title}`,
+            createdAt: now,
+            linkedErrandId: errand.id,
+            isErrandWriteoff: false,
+            noteMeta: {
+              kind: 'errand_writeoff',
+              partyName: fromWhom,
+              errandTitle: errand.title,
+            },
+          });
+        } else {
+          let targetFriend = nextFriends.find(
+            (f) => f.name.trim().toLowerCase() === fromWhom.toLowerCase()
+          );
+          if (!targetFriend) {
+            targetFriend = {
+              id: generateId(),
+              name: fromWhom,
+              createdAt: now,
+            };
+            nextFriends = [...nextFriends, targetFriend];
+          }
+          linkedDebtTxId = generateId();
+          nextDebtTxs.push({
+            id: linkedDebtTxId,
+            friendId: targetFriend.id,
+            type: 'gave',
+            amount: extra,
+            account: extraPaidAccount,
+            date: params.date,
+            note: `${isEn ? 'Extra Family Errand' : 'ফ্যামিলি কাজের বাড়তি খরচ'}: ${errand.title}`,
+            createdAt: now,
+            isBazarExtra: true,
+            isErrandExtra: true,
+            linkedErrandId: errand.id,
+            bazarResolutions: [],
+            noteMeta: {
+              kind: 'errand_extra',
+              partyName: fromWhom,
+              errandTitle: errand.title,
+            },
+          });
+        }
+      }
+
+      const updatedErrand: FamilyErrand = {
+        ...errand,
+        status: 'completed',
+        completedAt: now,
+        completedDate: params.date,
+        leftoverAction,
+        leftoverReturnedAmount,
+        leftoverKeptAmount,
+        returnAccount,
+        linkedIncomeId,
+        extraPaidByOwn,
+        extraPaidAccount,
+        extraResolution,
+        linkedDebtTxId,
+        linkedWriteoffExpenseId,
+      };
+
+      return {
+        ...prev,
+        friends: nextFriends,
+        errands: (prev.errands || []).map((e) => (e.id === errandId ? updatedErrand : e)),
+        expenses: nextExpenses,
+        incomes: nextIncomes,
+        debtTransactions: nextDebtTxs,
+        settings: extraPaidAccount || returnAccount
+          ? { ...prev.settings, lastUsedAccount: extraPaidAccount || returnAccount! }
+          : prev.settings,
+      };
+    });
+    notify(isEn ? 'Errand finished & settled' : 'কাজ সম্পন্ন হয়েছে এবং হিসাব সেভ হয়েছে');
+  };
+
+  const handleReopenErrand = (errandId: string) => {
+    updateData((prev) => {
+      const errand = (prev.errands || []).find((e) => e.id === errandId);
+      if (!errand) return prev;
+      const linkedDebt = errand.linkedDebtTxId
+        ? prev.debtTransactions.find((t) => t.id === errand.linkedDebtTxId)
+        : undefined;
+      const resolutionExpIds = new Set(
+        (linkedDebt?.bazarResolutions || [])
+          .map((r) => r.linkedExpenseId)
+          .filter((v): v is string => Boolean(v))
+      );
+
+      return {
+        ...prev,
+        errands: (prev.errands || []).map((e) =>
+          e.id === errandId
+            ? {
+                ...e,
+                status: 'active',
+                completedAt: undefined,
+                completedDate: undefined,
+                leftoverAction: undefined,
+                leftoverReturnedAmount: undefined,
+                leftoverKeptAmount: undefined,
+                returnAccount: undefined,
+                linkedIncomeId: undefined,
+                extraPaidByOwn: undefined,
+                extraPaidAccount: undefined,
+                extraResolution: undefined,
+                linkedDebtTxId: undefined,
+                linkedWriteoffExpenseId: undefined,
+              }
+            : e
+        ),
+        incomes: errand.linkedIncomeId
+          ? prev.incomes.filter((i) => i.id !== errand.linkedIncomeId)
+          : prev.incomes,
+        debtTransactions: errand.linkedDebtTxId
+          ? prev.debtTransactions.filter((t) => t.id !== errand.linkedDebtTxId)
+          : prev.debtTransactions,
+        expenses: prev.expenses.filter(
+          (exp) =>
+            exp.id !== errand.linkedWriteoffExpenseId &&
+            !resolutionExpIds.has(exp.id) &&
+            (!errand.linkedDebtTxId || exp.linkedDebtTxId !== errand.linkedDebtTxId)
+        ),
+      };
+    });
+    notify(isEn ? 'Errand reopened' : 'কাজ পুনরায় চালু হয়েছে');
+  };
+
+  const handleDeleteErrandTemplate = (templateId: string) => {
+    updateData((prev) => ({
+      ...prev,
+      errandTemplates: (prev.errandTemplates || []).filter((t) => t.id !== templateId),
+    }));
+    notify(isEn ? 'Template deleted' : 'টেমপ্লেট মুছে ফেলা হয়েছে');
+  };
+
+  const handleRestoreTrash = (trashId: string) => {
+    updateData((prev) => {
+      const entry = (prev.trash || []).find((t) => t.id === trashId);
+      if (!entry) return prev;
+      const existingFriendIds = new Set(prev.friends.map((f) => f.id));
+      const existingExpIds = new Set(prev.expenses.map((e) => e.id));
+      const existingIncIds = new Set(prev.incomes.map((i) => i.id));
+      const existingDebtIds = new Set(prev.debtTransactions.map((d) => d.id));
+      const existingErrandIds = new Set((prev.errands || []).map((e) => e.id));
+
+      return {
+        ...prev,
+        friends: [
+          ...prev.friends,
+          ...entry.friends.filter((f) => !existingFriendIds.has(f.id)),
+        ],
+        expenses: [
+          ...prev.expenses,
+          ...entry.expenses.filter((e) => !existingExpIds.has(e.id)),
+        ],
+        incomes: [
+          ...prev.incomes,
+          ...entry.incomes.filter((i) => !existingIncIds.has(i.id)),
+        ],
+        debtTransactions: [
+          ...prev.debtTransactions,
+          ...entry.debtTransactions.filter((d) => !existingDebtIds.has(d.id)),
+        ],
+        errands: [
+          ...(prev.errands || []),
+          ...(entry.errands || []).filter((e) => !existingErrandIds.has(e.id)),
+        ],
+        trash: (prev.trash || []).filter((t) => t.id !== trashId),
+      };
+    });
+    notify(isEn ? 'Restored from Trash' : 'ট্র্যাশ থেকে ফিরিয়ে আনা হয়েছে');
+  };
+
+  const handleDeleteTrashPermanent = (trashId: string) => {
+    updateData((prev) => ({
+      ...prev,
+      trash: (prev.trash || []).filter((t) => t.id !== trashId),
+    }));
+    notify(isEn ? 'Deleted permanently' : 'স্থায়ীভাবে মুছে ফেলা হয়েছে');
+  };
+
+  const handleEmptyTrash = () => {
+    updateData((prev) => ({
+      ...prev,
+      trash: [],
+    }));
+    notify(isEn ? 'Trash emptied' : 'ট্র্যাশ খালি করা হয়েছে');
+  };
+
   const handleAddFriend = (name: string): Friend => {
     const newFriend: Friend = {
       id: generateId(),
@@ -3445,19 +4309,57 @@ export default function App() {
         prev.friends.find((f) => f.id === tx.friendId)?.name ||
         (isEn ? 'Home' : 'বাড়ি');
       const now = Date.now();
+      const isErrand = Boolean(tx.isErrandExtra);
+      const linkedErrand =
+        isErrand && tx.linkedErrandId
+          ? (prev.errands || []).find((e) => e.id === tx.linkedErrandId)
+          : undefined;
+      const errCat =
+        isErrand && linkedErrand
+          ? (prev.errandCategories || []).find((c) => c.id === linkedErrand.categoryId)
+          : undefined;
+      const resolvedCat = isErrand
+        ? normalizeCategoryId(errCat?.sourceCategoryId || 'others')
+        : 'groceries';
+
+      const defaultNote = isErrand
+        ? `${friendName} — ${
+            linkedErrand
+              ? `${linkedErrand.title} (${isEn ? 'Written off' : 'ছেড়ে দেওয়া'})`
+              : isEn
+                ? 'Family errand extra (Written off)'
+                : 'ফ্যামিলি কাজের বাড়তি খরচ (ছেড়ে দেওয়া)'
+          }`
+        : `${friendName} — ${isEn ? 'Bazar extra (Written off)' : 'বাজারের বাড়তি খরচ (ছেড়ে দেওয়া)'}`;
+
       const writeoffExp: ExpenseEntry = {
         id: expId,
         amount: amt,
-        category: 'groceries',
+        category: resolvedCat,
         account: tx.account || 'cash',
         date: params.date,
-        note:
-          params.note?.trim() ||
-          `${friendName} — ${isEn ? 'Bazar extra (Written off)' : 'বাজারের বাড়তি খরচ (ছেড়ে দেওয়া)'}`,
+        note: params.note?.trim() || defaultNote,
         createdAt: now,
         linkedDebtTxId: debtTxId,
-        linkedBazarTripId: tx.linkedBazarTripId,
-        isBazarWriteoff: true,
+        ...(isErrand
+          ? {
+              linkedErrandId: tx.linkedErrandId,
+              isErrandWriteoff: true,
+              noteMeta: {
+                kind: 'errand_writeoff' as const,
+                partyName: friendName,
+                errandTitle: linkedErrand?.title || tx.note,
+              },
+            }
+          : {
+              linkedBazarTripId: tx.linkedBazarTripId,
+              isBazarWriteoff: true,
+              noteMeta: {
+                kind: 'bazar_writeoff' as const,
+                partyName: friendName,
+                origNote: tx.note,
+              },
+            }),
       };
       const res: BazarDebtResolution = {
         id: resId,
@@ -4003,7 +4905,10 @@ export default function App() {
     expenseSheetOpen ||
     searchOpen ||
     reportImageState.open ||
-    reportPdfState.open;
+    reportPdfState.open ||
+    supportOpen ||
+    myRealCostOpen ||
+    trashOpen;
 
   useEffect(() => {
     const mainEl = mainScrollRef.current;
@@ -4123,6 +5028,18 @@ export default function App() {
         return true;
       }
       const overlays = overlaysRef.current;
+      if (overlays.trashOpen) {
+        setTrashOpen(false);
+        return true;
+      }
+      if (overlays.myRealCostOpen) {
+        setMyRealCostOpen(false);
+        return true;
+      }
+      if (overlays.supportOpen) {
+        setSupportOpen(false);
+        return true;
+      }
       if (overlays.reportPdfOpen) {
         setReportPdfState((prev) => ({ ...prev, open: false }));
         return true;
@@ -4177,7 +5094,10 @@ export default function App() {
         overlays.reportImageOpen ||
         overlays.searchOpen ||
         overlays.expenseSheetOpen ||
-        overlays.moreMenuOpen;
+        overlays.moreMenuOpen ||
+        overlays.supportOpen ||
+        overlays.myRealCostOpen ||
+        overlays.trashOpen;
       const handled = stepBack();
       if ((hadOverlay || hadNestedDialog) && handled && hasDialogOnBackStack()) {
         try {
@@ -4243,7 +5163,10 @@ export default function App() {
       expenseSheetOpen ||
       searchOpen ||
       reportImageState.open ||
-      reportPdfState.open
+      reportPdfState.open ||
+      supportOpen ||
+      myRealCostOpen ||
+      trashOpen
     ) {
       try {
         window.history.pushState({ hisabOverlay: true, hisabTab: activeTabRef.current }, '');
@@ -4251,7 +5174,16 @@ export default function App() {
         // ignore
       }
     }
-  }, [moreMenuOpen, expenseSheetOpen, searchOpen, reportImageState.open, reportPdfState.open]);
+  }, [
+    moreMenuOpen,
+    expenseSheetOpen,
+    searchOpen,
+    reportImageState.open,
+    reportPdfState.open,
+    supportOpen,
+    myRealCostOpen,
+    trashOpen,
+  ]);
 
   if (isLocked) {
     return (
@@ -4266,39 +5198,38 @@ export default function App() {
   return (
     <div
       id="app"
-      className="app-shell bg-[#F6F6F8] dark:bg-[#121018] text-[#1F2430] dark:text-[#F1EEF5]"
+      className="app-shell bg-gradient-to-b from-[#FFF4F9] to-white dark:bg-[#150B14] dark:bg-none text-[#1F2430] dark:text-[#F5EFF4]"
       style={
         {
           '--bottom-nav-offset': isKeyboardOpen
             ? '0px'
-            : 'calc(4rem + env(safe-area-inset-bottom, 0px))',
+            : 'calc(5rem + env(safe-area-inset-bottom, 0px))',
         } as React.CSSProperties
       }
     >
-      <header
-        className={`shrink-0 z-30 pt-safe transition-colors duration-200 backdrop-blur-md border-b ${
-          activeTab === 'home'
-            ? 'bg-[#FFF8FB]/95 dark:bg-[#1C1923]/95 border-[#F9DCE9] dark:border-[#2A2536]'
-            : 'bg-white/95 dark:bg-[#1C1923]/95 border-[#ECECF1] dark:border-[#2A2536]'
-        }`}
-      >
-        <div className="max-w-[480px] w-full mx-auto px-4 h-12 md:h-14 flex items-center justify-between gap-2">
+      <header className="shrink-0 z-30 pt-safe transition-colors duration-200 backdrop-blur-md bg-[#FFF4F9]/90 dark:bg-[#150B14]/90 border-b border-[rgba(226,19,110,0.08)] dark:border-white/10">
+        <div className="max-w-[480px] w-full mx-auto px-4 h-14 flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => navigateToTab('home')}
             style={{ whiteSpace: 'nowrap', lineHeight: 1.4, letterSpacing: 0 }}
-            className="text-lg md:text-xl font-black tracking-tight whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pink-400 rounded-lg px-1 transition-colors text-[#E2136E] dark:text-[#FF4D94]"
+            className="text-xl font-black tracking-tight whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pink-400 rounded-lg px-1 transition-colors text-[#E2136E] dark:text-[#FF4D94] inline-flex items-center"
           >
-            {isEn ? 'Hisab' : 'হিসাব'}
+            <span>{isEn ? 'Hisab' : 'হিসাব'}</span>
+            {hasDueDot && (
+              <span
+                aria-label={isEn ? 'Due items' : 'বাকি বা মেয়াদোত্তীর্ণ কাজ'}
+                className="w-2 h-2 rounded-full bg-[#E2136E] dark:bg-[#FF4D94] ml-1 -translate-y-2 shrink-0"
+              />
+            )}
           </button>
 
-          <div className="flex items-center gap-1 shrink-0">
-            <PWAInstallButton variant="compact" lang={lang} />
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setSearchOpen(true)}
               aria-label={isEn ? 'Global Search' : 'সার্চ করুন'}
-              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl transition-colors text-[#7A8190] dark:text-[#9CA3AF] hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="w-10 h-10 rounded-full flex items-center justify-center bg-white dark:bg-[#211421] border border-[rgba(226,19,110,0.12)] dark:border-white/10 text-[#1F2430] dark:text-[#F5EFF4] shadow-xs hover:border-[#E2136E]/40 transition-colors"
             >
               <Search className="w-[18px] h-[18px]" />
             </button>
@@ -4306,7 +5237,7 @@ export default function App() {
               type="button"
               onClick={() => handleChangeLanguage(isEn ? 'bn' : 'en')}
               aria-label={isEn ? 'Switch to Bengali' : 'Switch to English'}
-              className="min-h-[38px] px-2.5 rounded-xl border text-xs font-bold whitespace-nowrap transition-colors border-[#ECECF1] dark:border-[#2A2536] text-[#1F2430] dark:text-[#F1EEF5] hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="w-10 h-10 rounded-full flex items-center justify-center bg-white dark:bg-[#211421] border border-[rgba(226,19,110,0.12)] dark:border-white/10 text-[#1F2430] dark:text-[#F5EFF4] text-xs font-extrabold shadow-xs hover:border-[#E2136E]/40 transition-colors"
             >
               {isEn ? 'বাং' : 'EN'}
             </button>
@@ -4322,7 +5253,7 @@ export default function App() {
                     ? 'Switch to dark mode'
                     : 'ডার্ক মোড চালু করুন'
               }
-              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl transition-colors text-[#7A8190] dark:text-[#9CA3AF] hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="w-10 h-10 rounded-full flex items-center justify-center bg-white dark:bg-[#211421] border border-[rgba(226,19,110,0.12)] dark:border-white/10 text-[#1F2430] dark:text-[#F5EFF4] shadow-xs hover:border-[#E2136E]/40 transition-colors"
             >
               {data.settings.theme === 'dark' ? (
                 <Sun className="w-[18px] h-[18px]" />
@@ -4334,14 +5265,13 @@ export default function App() {
               type="button"
               onClick={() => navigateToTab('settings')}
               aria-label={isEn ? 'Open settings' : 'সেটিংস খুলুন'}
-              className={`min-h-[40px] px-2.5 flex items-center gap-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-colors ${
+              className={`w-10 h-10 rounded-full flex items-center justify-center border shadow-xs transition-colors ${
                 activeTab === 'settings'
-                  ? 'bg-[#FDE7F1] dark:bg-[#E2136E]/20 text-[#E2136E] dark:text-[#FF4D94]'
-                  : 'text-[#1F2430] dark:text-[#F1EEF5] hover:bg-slate-100 dark:hover:bg-slate-800'
+                  ? 'bg-[#FCE7F1] dark:bg-[#E2136E]/25 border-[#E2136E]/40 text-[#E2136E] dark:text-[#FF4D94]'
+                  : 'bg-white dark:bg-[#211421] border-[rgba(226,19,110,0.12)] dark:border-white/10 text-[#1F2430] dark:text-[#F5EFF4] hover:border-[#E2136E]/40'
               }`}
             >
-              <Settings className="w-[18px] h-[18px] shrink-0" />
-              <span className="hidden sm:inline">{isEn ? 'Settings' : 'সেটিংস'}</span>
+              <Settings className="w-[18px] h-[18px]" />
             </button>
           </div>
         </div>
@@ -4357,7 +5287,7 @@ export default function App() {
           isBackgroundLocked ? '!overflow-y-hidden' : ''
         }`}
       >
-        <div className="max-w-[480px] w-full mx-auto px-4 pt-4">
+        <div className="max-w-[480px] w-full mx-auto px-4 pt-3">
           {activeTab === 'home' && (
             <HomeView
               data={data}
@@ -4418,6 +5348,8 @@ export default function App() {
               onUndoDebtSettlement={handleUndoDebtSettlement}
               onUpdateSingleSettlement={handleUpdateSingleSettlement}
               onCopyPreviousMonthBudget={handleCopyPreviousMonthBudget}
+              onUpdateUserName={handleUpdateUserName}
+              onToggleHideBalances={handleToggleHideBalances}
               onNotify={notify}
             />
           )}
@@ -4480,30 +5412,41 @@ export default function App() {
           )}
 
           {activeTab === 'bazar' && (
-            <BazarView
+            <FamilyExpenseView
               data={data}
-              onAddItem={handleAddBazarItem}
-              onUpdateItem={handleUpdateBazarItem}
-              onMoveItemShop={handleMoveBazarItemShop}
-              onDeleteItem={handleDeleteBazarItem}
-              onMarkItemBought={handleMarkBazarItemBought}
-              onGroupPayShop={handleGroupPayBazarShop}
-              onUnmarkItemBought={handleUnmarkBazarItemBought}
-              onToggleFavorite={handleToggleBazarFavorite}
-              onSaveBudget={handleSaveBazarBudget}
-              onFinishTrip={handleFinishBazarTrip}
-              onDeleteFinishedTrip={handleDeleteFinishedBazarTrip}
-              onSaveTemplate={handleSaveBazarTemplate}
-              onLoadTemplate={handleLoadBazarTemplate}
-              onDeleteTemplate={handleDeleteBazarTemplate}
-              onSaveCustomNode={handleSaveBazarCustomNode}
-              onRenameNode={handleRenameBazarNode}
-              onToggleHideNode={handleToggleHideBazarNode}
+              onNavigateTab={navigateToTab}
+              onAddBazarItem={handleAddBazarItem}
+              onUpdateBazarItem={handleUpdateBazarItem}
+              onMoveBazarItemShop={handleMoveBazarItemShop}
+              onDeleteBazarItem={handleDeleteBazarItem}
+              onMarkBazarItemBought={handleMarkBazarItemBought}
+              onGroupPayBazarShop={handleGroupPayBazarShop}
+              onUnmarkBazarItemBought={handleUnmarkBazarItemBought}
+              onToggleBazarFavorite={handleToggleBazarFavorite}
+              onSaveBazarBudget={handleSaveBazarBudget}
+              onFinishBazarTrip={handleFinishBazarTrip}
+              onDeleteFinishedBazarTrip={handleDeleteFinishedBazarTrip}
+              onSaveBazarTemplate={handleSaveBazarTemplate}
+              onLoadBazarTemplate={handleLoadBazarTemplate}
+              onDeleteBazarTemplate={handleDeleteBazarTemplate}
+              onSaveBazarCustomNode={handleSaveBazarCustomNode}
+              onRenameBazarNode={handleRenameBazarNode}
+              onToggleHideBazarNode={handleToggleHideBazarNode}
+              onCreateErrand={handleCreateErrand}
+              onUpdateErrand={handleUpdateErrand}
+              onDeleteErrand={handleDeleteErrand}
+              onAddErrandExtraCash={handleAddErrandExtraCash}
+              onSaveErrandSpendingLine={handleSaveErrandSpendingLine}
+              onDeleteErrandSpendingLine={handleDeleteErrandSpendingLine}
+              onFinishErrand={handleFinishErrand}
+              onReopenErrand={handleReopenErrand}
+              onDeleteErrandTemplate={handleDeleteErrandTemplate}
+              onCreateErrandCategory={handleCreateErrandCategory}
               onOpenReportImage={() =>
-                setReportImageState({ open: true, kind: 'bazar' })
+                setReportImageState({ open: true, kind: 'family' })
               }
               onOpenReportPdf={() =>
-                setReportPdfState({ open: true, kind: 'bazar' })
+                setReportPdfState({ open: true, kind: 'family' })
               }
               onNotify={notify}
             />
@@ -4581,13 +5524,22 @@ export default function App() {
               onToggleCountExpensesInBudget={handleToggleCountExpensesInBudget}
               onToggleBudgetCarryForward={handleToggleBudgetCarryForward}
               onChangeLanguage={handleChangeLanguage}
-
               onUpdatePin={handleUpdatePin}
               onUpdateLowBalanceSettings={handleUpdateLowBalanceSettings}
               onUpdateReminderSettings={handleUpdateReminderSettings}
               onUpdateReportPageUrl={handleUpdateReportPageUrl}
+              onUpdateUserName={handleUpdateUserName}
+              onSaveTemplate={handleSaveTemplate}
+              onDeleteTemplate={handleDeleteTemplate}
               onCreateCustomCategory={handleCreateCustomCategory}
               onDeleteCustomCategory={handleDeleteCustomCategory}
+              onCreateErrandCategory={handleCreateErrandCategory}
+              onDeleteErrandCategory={handleDeleteErrandCategory}
+              onImportDailyToErrandCategories={handleImportDailyToErrandCategories}
+              onFixErrandCategoryDuplicates={handleFixErrandCategoryDuplicates}
+              onUndoErrandCategoryMerge={handleUndoErrandCategoryMerge}
+              hasErrandMergeBackup={Boolean(preErrandMergeBackupJson)}
+              lastErrandMergeResult={lastErrandMergeResult}
               onRepairData={handleRepairDataManual}
               onUndoDataRepair={handleUndoDataRepair}
               hasRepairBackup={Boolean(preRepairBackup)}
@@ -4688,8 +5640,45 @@ export default function App() {
         isOpen={moreMenuOpen}
         activeTab={activeTab}
         lang={lang}
+        trashCount={validTrash.length}
         onSelectPage={(page) => navigateToTab(page)}
+        onOpenMyRealCost={() => {
+          setMoreMenuOpen(false);
+          setMyRealCostOpen(true);
+        }}
+        onOpenTrash={() => {
+          setMoreMenuOpen(false);
+          setTrashOpen(true);
+        }}
+        onOpenSupport={() => {
+          setMoreMenuOpen(false);
+          setSupportOpen(true);
+        }}
         onClose={() => setMoreMenuOpen(false)}
+      />
+
+      <SupportModal
+        isOpen={supportOpen}
+        lang={lang}
+        onClose={() => setSupportOpen(false)}
+      />
+
+      <MyRealCostModal
+        isOpen={myRealCostOpen}
+        data={data}
+        lang={lang}
+        initialMonthKey={selectedMonth}
+        onClose={() => setMyRealCostOpen(false)}
+      />
+
+      <TrashModal
+        isOpen={trashOpen}
+        trash={validTrash}
+        lang={lang}
+        onRestore={handleRestoreTrash}
+        onDeletePermanent={handleDeleteTrashPermanent}
+        onEmptyTrash={handleEmptyTrash}
+        onClose={() => setTrashOpen(false)}
       />
 
       {/* Persistent 5-Tab Bottom Bar outside screen content */}
@@ -4712,7 +5701,7 @@ export default function App() {
           style={{
             bottom: isKeyboardOpen
               ? '1rem'
-              : 'calc(4.75rem + env(safe-area-inset-bottom, 0px))',
+              : 'calc(5.25rem + env(safe-area-inset-bottom, 0px))',
           }}
           className="fixed left-1/2 -translate-x-1/2 z-[75] max-w-[calc(100vw-2rem)] px-4 py-2.5 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold shadow-lg flex flex-wrap items-center justify-center gap-2 text-center"
         >
@@ -4752,12 +5741,12 @@ export default function App() {
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-sm rounded-[20px] bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] p-5 shadow-2xl space-y-3.5 animate-wallet-in">
+          <div className="w-full max-w-sm rounded-[20px] bg-white dark:bg-[#211421] border border-[rgba(226,19,110,0.12)] p-5 shadow-2xl space-y-3.5 animate-wallet-in">
             <div className="flex items-center gap-2.5 text-[#E8590C] dark:text-[#FB923C]">
               <div className="w-9 h-9 rounded-full bg-[#E8590C]/15 flex items-center justify-center shrink-0">
                 <Lock className="w-4 h-4" />
               </div>
-              <h3 className="text-base font-bold text-[#1F2430] dark:text-[#F1EEF5]">
+              <h3 className="text-base font-bold text-[#1F2430] dark:text-[#F5EFF4]">
                 {closedMonthPrompt.title}
               </h3>
             </div>

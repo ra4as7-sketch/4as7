@@ -7,6 +7,7 @@ import {
   Cpu,
   Flame,
   Gift,
+  GraduationCap,
   HeartHandshake,
   Home,
   Laptop,
@@ -22,28 +23,44 @@ import {
   Train,
   Utensils,
   Wifi,
+  Wrench,
 } from 'lucide-react';
-import { CustomCategory } from '../types';
+import { CustomCategory, ErrandCategory } from '../types';
 import { getCategoryDef } from '../utils/categories';
+import { getCategoryEmoji, isEmojiSupported } from '../utils/emoji';
 
 interface CategoryIconProps {
   categoryId: string;
   customCategories?: CustomCategory[];
+  errandCategories?: ErrandCategory[];
   className?: string;
+  tile?: boolean;
+  tileSize?: 'sm' | 'md' | 'lg';
+  useSvgOnly?: boolean;
 }
 
 export const CategoryIcon: React.FC<CategoryIconProps> = ({
   categoryId,
   customCategories = [],
+  errandCategories = [],
   className = 'w-4 h-4',
+  tile = false,
+  tileSize = 'md',
+  useSvgOnly = false,
 }) => {
-  const def = getCategoryDef(categoryId, customCategories);
+  const errDef = errandCategories.find((c) => c.id === categoryId);
+  const def = getCategoryDef(errDef?.sourceCategoryId || categoryId, customCategories);
+  const color = errDef?.color || def.color;
+  const emoji = getCategoryEmoji(categoryId, customCategories, errandCategories);
+  const emojiReady = !useSvgOnly && isEmojiSupported(emoji);
 
-  const renderIcon = () => {
-    switch (def.id) {
+  const renderFallbackIcon = () => {
+    const id = errDef?.id || def.id;
+    switch (id) {
       case 'tea_coffee':
         return <Coffee className={className} />;
       case 'gas_cylinder':
+      case 'err_gas_cylinder':
         return <Flame className={className} />;
       case 'bus_fare':
       case 'auto_fare':
@@ -56,11 +73,21 @@ export const CategoryIcon: React.FC<CategoryIconProps> = ({
       case 'trip_home':
         return <Train className={className} />;
       case 'internet_talktime':
+      case 'err_mobile_recharge':
         return <Wifi className={className} />;
       case 'medicine':
+      case 'err_medicine':
         return <Pill className={className} />;
       case 'treatment':
         return <Stethoscope className={className} />;
+      case 'err_bill_payment':
+      case 'bills':
+        return <Receipt className={className} />;
+      case 'err_fee_payment':
+      case 'tuition_fee':
+        return <GraduationCap className={className} />;
+      case 'err_repair':
+        return <Wrench className={className} />;
       case 'clothes':
       case 'laundry':
         return <Shirt className={className} />;
@@ -114,12 +141,38 @@ export const CategoryIcon: React.FC<CategoryIconProps> = ({
     }
   };
 
+  if (tile) {
+    const dim =
+      tileSize === 'sm'
+        ? 'w-9 h-9 text-base rounded-xl'
+        : tileSize === 'lg'
+          ? 'w-12 h-12 text-xl rounded-2xl'
+          : 'w-11 h-11 text-lg rounded-[14px]';
+    return (
+      <span
+        className={`inline-flex items-center justify-center shrink-0 ${dim}`}
+        style={{
+          backgroundColor: `${color}16`,
+          color,
+        }}
+        aria-hidden="true"
+      >
+        {emojiReady ? <span className="leading-none select-none">{emoji}</span> : renderFallbackIcon()}
+      </span>
+    );
+  }
+
   return (
     <span
       className="inline-flex items-center justify-center rounded-lg shrink-0"
-      style={{ color: def.color }}
+      style={{ color }}
+      aria-hidden="true"
     >
-      {renderIcon()}
+      {emojiReady ? (
+        <span className="text-[15px] leading-none select-none">{emoji}</span>
+      ) : (
+        renderFallbackIcon()
+      )}
     </span>
   );
 };

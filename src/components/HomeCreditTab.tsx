@@ -325,16 +325,16 @@ export const HomeCreditTab: React.FC<HomeCreditTabProps> = ({
     return (
       <section
         key={group.friend.id}
-        className="rounded-[18px] bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] shadow-[0_4px_16px_rgba(226,19,110,0.06)] overflow-hidden"
+        className="wallet-card overflow-hidden"
       >
         {/* Party Header */}
-        <div className="p-3.5 sm:p-4 bg-[#F6F6F8]/80 dark:bg-[#121018]/70 border-b border-[#ECECF1] dark:border-[#2A2536] flex items-start justify-between gap-2">
-          <div className="flex items-start gap-2.5 min-w-0">
+        <div className="p-3.5 sm:p-4 bg-[#FFF4F9]/60 dark:bg-[#2A1A29]/60 border-b border-[rgba(226,19,110,0.08)] dark:border-[rgba(255,77,148,0.12)] flex items-start justify-between gap-2.5">
+          <div className="flex items-start gap-3 min-w-0 flex-1">
             <div
-              className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${
+              className={`w-11 h-11 rounded-[14px] flex items-center justify-center shrink-0 ${
                 group.isStore
-                  ? 'bg-[#FEF3C7] dark:bg-[#F5A524]/20 text-[#D97706] dark:text-[#FBBF24]'
-                  : 'bg-[#EDE9FE] dark:bg-[#7C5CFC]/20 text-[#7C5CFC] dark:text-[#A78BFA]'
+                  ? 'bg-[#FEF6E9] dark:bg-[#F5A524]/20 text-[#D97706] dark:text-[#FBBF24]'
+                  : 'bg-[#F2EEFF] dark:bg-[#7C5CFC]/20 text-[#7C5CFC] dark:text-[#A78BFA]'
               }`}
             >
               {group.isStore ? (
@@ -343,12 +343,12 @@ export const HomeCreditTab: React.FC<HomeCreditTabProps> = ({
                 <User className="w-5 h-5" />
               )}
             </div>
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-1.5">
-                <h3 className="text-sm font-extrabold text-[#1F2430] dark:text-[#F1EEF5] truncate">
+                <h3 className="text-sm font-extrabold text-[#1F2430] dark:text-[#F5EFF4] line-clamp-2">
                   {group.friend.name}
                 </h3>
-                <span className="px-1.5 py-0.5 rounded bg-[#E8590C]/12 text-[#E8590C] dark:text-[#FB923C] text-[10px] font-bold tabular-nums">
+                <span className="px-1.5 py-0.5 rounded-md bg-[#E8590C]/12 text-[#E8590C] dark:text-[#FB923C] text-[10px] font-bold tabular-nums">
                   {isEn
                     ? `${formatDigits(group.records.length, lang)} open`
                     : `${formatDigits(group.records.length, lang)}টি বাকি`}
@@ -358,12 +358,12 @@ export const HomeCreditTab: React.FC<HomeCreditTabProps> = ({
                 {group.isStore
                   ? isEn
                     ? `Store due: ${formatTaka(group.totalRemaining, { lang })}`
-                    : `দোকানের কাছে মোট বাকি ${formatTaka(group.totalRemaining, { lang })}`
+                    : `দোকানে বাকি ${formatTaka(group.totalRemaining, { lang })}`
                   : isEn
                     ? `Total owed: ${formatTaka(group.totalRemaining, { lang })}`
-                    : `ব্যক্তির কাছে মোট বাকি ${formatTaka(group.totalRemaining, { lang })}`}
+                    : `মোট বাকি ${formatTaka(group.totalRemaining, { lang })}`}
               </p>
-              <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px] text-[#7A8190] dark:text-[#9CA3AF]">
+              <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px] text-[#7A8190] dark:text-[#A496A4]">
                 <span>
                   {isEn ? 'Oldest:' : 'সবচেয়ে পুরোনো:'}{' '}
                   {formatBengaliDate(group.oldestDate, true, lang)}
@@ -393,7 +393,7 @@ export const HomeCreditTab: React.FC<HomeCreditTabProps> = ({
               if (isInDialogCloseCooldown()) return;
               openPartySettle(group);
             }}
-            className="min-h-[38px] px-3 rounded-xl bg-gradient-to-r from-[#E2136E] to-[#FF4D94] hover:brightness-105 text-xs font-bold text-white flex items-center gap-1 whitespace-nowrap shrink-0 shadow-xs"
+            className="min-h-[38px] px-3.5 rounded-[14px] bg-gradient-to-r from-[#E2136E] to-[#FF4D94] hover:brightness-105 text-xs font-bold text-white flex items-center gap-1 whitespace-nowrap shrink-0 shadow-xs"
           >
             <Check className="w-3.5 h-3.5" />
             <span>{isEn ? 'Settle' : 'সেটেল'}</span>
@@ -420,18 +420,17 @@ export const HomeCreditTab: React.FC<HomeCreditTabProps> = ({
                     if (isInDialogCloseCooldown()) return;
                     setActiveDialog({ kind: 'detail', txId: tx.id });
                   }}
-                  className="flex items-start gap-2.5 min-w-0 flex-1 text-left"
+                  className="flex items-start gap-3 min-w-0 flex-1 text-left"
                 >
-                  <div className="w-8 h-8 rounded-full bg-[#FDE7F1] dark:bg-[#E2136E]/15 flex items-center justify-center shrink-0 mt-0.5">
-                    <CategoryIcon
-                      categoryId={catId}
-                      customCategories={data.customCategories}
-                      className="w-4 h-4 text-[#E2136E] dark:text-[#FF4D94]"
-                    />
-                  </div>
+                  <CategoryIcon
+                    categoryId={catId}
+                    customCategories={data.customCategories}
+                    tile
+                    tileSize="sm"
+                  />
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-xs font-bold text-[#1F2430] dark:text-[#F1EEF5] truncate">
+                      <span className="text-xs font-bold text-[#1F2430] dark:text-[#F5EFF4] line-clamp-2">
                         {tx.note || catLabel}
                       </span>
                       {status === 'partial' && (
@@ -440,7 +439,7 @@ export const HomeCreditTab: React.FC<HomeCreditTabProps> = ({
                         </span>
                       )}
                     </div>
-                    <p className="text-[11px] text-[#7A8190] dark:text-[#9CA3AF] truncate mt-0.5 tabular-nums">
+                    <p className="text-[11px] text-[#7A8190] dark:text-[#A496A4] truncate mt-0.5 tabular-nums">
                       {catLabel} · {formatBengaliDate(tx.date, true, lang)}
                       {paid > 0
                         ? isEn
@@ -465,7 +464,7 @@ export const HomeCreditTab: React.FC<HomeCreditTabProps> = ({
                       if (isInDialogCloseCooldown()) return;
                       setActiveDialog({ kind: 'settle', txId: tx.id });
                     }}
-                    className="min-h-[34px] px-2.5 rounded-lg border border-[#E2136E]/30 bg-[#FDE7F1] dark:bg-[#E2136E]/15 text-[11px] font-bold text-[#E2136E] dark:text-[#FF4D94] hover:brightness-95 whitespace-nowrap"
+                    className="min-h-[36px] px-3 rounded-[12px] border border-[#E2136E]/30 bg-[#FDE7F1] dark:bg-[#E2136E]/15 text-[11px] font-bold text-[#E2136E] dark:text-[#FF4D94] hover:brightness-95 whitespace-nowrap"
                   >
                     {isEn ? 'Settle' : 'সেটেল'}
                   </button>
@@ -481,7 +480,7 @@ export const HomeCreditTab: React.FC<HomeCreditTabProps> = ({
   return (
     <div className="space-y-4">
       {/* Total Open Credit Summary Card */}
-      <section className="rounded-[18px] bg-gradient-to-br from-[#FDF1EA] via-white to-[#FAF5FF] dark:from-[#E8590C]/15 dark:via-[#1C1923] dark:to-[#7C5CFC]/15 border border-[#E8590C]/25 p-4 space-y-3 shadow-[0_4px_16px_rgba(226,19,110,0.06)]">
+      <section className="rounded-[24px] bg-gradient-to-br from-[#FDF1EA] via-white to-[#F2EEFF] dark:from-[#E8590C]/15 dark:via-[#211421] dark:to-[#7C5CFC]/15 border border-[#E8590C]/25 p-4 space-y-3 shadow-[0_6px_20px_rgba(226,19,110,0.06)]">
         <div className="flex items-start justify-between gap-2">
           <div>
             <p className="text-xs font-bold text-[#E8590C] dark:text-[#FB923C] flex items-center gap-1.5">

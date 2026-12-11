@@ -917,7 +917,13 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
           <div className="min-w-0 flex-1 space-y-1">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-[#1FA971]/15 text-[#1FA971] dark:text-[#34D399]">
-                {isEn ? 'Extra Bazar Expense' : 'বাজারের বাড়তি খরচ'}
+                {tx.isErrandExtra
+                  ? isEn
+                    ? 'Family Errand Extra'
+                    : 'ফ্যামিলি কাজের বাড়তি খরচ'
+                  : isEn
+                    ? 'Extra Bazar Expense'
+                    : 'বাজারের বাড়তি খরচ'}
               </span>
               {friendNameOverride && (
                 <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-[#F6F6F8] dark:bg-[#121018] text-[#1F2430] dark:text-slate-300">
@@ -930,7 +936,14 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
             </div>
 
             <p className="text-sm font-semibold text-[#1F2430] dark:text-[#F1EEF5] break-words">
-              {tx.note || (isEn ? `Bazar extra (${friendLabel})` : `${friendLabel} — বাজারের বাড়তি খরচ`)}
+              {tx.note ||
+                (tx.isErrandExtra
+                  ? isEn
+                    ? `Errand extra (${friendLabel})`
+                    : `${friendLabel} — কাজের বাড়তি খরচ`
+                  : isEn
+                    ? `Bazar extra (${friendLabel})`
+                    : `${friendLabel} — বাজারের বাড়তি খরচ`)}
             </p>
             <p className="text-xs text-[#7A8190] dark:text-slate-400">
               {formatBengaliDate(tx.date, true, lang)} ·{' '}
@@ -1005,9 +1018,13 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
                   {formatBengaliDate(res.date, false, lang)} ·{' '}
                   {res.kind === 'receive'
                     ? `${isEn ? 'Received' : 'পেয়েছি'} (${getAccountLabel(res.account || 'cash', lang)})`
-                    : isEn
-                      ? 'Written off (Bazar expense)'
-                      : 'ছেড়ে দেওয়া (বাজার খরচ)'}{' '}
+                    : tx.isErrandExtra
+                      ? isEn
+                        ? 'Written off (Errand expense)'
+                        : 'ছেড়ে দেওয়া (কাজের খরচ)'
+                      : isEn
+                        ? 'Written off (Bazar expense)'
+                        : 'ছেড়ে দেওয়া (বাজার খরচ)'}{' '}
                   ·{' '}
                   <strong className="text-slate-900 dark:text-slate-100">
                     {formatTaka(res.amount, { lang })}
@@ -1310,7 +1327,17 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
                     <div className="space-y-2">
                       <div className="flex items-center justify-between gap-2">
                         <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                          {isEn ? 'Bazar Extra Receivables' : 'বাজারের বাড়তি খরচ (পাওনা বাকি)'}
+                          {unsettledBazarDebtsAll.every(({ tx }) => tx.isErrandExtra)
+                            ? isEn
+                              ? 'Family Errand Extra Receivables'
+                              : 'ফ্যামিলি কাজের বাড়তি খরচ (পাওনা বাকি)'
+                            : unsettledBazarDebtsAll.some(({ tx }) => tx.isErrandExtra)
+                              ? isEn
+                                ? 'Family & Bazar Extra Receivables'
+                                : 'ফ্যামিলি ও বাজারের বাড়তি পাওনা'
+                              : isEn
+                                ? 'Bazar Extra Receivables'
+                                : 'বাজারের বাড়তি খরচ (পাওনা বাকি)'}
                         </h3>
                       </div>
                       <div className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -2297,7 +2324,15 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
             className="fixed modal-above-nav z-[65] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs"
             role="dialog"
             aria-modal="true"
-            aria-label={isEn ? 'Receive Bazar Extra Back' : 'বাজারের পাওনা গ্রহণ'}
+            aria-label={
+              receiveModalTx.isErrandExtra
+                ? isEn
+                  ? 'Receive Family Errand Extra Back'
+                  : 'ফ্যামিলি কাজের পাওনা গ্রহণ'
+                : isEn
+                  ? 'Receive Bazar Extra Back'
+                  : 'বাজারের পাওনা গ্রহণ'
+            }
           >
             <div
               onClick={(e) => e.stopPropagation()}
@@ -2471,7 +2506,15 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
             className="fixed modal-above-nav z-[65] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs"
             role="dialog"
             aria-modal="true"
-            aria-label={isEn ? 'Write Off Bazar Extra' : 'পাওনা ছেড়ে দিন'}
+            aria-label={
+              writeOffModalTx.isErrandExtra
+                ? isEn
+                  ? 'Write Off Family Errand Extra'
+                  : 'কাজের পাওনা ছেড়ে দিন'
+                : isEn
+                  ? 'Write Off Bazar Extra'
+                  : 'বাজারের পাওনা ছেড়ে দিন'
+            }
           >
             <div
               onClick={(e) => e.stopPropagation()}
@@ -2576,9 +2619,13 @@ export const DebtsView: React.FC<DebtsViewProps> = ({
                 )}
 
                 <div className="rounded-xl bg-[#F5A524]/10 border border-[#F5A524]/30 px-3 py-2.5 text-xs text-[#B45309] dark:text-[#F5A524]">
-                  {isEn
-                    ? 'Creates a Groceries / Bazar expense on this date so reports reflect it. Account balance does not change because cash was already spent.'
-                    : 'এই তারিখে “বাজার” ক্যাটাগরিতে আপনার খরচ হিসেবে যুক্ত হবে। অ্যাকাউন্ট ব্যালেন্স আর কমবে না (টাকা আগেই কাটা হয়েছে)।'}
+                  {writeOffModalTx.isErrandExtra
+                    ? isEn
+                      ? 'Creates an expense record on this date so reports reflect it. Account balance does not change because cash was already spent.'
+                      : 'এই তারিখে আপনার খরচ হিসেবে যুক্ত হবে। অ্যাকাউন্ট ব্যালেন্স আর কমবে না (টাকা আগেই কাটা হয়েছে)।'
+                    : isEn
+                      ? 'Creates a Groceries / Bazar expense on this date so reports reflect it. Account balance does not change because cash was already spent.'
+                      : 'এই তারিখে “বাজার” ক্যাটাগরিতে আপনার খরচ হিসেবে যুক্ত হবে। অ্যাকাউন্ট ব্যালেন্স আর কমবে না (টাকা আগেই কাটা হয়েছে)।'}
                 </div>
 
                 {writeOffErr && (

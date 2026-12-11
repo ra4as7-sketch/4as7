@@ -51,6 +51,7 @@ import {
 } from '../utils/creditRecords';
 import { CATEGORY_GROUPS, getAllCategories } from '../utils/categories';
 import { isInDialogCloseCooldown } from '../utils/dialogBackStack';
+import { getAccountEmoji, getCategoryEmoji } from '../utils/emoji';
 import { CategoryIcon } from './CategoryIcon';
 import { ExpensesNavigationFilters } from './HomeDailyExpensesCard';
 import {
@@ -104,6 +105,7 @@ interface ExpensesViewProps {
     nameBn: string;
     nameEn: string;
     groupId: CategoryGroupId;
+    emoji?: string;
   }) => string;
   navigationFilter?: ExpensesNavigationFilters | null;
   onClearNavigationFilter?: () => void;
@@ -330,6 +332,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
     );
     const isDebtLinked = Boolean(
       !exp.isBazarWriteoff &&
+        !exp.isErrandWriteoff &&
         !isStoreCreditPayment &&
         ((!exp.linkedDebtSettlementId && exp.linkedDebtTxId) ||
           normCat === 'debt_repayment')
@@ -338,63 +341,44 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
     const isFromUpcoming = Boolean(exp.linkedUpcomingId);
     const isFromEstimated = Boolean(exp.linkedEstimatedId);
     const isFromBazar = Boolean(exp.linkedBazarTripId);
-    const isBazarWriteoff = Boolean(exp.isBazarWriteoff);
+    const isFromErrand = Boolean(exp.linkedErrandId);
+    const isBazarWriteoff = Boolean(exp.isBazarWriteoff || exp.isErrandWriteoff);
     const timeStr = formatBengaliTime(exp.createdAt, lang);
+    const badges: { label: string; colorClass: string }[] = [];
+    if (isFromUpcoming) badges.push({ label: isEn ? 'Upcoming' : 'আপকামিং', colorClass: 'bg-[#FDE7F1] dark:bg-[#FF4D94]/15 text-[#E2136E] dark:text-[#FF4D94]' });
+    if (isFromEstimated) badges.push({ label: isEn ? 'Estimated' : 'সম্ভাব্য', colorClass: 'bg-[#FDE7F1] dark:bg-[#FF4D94]/15 text-[#E2136E] dark:text-[#FF4D94]' });
+    if (isFromBazar) badges.push({ label: isEn ? 'Bazar' : 'বাজার', colorClass: 'bg-[#E8F7F0] dark:bg-[#1FA971]/20 text-[#1FA971] dark:text-[#34D399]' });
+    if (isFromErrand && !isBazarWriteoff) badges.push({ label: isEn ? 'Errand' : 'কাজ', colorClass: 'bg-[#FDE7F1] dark:bg-[#FF4D94]/15 text-[#E2136E] dark:text-[#FF4D94]' });
+    if (isBazarWriteoff) badges.push({ label: isEn ? 'Written off' : 'ছেড়ে দেওয়া', colorClass: 'bg-[#FEF6E9] dark:bg-[#F5A524]/20 text-[#B45309] dark:text-amber-300' });
+    if (isStoreCreditPayment) badges.push({ label: isEn ? 'Credit' : 'বাকিতে ক্রয়', colorClass: 'bg-[#FDF1EA] dark:bg-[#E8590C]/20 text-[#E8590C] dark:text-[#FB923C]' });
+    if (isDebtLinked) badges.push({ label: isEn ? 'Debt' : 'দেনা', colorClass: 'bg-[#F2EEFF] dark:bg-[#7C5CFC]/20 text-[#7C5CFC] dark:text-[#A78BFA]' });
+    if (isLoanRepayTag) badges.push({ label: isEn ? 'Loan Repaid' : 'ঋণ শোধ', colorClass: 'bg-[#FDF1EA] dark:bg-[#E8590C]/20 text-[#E8590C] dark:text-[#FB923C]' });
+    if (isLoanLinked) badges.push({ label: isEn ? 'Loan' : 'ঋণ', colorClass: 'bg-[#FDF1EA] dark:bg-[#E8590C]/20 text-[#E8590C] dark:text-[#FB923C]' });
+
     return (
-      <div key={exp.id} className="py-3 flex items-center justify-between gap-3">
-        <div className="flex items-start gap-2.5 min-w-0">
+      <div key={exp.id} className="py-3 flex items-center justify-between gap-2.5">
+        <div className="flex items-start gap-3 min-w-0 flex-1">
           <CategoryIcon
             categoryId={exp.category}
             customCategories={data.customCategories}
-            className="w-4 h-4 mt-0.5 shrink-0"
+            tile
+            tileSize="md"
           />
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0">
-              <p className="text-sm font-semibold text-[#1F2430] dark:text-[#F1EEF5] truncate">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+              <p className="text-sm font-semibold text-[#1F2430] dark:text-[#F5EFF4] line-clamp-2">
                 {exp.note || getCategoryLabel(exp.category, lang, data.customCategories)}
               </p>
-              {isFromUpcoming && (
-                <span className="text-[11px] font-semibold text-[#E2136E] dark:text-[#FF4D94] shrink-0">
-                  · {isEn ? 'From Upcoming' : 'আপকামিং থেকে'}
+              {badges.map((b) => (
+                <span
+                  key={b.label}
+                  className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold shrink-0 ${b.colorClass}`}
+                >
+                  {b.label}
                 </span>
-              )}
-              {isFromEstimated && (
-                <span className="text-[11px] font-semibold text-[#E2136E] dark:text-[#FF4D94] shrink-0">
-                  · {isEn ? 'From Estimated' : 'সম্ভাব্য খরচ থেকে'}
-                </span>
-              )}
-              {isFromBazar && (
-                <span className="text-[11px] font-semibold text-[#1FA971] dark:text-[#34D399] shrink-0">
-                  · {isEn ? 'Bazar' : 'বাজার'}
-                </span>
-              )}
-              {isBazarWriteoff && (
-                <span className="text-[11px] font-semibold text-[#F5A524] dark:text-amber-300 shrink-0">
-                  · {isEn ? 'Written off' : 'ছেড়ে দেওয়া'}
-                </span>
-              )}
-              {isStoreCreditPayment && (
-                <span className="text-[11px] font-semibold text-[#E8590C] dark:text-[#FB923C] shrink-0">
-                  · {isEn ? 'Buy on Credit' : 'বাকিতে ক্রয়'}
-                </span>
-              )}
-              {isDebtLinked && (
-                <span className="text-[11px] font-semibold text-[#7C5CFC] dark:text-[#A78BFA] shrink-0">
-                  · {isEn ? 'Debt' : 'দেনা'}
-                </span>
-              )}
-              {isLoanRepayTag && (
-                <span className="text-[11px] font-semibold text-[#E8590C] dark:text-[#FB923C] shrink-0">
-                  · {isEn ? 'Loan Repaid' : 'ঋণ পরিশোধ'}
-                </span>
-              )}
-              {isLoanLinked && (
-                <span className="text-[11px] font-semibold text-[#E8590C] dark:text-[#FB923C] shrink-0">
-                  · {isEn ? 'Loan' : 'ঋণ'}
-                </span>
-              )}
+              ))}
             </div>
-            <p className="text-xs text-[#7A8190] dark:text-slate-400">
+            <p className="text-xs text-[#7A8190] dark:text-[#A496A4] mt-0.5 truncate">
               {getCategoryLabel(exp.category, lang, data.customCategories)} ·{' '}
               {getAccountLabel(exp.account || 'cash', lang)}
               {timeStr ? ` · ${timeStr}` : ''}
@@ -402,15 +386,15 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
-          <span className="text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5] tabular-nums mr-1">
+        <div className="flex items-center gap-0.5 shrink-0">
+          <span className="text-sm font-bold text-[#1F2430] dark:text-[#F5EFF4] tabular-nums mr-1">
             {formatTaka(exp.amount, { lang })}
           </span>
           <button
             type="button"
             onClick={() => onEdit(exp)}
             aria-label={isEn ? 'Edit expense' : 'খরচ সম্পাদনা'}
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-[#7A8190] hover:text-[#E2136E] dark:hover:text-[#FF4D94] hover:bg-[#FDE7F1]/70 dark:hover:bg-[#FF4D94]/15"
+            className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-[#7A8190] hover:text-[#E2136E] dark:hover:text-[#FF4D94] hover:bg-[#FDE7F1]/70 dark:hover:bg-[#FF4D94]/15"
           >
             <Pencil className="w-4 h-4" />
           </button>
@@ -418,7 +402,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
             type="button"
             onClick={() => onDelete(exp.id)}
             aria-label={isEn ? 'Delete expense' : 'খরচ মুছুন'}
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-[#7A8190] hover:text-[#E8590C] dark:hover:text-[#FB923C] hover:bg-[#E8590C]/10"
+            className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-[#7A8190] hover:text-[#E8590C] dark:hover:text-[#FB923C] hover:bg-[#E8590C]/10"
           >
             <Trash2 className="w-4 h-4" />
           </button>
@@ -431,19 +415,19 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   const showDailySection = sectionFilter === 'daily' || sectionFilter === 'all';
 
   return (
-    <div className="space-y-4">
-      {/* Month & Add Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-1 bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] rounded-[14px] p-1 shadow-[0_4px_16px_rgba(226,19,110,0.06)]">
+    <div className="space-y-3.5">
+      {/* Month + Report Buttons Row */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-0.5 bg-white dark:bg-[#211421] border border-[rgba(226,19,110,0.10)] dark:border-[rgba(255,77,148,0.14)] rounded-[16px] p-1 shadow-[0_6px_20px_rgba(226,19,110,0.06)] min-w-0">
           <button
             type="button"
             onClick={() => onChangeMonth(getPrevMonthKey(selectedMonth))}
             aria-label={isEn ? 'Previous month' : 'আগের মাস'}
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-[#7A8190] dark:text-slate-300 hover:bg-[#FDE7F1]/70 hover:text-[#E2136E] dark:hover:bg-[#FF4D94]/15 dark:hover:text-[#FF4D94]"
+            className="min-h-[38px] min-w-[36px] flex items-center justify-center rounded-xl text-[#7A8190] dark:text-[#A496A4] hover:bg-[#FDE7F1]/70 hover:text-[#E2136E] dark:hover:bg-[#FF4D94]/15 dark:hover:text-[#FF4D94]"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
-          <span className="px-2 text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5] whitespace-nowrap">
+          <span className="px-1.5 text-xs sm:text-sm font-bold text-[#1F2430] dark:text-[#F5EFF4] whitespace-nowrap truncate">
             {formatBengaliMonthYear(selectedMonth, lang)}
           </span>
           <button
@@ -451,21 +435,21 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
             onClick={() => onChangeMonth(getNextMonthKey(selectedMonth))}
             aria-label={isEn ? 'Next month' : 'পরের মাস'}
             disabled={selectedMonth >= currentMonth}
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-[#7A8190] dark:text-slate-300 hover:bg-[#FDE7F1]/70 hover:text-[#E2136E] dark:hover:bg-[#FF4D94]/15 dark:hover:text-[#FF4D94] disabled:opacity-35 disabled:pointer-events-none"
+            className="min-h-[38px] min-w-[36px] flex items-center justify-center rounded-xl text-[#7A8190] dark:text-[#A496A4] hover:bg-[#FDE7F1]/70 hover:text-[#E2136E] dark:hover:bg-[#FF4D94]/15 dark:hover:text-[#FF4D94] disabled:opacity-35 disabled:pointer-events-none"
           >
             <ChevronRight className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           {onOpenReportImage && (
             <button
               type="button"
               onClick={onOpenReportImage}
-              className="min-h-[44px] px-3 rounded-[14px] bg-[#FDE7F1] dark:bg-[#FF4D94]/15 border border-[#E2136E]/20 text-xs font-bold text-[#E2136E] dark:text-[#FF4D94] hover:opacity-90 flex items-center gap-1.5 whitespace-nowrap"
+              className="min-h-[44px] px-3 rounded-[16px] bg-[#FDE7F1] dark:bg-[#FF4D94]/15 border border-[#E2136E]/20 text-xs font-bold text-[#E2136E] dark:text-[#FF4D94] hover:opacity-90 flex items-center gap-1.5 whitespace-nowrap"
             >
               <ImageIcon className="w-4 h-4 shrink-0" />
-              <span>{isEn ? 'Create report image' : 'রিপোর্ট ছবি করুন'}</span>
+              <span>{isEn ? 'Report Image' : 'রিপোর্ট ছবি'}</span>
             </button>
           )}
           {onOpenReportPdf && (
@@ -473,28 +457,30 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
               type="button"
               onClick={onOpenReportPdf}
               aria-label={isEn ? 'Create PDF' : 'PDF তৈরি করুন'}
-              className="min-h-[44px] px-3 rounded-[14px] bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-xs font-bold text-[#1F2430] dark:text-[#F1EEF5] hover:bg-[#FDE7F1]/50 dark:hover:bg-[#2A2536] flex items-center gap-1.5 whitespace-nowrap"
+              className="min-h-[44px] px-3 rounded-[16px] bg-white dark:bg-[#211421] border border-[rgba(226,19,110,0.12)] text-xs font-bold text-[#1F2430] dark:text-[#F5EFF4] hover:bg-[#FDE7F1]/50 dark:hover:bg-[#2A1A29] flex items-center gap-1.5 whitespace-nowrap"
             >
               <FileText className="w-4 h-4 text-[#E2136E] dark:text-[#FF4D94] shrink-0" />
               <span>PDF</span>
             </button>
           )}
-          <button
-            type="button"
-            onClick={onAddNew}
-            className="min-h-[44px] px-4 rounded-[14px] bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-sm font-bold text-white shadow-[0_4px_14px_rgba(226,19,110,0.28)] active:scale-[0.99] flex items-center gap-1.5 whitespace-nowrap"
-          >
-            <Plus className="w-4 h-4" />
-            <span>{isEn ? 'New Expense' : 'নতুন খরচ'}</span>
-          </button>
         </div>
       </div>
 
-      {/* Section Filter: দৈনিক খরচ | ঋণে করা খরচ | সব */}
+      {/* Full-Width Primary CTA: + New Expense */}
+      <button
+        type="button"
+        onClick={onAddNew}
+        className="w-full wallet-btn-primary text-sm"
+      >
+        <Plus className="w-4 h-4" />
+        <span>{isEn ? 'New Expense' : 'নতুন খরচ'}</span>
+      </button>
+
+      {/* Section Filter: Daily Expenses | Loans | All (44px Segmented Track) */}
       <div
         role="tablist"
         aria-label={isEn ? 'Expense sections' : 'খরচের বিভাগ'}
-        className="grid grid-cols-3 gap-1 p-1 rounded-[16px] bg-[#ECECF1]/80 dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536]"
+        className="segmented-track"
       >
         {(
           [
@@ -505,8 +491,8 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
             {
               id: 'loan',
               label: isEn
-                ? `Loan Expenses${unsettledLoanExpenses.length > 0 ? ` (${unsettledLoanExpenses.length})` : ''}`
-                : `ঋণে করা খরচ${unsettledLoanExpenses.length > 0 ? ` (${formatDigits(unsettledLoanExpenses.length, lang)})` : ''}`,
+                ? `Loans${unsettledLoanExpenses.length > 0 ? ` (${unsettledLoanExpenses.length})` : ''}`
+                : `ঋণে খরচ${unsettledLoanExpenses.length > 0 ? ` (${formatDigits(unsettledLoanExpenses.length, lang)})` : ''}`,
             },
             {
               id: 'all',
@@ -522,12 +508,12 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
               role="tab"
               aria-selected={active}
               onClick={() => setSectionFilter(tab.id)}
-              className={`min-h-[42px] px-2.5 rounded-xl text-xs sm:text-sm font-bold transition-colors whitespace-nowrap truncate ${
+              className={`segmented-btn truncate ${
                 active
                   ? tab.id === 'loan'
                     ? 'bg-[#7C5CFC] text-white shadow-xs'
-                    : 'bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-white shadow-xs'
-                  : 'text-[#7A8190] dark:text-slate-400 hover:text-[#1F2430] dark:hover:text-[#F1EEF5]'
+                    : 'segmented-btn-active-pink'
+                  : 'text-[#7A8190] dark:text-[#A496A4] hover:text-[#1F2430] dark:hover:text-white'
               }`}
             >
               {tab.label}
@@ -537,68 +523,67 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
       </div>
 
       {/* Category, Account & Specific Date Filters */}
-      <div className="space-y-2">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          <select
-            aria-label={isEn ? 'Filter by category' : 'ক্যাটাগরি ফিল্টার'}
-            value={filterCat}
-            onChange={(e) => setFilterCat(e.target.value)}
-            className="w-full min-h-[44px] px-3 rounded-[14px] bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-xs font-semibold text-[#1F2430] dark:text-[#F1EEF5] focus:outline-none focus:ring-2 focus:ring-[#E2136E]"
-          >
-            <option value="all">{isEn ? 'All Categories' : 'সব ক্যাটাগরি'}</option>
-            <optgroup label={isEn ? 'By Group' : 'গ্রুপ অনুযায়ী'}>
-              {CATEGORY_GROUPS.map((g) => (
-                <option key={`g-${g.id}`} value={`group:${g.id}`}>
-                  {isEn ? `${g.nameEn} (All)` : `${g.nameBn} (সব)`}
-                </option>
-              ))}
-            </optgroup>
-            {CATEGORY_GROUPS.map((g) => {
-              const cats = allCategories.filter((c) => c.groupId === g.id);
-              if (cats.length === 0) return null;
+      <div className="space-y-2.5">
+        <select
+          aria-label={isEn ? 'Filter by category' : 'ক্যাটাগরি ফিল্টার'}
+          value={filterCat}
+          onChange={(e) => setFilterCat(e.target.value)}
+          className="w-full min-h-[44px] px-3.5 rounded-[16px] bg-white dark:bg-[#211421] border border-[rgba(226,19,110,0.10)] dark:border-[rgba(255,77,148,0.14)] text-xs font-semibold text-[#1F2430] dark:text-[#F5EFF4] focus:outline-none focus:ring-2 focus:ring-[#E2136E]"
+        >
+          <option value="all">{isEn ? 'All Categories' : 'সব ক্যাটাগরি'}</option>
+          <optgroup label={isEn ? 'By Group' : 'গ্রুপ অনুযায়ী'}>
+            {CATEGORY_GROUPS.map((g) => (
+              <option key={`g-${g.id}`} value={`group:${g.id}`}>
+                {isEn ? `${g.nameEn} (All)` : `${g.nameBn} (সব)`}
+              </option>
+            ))}
+          </optgroup>
+          {CATEGORY_GROUPS.map((g) => {
+            const cats = allCategories.filter((c) => c.groupId === g.id);
+            if (cats.length === 0) return null;
+            return (
+              <optgroup key={g.id} label={isEn ? g.nameEn : g.nameBn}>
+                {cats.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {getCategoryEmoji(c.id, data.customCategories)}{' '}
+                    {isEn ? c.nameEn || c.nameBn : c.nameBn || c.nameEn}
+                  </option>
+                ))}
+              </optgroup>
+            );
+          })}
+        </select>
+
+        {showDailySection && (
+          <div className="flex items-center gap-2 overflow-x-auto pb-0.5 fade-mask-right-24 pr-6">
+            {(['all', ...ALL_ACCOUNTS] as const).map((acc) => {
+              const active = filterAcc === acc;
+              const label =
+                acc === 'all'
+                  ? isEn
+                    ? 'All Accounts'
+                    : 'সব অ্যাকাউন্ট'
+                  : `${getAccountEmoji(acc)} ${getAccountLabel(acc, lang)}`;
               return (
-                <optgroup key={g.id} label={isEn ? g.nameEn : g.nameBn}>
-                  {cats.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {isEn ? c.nameEn || c.nameBn : c.nameBn || c.nameEn}
-                    </option>
-                  ))}
-                </optgroup>
+                <button
+                  key={acc}
+                  type="button"
+                  onClick={() => setFilterAcc(acc)}
+                  className={`min-h-[40px] px-3.5 rounded-[14px] text-xs font-bold whitespace-nowrap shrink-0 transition-colors border ${
+                    active
+                      ? 'bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-white border-transparent shadow-xs'
+                      : 'bg-white dark:bg-[#211421] text-[#7A8190] dark:text-[#A496A4] border-[rgba(226,19,110,0.10)] dark:border-[rgba(255,77,148,0.14)]'
+                  }`}
+                >
+                  {label}
+                </button>
               );
             })}
-          </select>
-
-          {showDailySection && (
-            <div className="flex items-center gap-1.5 overflow-x-auto">
-              {(['all', ...ALL_ACCOUNTS] as const).map((acc) => {
-                const active = filterAcc === acc;
-                const label =
-                  acc === 'all'
-                    ? isEn
-                      ? 'All Accounts'
-                      : 'সব অ্যাকাউন্ট'
-                    : getAccountLabel(acc, lang);
-                return (
-                  <button
-                    key={acc}
-                    type="button"
-                    onClick={() => setFilterAcc(acc)}
-                    className={`min-h-[42px] px-3 rounded-[14px] text-xs font-bold whitespace-nowrap shrink-0 transition-colors border ${
-                      active
-                        ? 'bg-[#E2136E] dark:bg-[#FF4D94] text-white border-[#E2136E] dark:border-[#FF4D94]'
-                        : 'bg-white dark:bg-[#1C1923] text-[#7A8190] dark:text-slate-400 border-[#ECECF1] dark:border-[#2A2536]'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
+          </div>
+        )}
 
         {specificDateFilter && (
-          <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-[14px] bg-[#FDE7F1]/80 dark:bg-[#FF4D94]/12 border border-[#E2136E]/25 text-xs">
+          <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-[16px] bg-[#FDE7F1]/80 dark:bg-[#FF4D94]/12 border border-[#E2136E]/25 text-xs">
             <span className="font-semibold text-[#B80F5A] dark:text-[#FF4D94]">
               {isEn ? 'Date filter:' : 'নির্বাচিত তারিখ:'}{' '}
               {formatBengaliDate(specificDateFilter, true, lang)}
@@ -606,7 +591,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
             <button
               type="button"
               onClick={() => setSpecificDateFilter(null)}
-              className="inline-flex items-center gap-1 font-semibold text-[#7A8190] dark:text-slate-300 hover:text-[#E8590C]"
+              className="inline-flex items-center gap-1 font-semibold text-[#7A8190] dark:text-[#A496A4] hover:text-[#E8590C]"
             >
               <X className="w-3.5 h-3.5" />
               <span>{isEn ? 'Clear' : 'সরান'}</span>
@@ -615,11 +600,11 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
         )}
       </div>
 
-      {/* Section 2: ঋণে করা খরচ (Distinct Orange/Red Accent) */}
+      {/* Section 2: ঋণে করা খরচ (Distinct Orange/Amber Card) */}
       {showLoanSection && (unsettledLoanExpenses.length > 0 || sectionFilter === 'loan') && (
         <section
           aria-label={isEn ? 'Loan-Funded Expenses' : 'ঋণে করা খরচ'}
-          className="rounded-[18px] bg-[#F5A524]/8 dark:bg-[#F5A524]/10 border border-[#F5A524]/35 p-4 space-y-3"
+          className="rounded-[24px] bg-gradient-to-br from-[#FEF6E9] via-white to-[#FDF1EA] dark:from-[#2A1C16] dark:via-[#211421] dark:to-[#24151E] border border-[#F5A524]/30 p-4 space-y-3 shadow-[0_6px_20px_rgba(226,19,110,0.06)]"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -710,36 +695,40 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                         setActiveDialog({ kind: 'detail', txId: tx.id });
                       }
                     }}
-                    className="py-3 flex items-center justify-between gap-2.5 cursor-pointer hover:bg-[#F5A524]/10 px-2 rounded-xl transition-colors"
+                    className="py-3 flex items-center justify-between gap-2.5 cursor-pointer hover:bg-[#F5A524]/10 px-2 rounded-2xl transition-colors"
                   >
-                    <div className="flex items-start gap-2.5 min-w-0">
+                    <div className="flex items-start gap-3 min-w-0 flex-1">
                       <CategoryIcon
                         categoryId={cat}
                         customCategories={data.customCategories}
-                        className="w-4 h-4 mt-0.5 shrink-0"
+                        tile
+                        tileSize="md"
                       />
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                          <p className="text-sm font-semibold text-[#1F2430] dark:text-[#F1EEF5] truncate">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="text-sm font-bold text-[#1F2430] dark:text-[#F5EFF4] line-clamp-2">
                             {tx.note || catLabel}
                           </p>
                           {isStoreCredit && (
-                            <span className="text-[11px] font-semibold text-[#E8590C] dark:text-[#FB923C] whitespace-nowrap">
-                              · {isEn ? 'Buy on Credit' : 'বাকিতে ক্রয়'}
+                            <span className="px-1.5 py-0.5 rounded-md bg-[#E8590C]/12 text-[#E8590C] dark:text-[#FB923C] text-[10px] font-bold whitespace-nowrap">
+                              {isEn ? 'Buy on Credit' : 'বাকিতে ক্রয়'}
                             </span>
                           )}
                           <span
-                            className={`text-[11px] font-semibold whitespace-nowrap ${
+                            className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold whitespace-nowrap ${
                               isPartial
-                                ? 'text-[#F5A524] dark:text-amber-300'
-                                : 'text-[#E8590C] dark:text-[#FB923C]'
+                                ? 'bg-[#F5A524]/15 text-[#B45309] dark:text-amber-300'
+                                : 'bg-[#E8590C]/10 text-[#E8590C] dark:text-[#FB923C]'
                             }`}
                           >
-                            · {statusLabel}
+                            {statusLabel}
                           </span>
                         </div>
-                        <p className="text-xs text-[#7A8190] dark:text-slate-300 tabular-nums">
-                          {catLabel} · {friendName} · {formatBengaliDate(tx.date, true, lang)}
+                        <p className="text-xs font-semibold text-[#1F2430] dark:text-[#F5EFF4] mt-0.5 truncate">
+                          {friendName}
+                        </p>
+                        <p className="text-[11px] text-[#7A8190] dark:text-[#A496A4] tabular-nums">
+                          {catLabel} · {formatBengaliDate(tx.date, true, lang)}
                         </p>
                         {tx.dueDate && (
                           <p
@@ -748,11 +737,10 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                                 ? 'text-red-600 dark:text-red-400'
                                 : urgency.state === 'due_soon'
                                   ? 'text-orange-600 dark:text-orange-400'
-                                  : 'text-[#7A8190] dark:text-slate-400'
+                                  : 'text-[#7A8190] dark:text-[#A496A4]'
                             }`}
                           >
-                            {isEn ? 'Due:' : 'পরিশোধের তারিখ:'}{' '}
-                            {formatShortBengaliDate(tx.dueDate, lang)}
+                            {isEn ? 'Due:' : 'পরিশোধ:'} {formatShortBengaliDate(tx.dueDate, lang)}
                             {urgency.state === 'overdue'
                               ? isEn
                                 ? ' (Overdue)'
@@ -764,28 +752,28 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                                 : ''}
                           </p>
                         )}
-                        <p className="text-xs text-[#7A8190] dark:text-slate-400 tabular-nums mt-0.5">
-                          {isEn ? 'Amount' : isStoreCredit ? 'বাকি' : 'খরচ'}:{' '}
+                        <p className="text-[11px] text-[#7A8190] dark:text-[#A496A4] tabular-nums mt-0.5">
+                          {isEn ? 'Amount:' : isStoreCredit ? 'বাকি:' : 'খরচ:'}{' '}
                           {formatTaka(expPortion, { lang })}
                           {tx.amount !== expPortion && (
                             <>
                               {' '}
-                              · {isEn ? 'Loan' : 'ধার'}: {formatTaka(tx.amount, { lang })}
+                              · {isEn ? 'Loan:' : 'ধার:'} {formatTaka(tx.amount, { lang })}
                             </>
                           )}
                           {isPartial && (
                             <>
                               {' '}
-                              · {isEn ? 'Paid' : 'পরিশোধ'}: {formatTaka(settledSum, { lang })}
+                              · {isEn ? 'Paid:' : 'শোধ:'} {formatTaka(settledSum, { lang })}
                             </>
                           )}
                         </p>
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex flex-col items-end gap-1.5 shrink-0">
                       <div className="text-right">
-                        <p className="text-xs text-[#E8590C] dark:text-[#FB923C]">
+                        <p className="text-[11px] text-[#E8590C] dark:text-[#FB923C] font-semibold">
                           {isEn ? 'Due' : 'বাকি'}
                         </p>
                         <p className="text-sm font-bold text-[#E8590C] dark:text-[#FB923C] tabular-nums">
@@ -799,7 +787,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                           if (isInDialogCloseCooldown()) return;
                           setActiveDialog({ kind: 'settle', txId: tx.id });
                         }}
-                        className="min-h-[44px] px-3 rounded-[14px] bg-[#E8590C] hover:bg-[#D14B05] text-xs font-bold text-white flex items-center gap-1 whitespace-nowrap shrink-0"
+                        className="min-h-[38px] px-3.5 rounded-[14px] bg-[#E8590C] hover:bg-[#D14B05] text-xs font-bold text-white flex items-center gap-1 whitespace-nowrap shrink-0 shadow-xs"
                       >
                         <Check className="w-3.5 h-3.5" />
                         <span>{isEn ? 'Settle' : 'সেটেল'}</span>
@@ -859,15 +847,26 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
 
           {/* Day-by-Day Grouped List */}
           {groupedByDay.length === 0 && (selectedMonth !== currentMonth || specificDateFilter !== null || todayExpenses.length === 0) ? (
-            <div className="wallet-card p-8 text-center space-y-2">
-              <p className="text-sm font-semibold text-[#1F2430] dark:text-[#F1EEF5]">
+            <div className="wallet-card p-8 text-center space-y-3">
+              <svg className="w-12 h-12 mx-auto text-[#E2136E]/35" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+                <rect x="8" y="8" width="32" height="34" rx="8" stroke="currentColor" strokeWidth="2.5" strokeDasharray="4 3" />
+                <path d="M16 19h16M16 26h10M16 33h13" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
+              </svg>
+              <p className="text-sm font-bold text-[#1F2430] dark:text-[#F5EFF4]">
                 {isEn ? 'No daily expenses found' : 'কোনো দৈনিক খরচের হিসাব পাওয়া যায়নি'}
               </p>
-              <p className="text-xs text-[#7A8190] dark:text-slate-400">
+              <p className="text-xs text-[#7A8190] dark:text-[#A496A4]">
                 {isEn
                   ? 'Tap "New Expense" above to log your spending.'
                   : 'এই মাসে খরচ যোগ করতে “নতুন খরচ” বোতামে ট্যাপ করুন।'}
               </p>
+              <button
+                type="button"
+                onClick={onAddNew}
+                className="min-h-[40px] px-4 rounded-[14px] border border-[#E2136E]/35 text-xs font-bold text-[#E2136E] dark:text-[#FF4D94] hover:bg-[#FDE7F1]/60"
+              >
+                + {isEn ? 'New Expense' : 'নতুন খরচ'}
+              </button>
             </div>
           ) : (
             <div className="space-y-3">

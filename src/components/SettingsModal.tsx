@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Bell,
+  Briefcase,
   Database,
   Download,
   ExternalLink,
@@ -11,13 +12,16 @@ import {
   Lock,
   Moon,
   PieChart,
+  Plus,
   RotateCcw,
   ShieldCheck,
   Sun,
   Trash2,
   Upload,
+  User,
   Wrench,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   runDataConsistencyCheck,
@@ -30,6 +34,7 @@ import { isNativeCapacitor } from '../utils/notifications';
 import {
   CashAccountId,
   CategoryGroupId,
+  ExpenseTemplate,
   HisabData,
   Language,
   ReminderSettings,
@@ -38,12 +43,21 @@ import { validateBackupJson } from '../storage/db';
 import {
   CASH_ACCOUNTS,
   formatDigits,
+  formatTaka,
   getAccountLabel,
+  getCategoryLabel,
   hashPin,
   parseNumericInput,
   toEnglishDigits,
 } from '../utils/bengali';
-import { CATEGORY_GROUPS } from '../utils/categories';
+import { CATEGORY_GROUPS, getAllCategories } from '../utils/categories';
+import { EMOJI_PICKER_OPTIONS, getCategoryEmoji } from '../utils/emoji';
+import {
+  buildInitialErrandCategories,
+  DuplicatePreviewPair,
+  hasErrandCategoryConflict,
+  inspectErrandCategoryDuplicates,
+} from '../utils/errandCategories';
 import { deliverFileOrFallback } from '../utils/exports';
 import {
   requestNotificationPermission,
@@ -66,12 +80,28 @@ interface SettingsContentProps {
   ) => void;
   onUpdateReminderSettings: (reminders: ReminderSettings) => void;
   onUpdateReportPageUrl: (url: string) => void;
+  onUpdateUserName?: (userName: string) => void;
+  onSaveTemplate?: (tpl: Omit<ExpenseTemplate, 'id' | 'createdAt'>, editId?: string) => void;
+  onDeleteTemplate?: (id: string) => void;
   onCreateCustomCategory: (input: {
     nameBn: string;
     nameEn: string;
     groupId: CategoryGroupId;
+    emoji?: string;
   }) => string;
   onDeleteCustomCategory: (id: string) => void;
+  onCreateErrandCategory?: (input: {
+    nameBn: string;
+    nameEn: string;
+    groupId: CategoryGroupId;
+    emoji?: string;
+  }) => string;
+  onDeleteErrandCategory?: (id: string) => void;
+  onImportDailyToErrandCategories?: () => void;
+  onFixErrandCategoryDuplicates?: (selectedPairKeys?: Set<string>) => void;
+  onUndoErrandCategoryMerge?: () => void;
+  hasErrandMergeBackup?: boolean;
+  lastErrandMergeResult?: { summaryBn: string; summaryEn: string; mergedCount: number } | null;
   onRestoreData: (newData: HisabData) => void;
   onLoadSampleData: () => void;
   onResetAllData: () => void;
@@ -100,8 +130,18 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
   onUpdateLowBalanceSettings,
   onUpdateReminderSettings,
   onUpdateReportPageUrl,
+  onUpdateUserName,
+  onSaveTemplate,
+  onDeleteTemplate,
   onCreateCustomCategory,
   onDeleteCustomCategory,
+  onCreateErrandCategory,
+  onDeleteErrandCategory,
+  onImportDailyToErrandCategories,
+  onFixErrandCategoryDuplicates,
+  onUndoErrandCategoryMerge,
+  hasErrandMergeBackup,
+  lastErrandMergeResult,
   onRestoreData,
   onLoadSampleData,
   onResetAllData,
@@ -119,6 +159,9 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
   const [confirmReset, setConfirmReset] = useState(false);
   const [confirmSample, setConfirmSample] = useState(false);
 
+  // User name input
+  const [userNameInput, setUserNameInput] = useState(data.settings.userName || '');
+
   // Consistency check
   const [consistencyResult, setConsistencyResult] = useState<ConsistencyCheckResult | null>(null);
   const [checkingConsistency, setCheckingConsistency] = useState(false);
@@ -135,7 +178,27 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
   const [catNameBn, setCatNameBn] = useState('');
   const [catNameEn, setCatNameEn] = useState('');
   const [catGroupId, setCatGroupId] = useState<CategoryGroupId>('others');
+  const [catEmoji, setCatEmoji] = useState('📦');
   const [catError, setCatError] = useState('');
+
+  // Quick template inline form
+  const [showTplForm, setShowTplForm] = useState(false);
+  const [tplName, setTplName] = useState('');
+  const [tplAmtStr, setTplAmtStr] = useState('');
+  const [tplCategory, setTplCategory] = useState('food');
+  const [tplAccount, setTplAccount] = useState<CashAccountId>('cash');
+  const [tplEmoji, setTplEmoji] = useState('🍽️');
+
+  // Errand category inline form & duplicate merge preview
+  const [errCatNameBn, setErrCatNameBn] = useState('');
+  const [errCatNameEn, setErrCatNameEn] = useState('');
+  const [errCatGroupId, setErrCatGroupId] = useState<CategoryGroupId>('others');
+  const [errCatEmoji, setErrCatEmoji] = useState('📋');
+  const [errCatError, setErrCatError] = useState('');
+  const [showErrCatList, setShowErrCatList] = useState(false);
+  const [errandDupPreviewPairs, setErrandDupPreviewPairs] = useState<DuplicatePreviewPair[] | null>(null);
+  const [errandDupMergeChoice, setErrandDupMergeChoice] = useState<Record<string, boolean>>({});
+  const [errandDupHasExactCount, setErrandDupHasExactCount] = useState(0);
 
   // Report viewer link input
   const [reportUrlInput, setReportUrlInput] = useState(
@@ -149,6 +212,7 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
 
 
   useEffect(() => {
+    setUserNameInput(data.settings.userName || '');
     setLowTotalStr(data.settings.lowBalanceTotal > 0 ? String(data.settings.lowBalanceTotal) : '');
     setLowAccStrs({
       bkash: (data.settings.lowBalanceByAccount?.bkash || 0) > 0 ? String(data.settings.lowBalanceByAccount.bkash) : '',
@@ -156,19 +220,27 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
       cash: (data.settings.lowBalanceByAccount?.cash || 0) > 0 ? String(data.settings.lowBalanceByAccount.cash) : '',
     });
     setCatError('');
+    setErrCatError('');
     setReportUrlInput(data.settings.reportPageUrl || REPORT_PAGE_URL);
-  }, [data.settings.lowBalanceTotal, data.settings.lowBalanceByAccount, data.settings.reportPageUrl]);
+  }, [data.settings.userName, data.settings.lowBalanceTotal, data.settings.lowBalanceByAccount, data.settings.reportPageUrl]);
 
   const isDark = data.settings.theme === 'dark';
   const lang = data.settings.language;
   const isEn = lang === 'en';
-  const reminders = data.settings.reminders || {
-    upcomingEnabled: true,
-    debtDueEnabled: true,
-    dailyEnabled: false,
-    dailyTime: '21:00',
-    lowBalanceEnabled: true,
+  const reminders: ReminderSettings = {
+    upcomingEnabled: data.settings.reminders?.upcomingEnabled ?? true,
+    debtDueEnabled: data.settings.reminders?.debtDueEnabled ?? true,
+    storeCreditWeeklyEnabled: data.settings.reminders?.storeCreditWeeklyEnabled ?? true,
+    errandStaleEnabled: data.settings.reminders?.errandStaleEnabled ?? true,
+    dailyEnabled: data.settings.reminders?.dailyEnabled ?? false,
+    dailyTime: data.settings.reminders?.dailyTime || '21:00',
+    lowBalanceEnabled: data.settings.reminders?.lowBalanceEnabled ?? true,
   };
+  const errandCategoriesList =
+    data.errandCategories && data.errandCategories.length > 0
+      ? data.errandCategories
+      : buildInitialErrandCategories(data.customCategories);
+  const allExpenseCats = getAllCategories(data.customCategories, false);
 
   const handleExport = async () => {
     const json = JSON.stringify(data, null, 2);
@@ -297,11 +369,106 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
       nameBn: catNameBn.trim() || catNameEn.trim(),
       nameEn: catNameEn.trim() || catNameBn.trim(),
       groupId: catGroupId,
+      emoji: catEmoji,
     });
     setCatNameBn('');
     setCatNameEn('');
+    setCatEmoji('📦');
     setCatError('');
     onNotify(isEn ? 'Custom category added' : 'কাস্টম ক্যাটাগরি যোগ হয়েছে');
+  };
+
+  const handleAddErrandCat = (e: React.FormEvent) => {
+    e.preventDefault();
+    const bn = errCatNameBn.trim();
+    const en = errCatNameEn.trim();
+    if (!bn && !en) {
+      setErrCatError(isEn ? 'Enter a category name' : 'ক্যাটাগরির নাম লিখুন');
+      return;
+    }
+    const conflict = hasErrandCategoryConflict(errandCategoriesList, {
+      nameBn: bn || en,
+      nameEn: en || bn,
+    });
+    if (conflict) {
+      setErrCatError(
+        isEn
+          ? `Category already exists: ${conflict.nameEn || conflict.nameBn}`
+          : `এই ক্যাটাগরি আগে থেকেই আছে: ${conflict.nameBn || conflict.nameEn}`
+      );
+      return;
+    }
+    onCreateErrandCategory?.({
+      nameBn: bn || en,
+      nameEn: en || bn,
+      groupId: errCatGroupId,
+      emoji: errCatEmoji,
+    });
+    setErrCatNameBn('');
+    setErrCatNameEn('');
+    setErrCatEmoji('📋');
+    setErrCatError('');
+    onNotify(isEn ? 'Family errand category added' : 'ফ্যামিলি কাজের ক্যাটাগরি যোগ হয়েছে');
+  };
+
+  const handleStartErrandDuplicateFix = () => {
+    const inspection = inspectErrandCategoryDuplicates(data, {
+      includeSemanticAliases: true,
+    });
+    if (!inspection.hasAnyDuplicates) {
+      setErrandDupPreviewPairs(null);
+      onFixErrandCategoryDuplicates?.();
+      return;
+    }
+    if (inspection.requiresPreview && inspection.unequalPairs.length > 0) {
+      const defaults: Record<string, boolean> = {};
+      for (const pair of inspection.unequalPairs) {
+        defaults[pair.pairKey] = true;
+      }
+      setErrandDupMergeChoice(defaults);
+      setErrandDupHasExactCount(
+        inspection.pairs.filter((p) => p.namesEqual).length
+      );
+      setErrandDupPreviewPairs(inspection.unequalPairs);
+      return;
+    }
+    setErrandDupPreviewPairs(null);
+    onFixErrandCategoryDuplicates?.();
+  };
+
+  const handleConfirmErrandDuplicatePreview = () => {
+    const selectedKeys = new Set<string>();
+    for (const [k, checked] of Object.entries(errandDupMergeChoice)) {
+      if (checked) selectedKeys.add(k);
+    }
+    if (selectedKeys.size === 0 && errandDupHasExactCount === 0) {
+      setErrandDupPreviewPairs(null);
+      onNotify(
+        isEn ? 'Kept all categories separate' : 'সবগুলো ক্যাটাগরি আলাদা রাখা হয়েছে'
+      );
+      return;
+    }
+    setErrandDupPreviewPairs(null);
+    onFixErrandCategoryDuplicates?.(selectedKeys);
+  };
+
+  const handleAddQuickTemplate = (e: React.FormEvent) => {
+    e.preventDefault();
+    const amt = parseNumericInput(tplAmtStr);
+    if (!tplName.trim() || !Number.isFinite(amt) || amt <= 0) {
+      onNotify(isEn ? 'Enter template name and valid amount' : 'টেমপ্লেটের নাম ও সঠিক টাকা লিখুন');
+      return;
+    }
+    onSaveTemplate?.({
+      name: tplName.trim(),
+      amount: Math.round(amt * 100) / 100,
+      category: tplCategory,
+      account: tplAccount,
+      emoji: tplEmoji,
+    });
+    setTplName('');
+    setTplAmtStr('');
+    setShowTplForm(false);
   };
 
   return (
@@ -323,6 +490,48 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
       </div>
 
       <div className="space-y-4">
+          {/* User Name (Home Greeting) */}
+          {onUpdateUserName && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                onUpdateUserName(userNameInput);
+              }}
+              className="p-3.5 rounded-[18px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] space-y-2.5"
+            >
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-full bg-[#FDE7F1] dark:bg-[#E2136E]/15 flex items-center justify-center shrink-0">
+                  <User className="w-4 h-4 text-[#E2136E] dark:text-[#FF4D94]" />
+                </div>
+                <div>
+                  <p className="text-sm font-semibold text-[#1F2430] dark:text-[#F1EEF5]">
+                    {isEn ? 'Your Name (Home Greeting)' : 'আপনার নাম (হোম স্বাগতম)'}
+                  </p>
+                  <p className="text-xs text-[#7A8190] dark:text-slate-400">
+                    {isEn
+                      ? 'Shown in the friendly greeting on the Home screen'
+                      : 'হোম স্ক্রিনে আপনার নামে স্বাগতম দেখাবে'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={userNameInput}
+                  onChange={(e) => setUserNameInput(e.target.value)}
+                  placeholder={isEn ? 'e.g. Rahim' : 'যেমন: ইমন'}
+                  className="flex-1 min-h-[40px] px-3 rounded-xl bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-sm text-[#1F2430] dark:text-[#F1EEF5] focus:outline-none focus:ring-2 focus:ring-[#E2136E]"
+                />
+                <button
+                  type="submit"
+                  className="min-h-[40px] px-4 rounded-xl bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-xs font-bold text-white shrink-0"
+                >
+                  {isEn ? 'Save' : 'সেভ'}
+                </button>
+              </div>
+            </form>
+          )}
+
           {/* Language Option */}
           <div className="flex items-center justify-between gap-3 p-3.5 rounded-[18px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536]">
             <div className="flex items-center gap-3">
@@ -589,6 +798,11 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
                   labelEn: 'Weekly store credit reminder',
                 },
                 {
+                  key: 'errandStaleEnabled',
+                  labelBn: '৩+ দিন খোলা ফ্যামিলি কাজের রিমাইন্ডার',
+                  labelEn: '3+ day open Family Errand reminder',
+                },
+                {
                   key: 'lowBalanceEnabled',
                   labelBn: 'ব্যালেন্স সীমার নিচে নামলে নোটিফিকেশন',
                   labelEn: 'Low balance notification alert',
@@ -600,7 +814,7 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
                 },
               ] as const
             ).map((item) => {
-              const checked = reminders[item.key];
+              const checked = Boolean(reminders[item.key]);
               return (
                 <div key={item.key} className="flex items-center justify-between gap-2 py-1">
                   <span className="text-xs text-slate-700 dark:text-slate-300">
@@ -642,6 +856,137 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
               </div>
             )}
           </div>
+
+          {/* Quick Expense Templates Manager */}
+          {(onSaveTemplate || onDeleteTemplate) && (
+            <div className="p-3.5 rounded-[18px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Zap className="w-4 h-4 text-[#E2136E] dark:text-[#FF4D94] shrink-0" />
+                  <p className="text-sm font-semibold text-[#1F2430] dark:text-[#F1EEF5]">
+                    {isEn ? 'Quick Expense Templates' : 'দ্রুত খরচ টেমপ্লেট'}
+                  </p>
+                </div>
+                {onSaveTemplate && (
+                  <button
+                    type="button"
+                    onClick={() => setShowTplForm((v) => !v)}
+                    className="min-h-[32px] px-2.5 rounded-lg border border-[#E2136E]/25 bg-white dark:bg-[#1C1923] text-xs font-bold text-[#E2136E] dark:text-[#FF4D94] flex items-center gap-1"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>{isEn ? 'New' : 'নতুন'}</span>
+                  </button>
+                )}
+              </div>
+
+              {data.expenseTemplates.length > 0 ? (
+                <div className="divide-y divide-[#ECECF1] dark:divide-[#2A2536] rounded-xl bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] px-3">
+                  {data.expenseTemplates.map((tpl) => (
+                    <div key={tpl.id} className="py-2 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="text-base shrink-0">
+                          {tpl.emoji || getCategoryEmoji(tpl.category, data.customCategories)}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-[#1F2430] dark:text-slate-200 truncate">
+                            {tpl.name}
+                          </p>
+                          <p className="text-[11px] text-[#7A8190] dark:text-slate-400 truncate tabular-nums">
+                            {formatTaka(tpl.amount, { lang })} · {getCategoryLabel(tpl.category, lang, data.customCategories)} · {getAccountLabel(tpl.account, lang)}
+                          </p>
+                        </div>
+                      </div>
+                      {onDeleteTemplate && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteTemplate(tpl.id)}
+                          aria-label={isEn ? 'Delete template' : 'টেমপ্লেট মুছুন'}
+                          className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-slate-400 hover:text-red-600 shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-[#7A8190] dark:text-slate-400">
+                  {isEn ? 'No quick expense templates yet.' : 'কোনো দ্রুত খরচ টেমপ্লেট নেই।'}
+                </p>
+              )}
+
+              {showTplForm && onSaveTemplate && (
+                <form onSubmit={handleAddQuickTemplate} className="space-y-2 pt-2 border-t border-[#ECECF1] dark:border-[#2A2536]">
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      placeholder={isEn ? 'Name *' : 'নাম *'}
+                      value={tplName}
+                      onChange={(e) => setTplName(e.target.value)}
+                      className="min-h-[38px] px-2.5 rounded-lg bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-xs text-[#1F2430] dark:text-[#F1EEF5]"
+                    />
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      placeholder={isEn ? 'Amount (৳) *' : 'টাকা (৳) *'}
+                      value={tplAmtStr}
+                      onChange={(e) => setTplAmtStr(e.target.value)}
+                      className="min-h-[38px] px-2.5 rounded-lg bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-xs font-bold tabular-nums text-[#1F2430] dark:text-[#F1EEF5]"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <select
+                      value={tplCategory}
+                      onChange={(e) => {
+                        setTplCategory(e.target.value);
+                        setTplEmoji(getCategoryEmoji(e.target.value, data.customCategories));
+                      }}
+                      className="min-h-[38px] px-2.5 rounded-lg bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-xs text-[#1F2430] dark:text-[#F1EEF5]"
+                    >
+                      {allExpenseCats.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {isEn ? c.nameEn : c.nameBn}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={tplAccount}
+                      onChange={(e) => setTplAccount(e.target.value as CashAccountId)}
+                      className="min-h-[38px] px-2.5 rounded-lg bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-xs text-[#1F2430] dark:text-[#F1EEF5]"
+                    >
+                      {CASH_ACCOUNTS.map((a) => (
+                        <option key={a} value={a}>
+                          {getAccountLabel(a, lang)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                    {EMOJI_PICKER_OPTIONS.slice(0, 18).map((em, idx) => (
+                      <button
+                        key={`${em}-${idx}`}
+                        type="button"
+                        onClick={() => setTplEmoji(em)}
+                        className={`min-w-[32px] h-8 rounded-lg text-sm flex items-center justify-center shrink-0 border ${
+                          tplEmoji === em
+                            ? 'bg-[#FDE7F1] border-[#E2136E] dark:bg-[#E2136E]/25'
+                            : 'bg-white dark:bg-[#1C1923] border-[#ECECF1] dark:border-[#2A2536]'
+                        }`}
+                      >
+                        {em}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="submit"
+                    className="w-full min-h-[38px] rounded-lg bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-xs font-bold text-white"
+                  >
+                    {isEn ? 'Save Quick Template' : 'টেমপ্লেট সেভ করুন'}
+                  </button>
+                </form>
+              )}
+            </div>
+          )}
 
           {/* Custom Categories Manager */}
           <div className="p-3.5 rounded-[18px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] space-y-2.5">
@@ -703,6 +1048,22 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
                   className="min-h-[38px] px-2.5 rounded-lg bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-xs text-[#1F2430] dark:text-[#F1EEF5]"
                 />
               </div>
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                {EMOJI_PICKER_OPTIONS.map((em, idx) => (
+                  <button
+                    key={`cat-${em}-${idx}`}
+                    type="button"
+                    onClick={() => setCatEmoji(em)}
+                    className={`min-w-[32px] h-8 rounded-lg text-sm flex items-center justify-center shrink-0 border ${
+                      catEmoji === em
+                        ? 'bg-[#FDE7F1] border-[#E2136E] dark:bg-[#E2136E]/25'
+                        : 'bg-white dark:bg-[#1C1923] border-[#ECECF1] dark:border-[#2A2536]'
+                    }`}
+                  >
+                    {em}
+                  </button>
+                ))}
+              </div>
               <div className="flex gap-2">
                 <select
                   value={catGroupId}
@@ -725,6 +1086,267 @@ export const SettingsView: React.FC<SettingsContentProps> = ({
               {catError && <p className="text-[11px] text-red-600 dark:text-red-400">{catError}</p>}
             </form>
           </div>
+
+          {/* Family Errand Categories Manager */}
+          {onCreateErrandCategory && (
+            <div className="p-3.5 rounded-[18px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Briefcase className="w-4 h-4 text-[#2B7BE4] shrink-0" />
+                  <p className="text-sm font-semibold text-[#1F2430] dark:text-[#F1EEF5]">
+                    {isEn ? 'Family Errand Categories' : 'ফ্যামিলি কাজের ক্যাটাগরি'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowErrCatList((v) => !v)}
+                  className="min-h-[30px] px-2.5 rounded-lg bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-[11px] font-semibold text-[#1F2430] dark:text-slate-200"
+                >
+                  {showErrCatList
+                    ? isEn
+                      ? 'Hide list'
+                      : 'লুকান'
+                    : isEn
+                      ? `View (${errandCategoriesList.length})`
+                      : `দেখুন (${formatDigits(errandCategoriesList.length, lang)})`}
+                </button>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {onImportDailyToErrandCategories && (
+                  <button
+                    type="button"
+                    onClick={onImportDailyToErrandCategories}
+                    className="flex-1 min-h-[38px] px-3 rounded-xl border border-[#2B7BE4]/30 bg-[#EAF2FD]/70 dark:bg-[#2B7BE4]/15 text-xs font-semibold text-[#2B7BE4] dark:text-[#60A5FA]"
+                  >
+                    {isEn ? 'Import New Daily Categories' : 'ডেইলি ক্যাটাগরি থেকে নতুনগুলো আনুন'}
+                  </button>
+                )}
+                {onFixErrandCategoryDuplicates && (
+                  <button
+                    type="button"
+                    onClick={handleStartErrandDuplicateFix}
+                    className="min-h-[38px] px-3 rounded-xl border border-[#E2136E]/30 bg-[#FDE7F1]/80 dark:bg-[#E2136E]/15 text-xs font-semibold text-[#E2136E] dark:text-[#FF4D94] whitespace-nowrap"
+                  >
+                    {isEn ? 'Fix Duplicates' : 'ডুপ্লিকেট ঠিক করুন'}
+                  </button>
+                )}
+              </div>
+
+              {errandDupPreviewPairs && errandDupPreviewPairs.length > 0 && (
+                <div className="rounded-xl bg-white dark:bg-[#1C1923] border border-[#E2136E]/30 p-3 space-y-2.5">
+                  <div className="space-y-0.5">
+                    <p className="text-xs font-bold text-[#1F2430] dark:text-[#F1EEF5]">
+                      {isEn
+                        ? 'Preview categories with different names before merging'
+                        : 'একত্র করার আগে ভিন্ন নামের ক্যাটাগরিগুলো যাচাই করুন'}
+                    </p>
+                    <p className="text-[11px] text-[#7A8190] dark:text-slate-400">
+                      {isEn
+                        ? 'Choose Merge or Keep Separate for each pair.'
+                        : 'প্রতিটি জোড়ার জন্য "একত্র করুন" বা "আলাদা রাখুন" বেছে নিন।'}
+                    </p>
+                  </div>
+                  <div className="space-y-2">
+                    {errandDupPreviewPairs.map((pair) => {
+                      const willMerge = Boolean(errandDupMergeChoice[pair.pairKey]);
+                      const keptLabel = isEn
+                        ? pair.kept.nameEn || pair.kept.nameBn
+                        : pair.kept.nameBn || pair.kept.nameEn;
+                      const dupLabel = isEn
+                        ? pair.duplicate.nameEn || pair.duplicate.nameBn
+                        : pair.duplicate.nameBn || pair.duplicate.nameEn;
+                      return (
+                        <div
+                          key={pair.pairKey}
+                          className="rounded-xl bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] p-2.5 space-y-2"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="font-bold text-[#1F2430] dark:text-[#F1EEF5] truncate">
+                              {pair.kept.emoji} {keptLabel}
+                              {pair.keptErrandCount > 0
+                                ? ` (${formatDigits(pair.keptErrandCount, lang)})`
+                                : ''}
+                            </span>
+                            <span className="text-[#7A8190] shrink-0">←</span>
+                            <span className="font-semibold text-[#7A8190] dark:text-slate-300 truncate">
+                              {pair.duplicate.emoji} {dupLabel}
+                              {pair.duplicateErrandCount > 0
+                                ? ` (${formatDigits(pair.duplicateErrandCount, lang)})`
+                                : ''}
+                            </span>
+                          </div>
+                          <div className="flex gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setErrandDupMergeChoice((prev) => ({
+                                  ...prev,
+                                  [pair.pairKey]: true,
+                                }))
+                              }
+                              className={`flex-1 min-h-[32px] px-2 rounded-lg text-[11px] font-bold border transition-colors ${
+                                willMerge
+                                  ? 'bg-[#E2136E] border-[#E2136E] text-white'
+                                  : 'bg-white dark:bg-[#1C1923] border-[#ECECF1] dark:border-[#2A2536] text-[#1F2430] dark:text-slate-200'
+                              }`}
+                            >
+                              {isEn ? 'Merge' : 'একত্র করুন'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setErrandDupMergeChoice((prev) => ({
+                                  ...prev,
+                                  [pair.pairKey]: false,
+                                }))
+                              }
+                              className={`flex-1 min-h-[32px] px-2 rounded-lg text-[11px] font-bold border transition-colors ${
+                                !willMerge
+                                  ? 'bg-[#2B7BE4] border-[#2B7BE4] text-white'
+                                  : 'bg-white dark:bg-[#1C1923] border-[#ECECF1] dark:border-[#2A2536] text-[#1F2430] dark:text-slate-200'
+                              }`}
+                            >
+                              {isEn ? 'Keep Separate' : 'আলাদা রাখুন'}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <div className="flex gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setErrandDupPreviewPairs(null)}
+                      className="min-h-[36px] px-3 rounded-lg border border-[#ECECF1] dark:border-[#2A2536] text-xs font-semibold text-[#7A8190] dark:text-slate-300"
+                    >
+                      {isEn ? 'Cancel' : 'বাতিল'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleConfirmErrandDuplicatePreview}
+                      className="flex-1 min-h-[36px] px-3 rounded-lg bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-xs font-bold text-white"
+                    >
+                      {isEn ? 'Apply Selected Merges' : 'নির্বাচিতগুলো একত্র করুন'}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {(lastErrandMergeResult || (hasErrandMergeBackup && onUndoErrandCategoryMerge)) && (
+                <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/25 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-semibold text-emerald-800 dark:text-emerald-300 tabular-nums">
+                    {lastErrandMergeResult
+                      ? isEn
+                        ? lastErrandMergeResult.summaryEn
+                        : lastErrandMergeResult.summaryBn
+                      : isEn
+                        ? 'Merged duplicate categories'
+                        : 'ডুপ্লিকেট ক্যাটাগরি একত্র করা হয়েছে'}
+                  </span>
+                  {hasErrandMergeBackup && onUndoErrandCategoryMerge && (
+                    <button
+                      type="button"
+                      onClick={onUndoErrandCategoryMerge}
+                      className="min-h-[30px] px-2.5 rounded-lg bg-white dark:bg-[#1C1923] border border-emerald-500/30 text-[11px] font-bold text-[#1F2430] dark:text-slate-200 flex items-center gap-1 whitespace-nowrap"
+                    >
+                      <RotateCcw className="w-3 h-3 shrink-0" />
+                      <span>{isEn ? 'Undo' : 'আগের অবস্থায় ফিরুন'}</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {showErrCatList && (
+                <div className="max-h-56 overflow-y-auto divide-y divide-[#ECECF1] dark:divide-[#2A2536] rounded-xl bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] px-3">
+                  {errandCategoriesList.map((ec) => (
+                    <div key={ec.id} className="py-2 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="text-base shrink-0">{ec.emoji}</span>
+                        <span className="text-xs font-semibold text-[#1F2430] dark:text-slate-200 truncate">
+                          {ec.nameBn}
+                          {ec.nameEn && ec.nameEn !== ec.nameBn ? ` · ${ec.nameEn}` : ''}
+                        </span>
+                      </div>
+                      {onDeleteErrandCategory && !ec.isBuiltinErrandOnly && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteErrandCategory(ec.id)}
+                          aria-label={isEn ? 'Delete errand category' : 'কাজের ক্যাটাগরি মুছুন'}
+                          className="min-h-[32px] min-w-[32px] flex items-center justify-center rounded-lg text-slate-400 hover:text-red-600 shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <form onSubmit={handleAddErrandCat} className="space-y-2">
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    placeholder={isEn ? 'Bengali name *' : 'বাংলা নাম *'}
+                    value={errCatNameBn}
+                    onChange={(e) => {
+                      setErrCatNameBn(e.target.value);
+                      setErrCatError('');
+                    }}
+                    className="min-h-[38px] px-2.5 rounded-lg bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-xs text-[#1F2430] dark:text-[#F1EEF5]"
+                  />
+                  <input
+                    type="text"
+                    placeholder={isEn ? 'English (optional)' : 'ইংরেজি (ঐচ্ছিক)'}
+                    value={errCatNameEn}
+                    onChange={(e) => {
+                      setErrCatNameEn(e.target.value);
+                      setErrCatError('');
+                    }}
+                    className="min-h-[38px] px-2.5 rounded-lg bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-xs text-[#1F2430] dark:text-[#F1EEF5]"
+                  />
+                </div>
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                  {EMOJI_PICKER_OPTIONS.map((em, idx) => (
+                    <button
+                      key={`errc-${em}-${idx}`}
+                      type="button"
+                      onClick={() => setErrCatEmoji(em)}
+                      className={`min-w-[32px] h-8 rounded-lg text-sm flex items-center justify-center shrink-0 border ${
+                        errCatEmoji === em
+                          ? 'bg-[#EAF2FD] border-[#2B7BE4] dark:bg-[#2B7BE4]/25'
+                          : 'bg-white dark:bg-[#1C1923] border-[#ECECF1] dark:border-[#2A2536]'
+                      }`}
+                    >
+                      {em}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center gap-2">
+                  <select
+                    value={errCatGroupId}
+                    onChange={(e) => setErrCatGroupId(e.target.value as CategoryGroupId)}
+                    className="min-h-[38px] px-2.5 rounded-lg bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-xs text-[#1F2430] dark:text-[#F1EEF5]"
+                  >
+                    {CATEGORY_GROUPS.filter((g) => g.id !== 'system').map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {isEn ? g.nameEn : g.nameBn}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="submit"
+                    className="flex-1 min-h-[38px] rounded-lg bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-xs font-bold text-white"
+                  >
+                    {isEn ? '+ Add Category' : '+ ক্যাটাগরি যোগ করুন'}
+                  </button>
+                </div>
+                {errCatError && (
+                  <p className="text-[11px] text-red-600 dark:text-red-400">{errCatError}</p>
+                )}
+              </form>
+            </div>
+          )}
 
           {/* PIN Lock */}
           <div className="p-3.5 rounded-[18px] bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536] space-y-3">

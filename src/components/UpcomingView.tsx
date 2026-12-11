@@ -100,6 +100,7 @@ interface UpcomingViewProps {
     nameBn: string;
     nameEn: string;
     groupId: CategoryGroupId;
+    emoji?: string;
   }) => string;
   onOpenReportImage?: (monthKey: string) => void;
   onOpenReportPdf?: (monthKey: string) => void;
@@ -498,17 +499,17 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
       <div
         role="tablist"
         aria-label={isEn ? 'Upcoming expense modes' : 'আপকামিং খরচের ধরন'}
-        className="grid grid-cols-2 gap-1 p-1 rounded-[16px] bg-[#ECECF1]/80 dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536]"
+        className="segmented-track"
       >
         <button
           type="button"
           role="tab"
           aria-selected={upcomingPart === 'fixed'}
           onClick={() => setUpcomingPart('fixed')}
-          className={`min-h-[44px] px-3 rounded-xl text-xs sm:text-sm font-bold transition-colors whitespace-nowrap ${
+          className={`segmented-btn ${
             upcomingPart === 'fixed'
-              ? 'bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-white shadow-xs'
-              : 'text-[#7A8190] dark:text-slate-400 hover:text-[#1F2430] dark:hover:text-[#F1EEF5]'
+              ? 'segmented-btn-active-pink'
+              : 'text-[#7A8190] dark:text-[#A496A4] hover:text-[#1F2430] dark:hover:text-white'
           }`}
         >
           {isEn ? 'Fixed Bills' : 'নির্ধারিত খরচ'}
@@ -518,10 +519,10 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
           role="tab"
           aria-selected={upcomingPart === 'estimated'}
           onClick={() => setUpcomingPart('estimated')}
-          className={`min-h-[44px] px-3 rounded-xl text-xs sm:text-sm font-bold transition-colors whitespace-nowrap ${
+          className={`segmented-btn ${
             upcomingPart === 'estimated'
-              ? 'bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-white shadow-xs'
-              : 'text-[#7A8190] dark:text-slate-400 hover:text-[#1F2430] dark:hover:text-[#F1EEF5]'
+              ? 'segmented-btn-active-pink'
+              : 'text-[#7A8190] dark:text-[#A496A4] hover:text-[#1F2430] dark:hover:text-white'
           }`}
         >
           {isEn ? 'Estimated Plan' : 'সম্ভাব্য খরচ'}
@@ -542,38 +543,39 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
         />
       ) : (
         <>
-      {/* Top Month & Summary Card */}
-      <section className="wallet-card p-4 sm:p-5 space-y-3">
-        <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#ECECF1] dark:border-[#2A2536]">
-          <div>
-            <p className="text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5]">
-              {formatBengaliMonthYear(currentMonth, lang)}
-            </p>
-            <p className="text-[11px] text-[#7A8190] dark:text-slate-400">
-              {isEn ? 'Upcoming Expenses' : 'আপকামিং খরচ'}
-            </p>
-          </div>
-
-          <button
-            type="button"
-            onClick={openAddModal}
-            className="min-h-[42px] px-3.5 rounded-[14px] bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-xs sm:text-sm font-bold text-white shadow-[0_4px_14px_rgba(226,19,110,0.28)] active:scale-[0.99] flex items-center gap-1.5 whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-4 h-4" />
-            <span>{isEn ? 'Add Upcoming' : 'নতুন আপকামিং'}</span>
-          </button>
+      {/* Month Card + Add Upcoming CTA */}
+      <div className="flex items-center justify-between gap-2.5">
+        <div className="wallet-card px-3.5 py-2.5 flex-1 min-w-0">
+          <p className="text-sm font-bold text-[#1F2430] dark:text-[#F5EFF4] truncate">
+            {formatBengaliMonthYear(currentMonth, lang)}
+          </p>
+          <p className="text-[11px] text-[#7A8190] dark:text-[#A496A4] truncate">
+            {isEn ? 'Upcoming Expenses' : 'আপকামিং খরচ'}
+          </p>
         </div>
 
+        <button
+          type="button"
+          onClick={openAddModal}
+          className="min-h-[48px] px-4 rounded-[16px] bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-xs sm:text-sm font-bold text-white shadow-[0_6px_18px_rgba(226,19,110,0.26)] active:scale-[0.98] flex items-center gap-1.5 whitespace-nowrap shrink-0"
+        >
+          <Plus className="w-4 h-4" />
+          <span>{isEn ? 'Add Upcoming' : 'নতুন আপকামিং'}</span>
+        </button>
+      </div>
+
+      {/* Amber-Tinted Summary Card */}
+      <section className="rounded-[24px] bg-gradient-to-br from-[#FEF6E9] via-white to-[#FFF4F9] dark:from-[#2B1F16] dark:via-[#211421] dark:to-[#241522] border border-[#F5A524]/30 p-4 sm:p-5 space-y-3 shadow-[0_6px_20px_rgba(226,19,110,0.06)]">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <p className="text-xs font-medium text-[#7A8190] dark:text-slate-400">
+            <p className="text-xs font-semibold text-[#B45309] dark:text-amber-300">
               {isEn ? 'Total Pending Upcoming Expenses' : 'মোট বাকি আপকামিং খরচ'}
             </p>
-            <p className="mt-0.5 text-2xl sm:text-3xl font-bold text-[#F5A524] dark:text-amber-400 tabular-nums">
+            <p className="mt-0.5 text-2xl sm:text-3xl font-extrabold text-[#1F2430] dark:text-[#F5EFF4] tabular-nums">
               {formatTaka(pendingThisMonthTotal, { lang })}
             </p>
             {pendingLaterTotal > 0 && (
-              <p className="mt-0.5 text-[11px] text-[#7A8190] dark:text-slate-400 tabular-nums">
+              <p className="mt-0.5 text-[11px] text-[#7A8190] dark:text-[#A496A4] tabular-nums">
                 {isEn
                   ? `Coming in future months: ${formatTaka(pendingLaterTotal, { lang })} (not counted above)`
                   : `পরে আসছে (ভবিষ্যৎ মাস): ${formatTaka(pendingLaterTotal, { lang })} (এই মাসে ধরা হয়নি)`}
@@ -582,7 +584,7 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
           </div>
           {paidThisMonthTotal > 0 && (
             <div className="text-right">
-              <p className="text-[11px] text-[#7A8190] dark:text-slate-400">
+              <p className="text-[11px] text-[#7A8190] dark:text-[#A496A4]">
                 {isEn ? 'Paid this month' : 'এই মাসে পরিশোধিত'}
               </p>
               <p className="text-sm font-bold text-[#1FA971] dark:text-[#34D399] tabular-nums">
@@ -592,18 +594,18 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
           )}
         </div>
 
-        <div className="grid grid-cols-2 gap-3 pt-2 border-t border-[#ECECF1] dark:border-[#2A2536] text-xs">
+        <div className="grid grid-cols-2 gap-3 pt-2.5 border-t border-[#F5A524]/20 text-xs">
           <div>
-            <p className="text-[#7A8190] dark:text-slate-400">
+            <p className="text-[#7A8190] dark:text-[#A496A4]">
               {isEn ? 'Available Balance' : 'মোট ব্যালেন্স'}
             </p>
-            <p className="mt-0.5 text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5] tabular-nums">
+            <p className="mt-0.5 text-sm font-bold text-[#1F2430] dark:text-[#F5EFF4] tabular-nums">
               {formatTaka(currentAccountSummary.availableBalance, { lang })}
             </p>
           </div>
           <div>
-            <p className="text-[#7A8190] dark:text-slate-400">
-              {isEn ? 'After This Month’s Upcoming' : 'এই মাসের বাকি শোধের পর থাকবে'}
+            <p className="text-[#7A8190] dark:text-[#A496A4]">
+              {isEn ? 'After Upcoming' : 'বাকি শোধের পর থাকবে'}
             </p>
             <p
               className={`mt-0.5 text-sm font-bold tabular-nums ${
@@ -618,21 +620,21 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
         </div>
       </section>
 
-      {/* Two Views Switcher: বাকি | পরিশোধিত */}
+      {/* Two Views Switcher: বাকি | পরিশোধিত (44px Segmented Track) */}
       <div
         role="tablist"
         aria-label={isEn ? 'Upcoming status tabs' : 'আপকামিং খরচের অবস্থা'}
-        className="grid grid-cols-2 gap-1 p-1 rounded-[16px] bg-[#ECECF1]/80 dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536]"
+        className="segmented-track"
       >
         <button
           type="button"
           role="tab"
           aria-selected={activeSubTab === 'pending'}
           onClick={() => setActiveSubTab('pending')}
-          className={`min-h-[42px] px-3 rounded-xl text-xs sm:text-sm font-bold transition-colors whitespace-nowrap ${
+          className={`segmented-btn ${
             activeSubTab === 'pending'
-              ? 'bg-white dark:bg-[#2A2536] text-[#1F2430] dark:text-[#F1EEF5] shadow-xs'
-              : 'text-[#7A8190] dark:text-slate-400 hover:text-[#1F2430] dark:hover:text-[#F1EEF5]'
+              ? 'segmented-btn-active-white'
+              : 'text-[#7A8190] dark:text-[#A496A4] hover:text-[#1F2430] dark:hover:text-white'
           }`}
         >
           {isEn
@@ -644,10 +646,10 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
           role="tab"
           aria-selected={activeSubTab === 'paid'}
           onClick={() => setActiveSubTab('paid')}
-          className={`min-h-[42px] px-3 rounded-xl text-xs sm:text-sm font-bold transition-colors whitespace-nowrap ${
+          className={`segmented-btn ${
             activeSubTab === 'paid'
-              ? 'bg-white dark:bg-[#2A2536] text-[#E2136E] dark:text-[#FF4D94] shadow-xs'
-              : 'text-[#7A8190] dark:text-slate-400 hover:text-[#1F2430] dark:hover:text-[#F1EEF5]'
+              ? 'segmented-btn-active-white text-[#E2136E] dark:text-[#FF4D94]'
+              : 'text-[#7A8190] dark:text-[#A496A4] hover:text-[#1F2430] dark:hover:text-white'
           }`}
         >
           {isEn
@@ -660,15 +662,26 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
       {activeSubTab === 'pending' && (
         <div className="space-y-3">
           {pendingGroupedByMonth.length === 0 ? (
-            <section className="wallet-card p-6 text-center space-y-1.5">
-              <p className="text-sm font-semibold text-[#1F2430] dark:text-[#F1EEF5]">
+            <section className="wallet-card p-8 text-center space-y-3">
+              <svg className="w-12 h-12 mx-auto text-[#E2136E]/35" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+                <rect x="7" y="10" width="34" height="30" rx="7" stroke="currentColor" strokeWidth="2.5" strokeDasharray="4 3" />
+                <path d="M16 6v6M32 6v6M12 20h24" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
+              </svg>
+              <p className="text-sm font-bold text-[#1F2430] dark:text-[#F5EFF4]">
                 {isEn ? 'No pending upcoming expenses' : 'কোনো বাকি আপকামিং খরচ নেই'}
               </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-[#7A8190] dark:text-[#A496A4]">
                 {isEn
                   ? 'Add bills, fees, or future expenses for this month or any future month.'
                   : 'চলতি মাস বা ভবিষ্যতের যেকোনো মাসের সম্ভাব্য খরচ আগে থেকেই লিখে রাখুন।'}
               </p>
+              <button
+                type="button"
+                onClick={openAddModal}
+                className="min-h-[40px] px-4 rounded-[14px] border border-[#E2136E]/35 text-xs font-bold text-[#E2136E] dark:text-[#FF4D94] hover:bg-[#FDE7F1]/60"
+              >
+                + {isEn ? 'Add Upcoming' : 'নতুন আপকামিং'}
+              </button>
             </section>
           ) : (
             pendingGroupedByMonth.map((group) => (
@@ -676,133 +689,126 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
                 key={group.monthKey}
                 className="wallet-card p-4 space-y-2.5"
               >
-                <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#ECECF1] dark:border-[#2A2536]">
+                <div className="flex items-center justify-between gap-2 pb-2 border-b border-[rgba(226,19,110,0.08)] dark:border-[rgba(255,77,148,0.12)]">
                   <div className="flex items-center gap-2 min-w-0">
-                    <h2 className="text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5] truncate">
+                    <h2 className="text-sm font-bold text-[#1F2430] dark:text-[#F5EFF4] truncate">
                       {formatBengaliMonthYear(group.monthKey, lang)}
                     </h2>
                     {group.isLater && (
-                      <span className="text-xs font-semibold text-[#7A8190] dark:text-slate-400 whitespace-nowrap">
-                        · {isEn ? 'Coming later' : 'পরে আসছে'}
+                      <span className="px-2 py-0.5 rounded-lg bg-[#F3EBF0] dark:bg-[#2A1A29] text-[11px] font-semibold text-[#7A8190] dark:text-[#A496A4] whitespace-nowrap">
+                        {isEn ? 'Coming later' : 'পরে আসছে'}
                       </span>
                     )}
                   </div>
-                  <span className="text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5] tabular-nums shrink-0">
+                  <span className="text-sm font-bold text-[#1F2430] dark:text-[#F5EFF4] tabular-nums shrink-0">
                     {formatTaka(group.subtotal, { lang })}
                   </span>
                 </div>
 
-                <div className="space-y-2">
+                <div className="space-y-2.5">
                   {group.items.map((item) => {
                     const status = getDueStatus(item.expectedDate);
                     const rowToneClass =
                       status.tone === 'overdue'
-                        ? 'border-[#E8590C]/45 bg-[#E8590C]/5 dark:bg-[#E8590C]/10'
+                        ? 'border-[#E8590C]/40 bg-[#E8590C]/5 dark:bg-[#E8590C]/10'
                         : status.tone === 'soon'
-                          ? 'border-[#F5A524]/45 bg-[#F5A524]/5 dark:bg-[#F5A524]/10'
-                          : 'border-[#ECECF1] dark:border-[#2A2536] bg-[#F6F6F8]/60 dark:bg-[#121018]/60';
-                    const checkBorderClass =
-                      status.tone === 'overdue'
-                        ? 'border-[#E8590C] dark:border-[#FB923C]'
-                        : status.tone === 'soon'
-                          ? 'border-[#F5A524] dark:border-amber-400'
-                          : 'border-[#E2136E] dark:border-[#FF4D94]';
+                          ? 'border-[#F5A524]/40 bg-[#F5A524]/5 dark:bg-[#F5A524]/10'
+                          : 'border-[rgba(226,19,110,0.10)] dark:border-[rgba(255,77,148,0.14)] bg-[#FFF4F9]/45 dark:bg-[#150B14]/45';
 
                     return (
                       <div
                         key={item.id}
-                        className={`rounded-[14px] border p-3 flex items-start justify-between gap-2 ${rowToneClass}`}
+                        className={`rounded-[16px] border p-3.5 space-y-2.5 ${rowToneClass}`}
                       >
-                        <div className="flex items-start gap-2.5 min-w-0">
+                        <div className="flex items-start justify-between gap-2.5">
+                          <div className="flex items-start gap-3 min-w-0 flex-1">
+                            <CategoryIcon
+                              categoryId={item.category}
+                              customCategories={data.customCategories}
+                              tile
+                              tileSize="md"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <p className="text-sm font-bold text-[#1F2430] dark:text-[#F5EFF4] line-clamp-2 leading-snug">
+                                {item.name}
+                              </p>
+                              <p className="text-xs text-[#7A8190] dark:text-[#A496A4] mt-1">
+                                {getCategoryLabel(item.category, lang, data.customCategories)} ·{' '}
+                                <span
+                                  className={
+                                    status.tone === 'overdue'
+                                      ? 'text-[#E8590C] dark:text-[#FB923C] font-semibold'
+                                      : status.tone === 'soon'
+                                        ? 'text-[#F5A524] dark:text-amber-400 font-semibold'
+                                        : ''
+                                  }
+                                >
+                                  {formatBengaliDate(item.expectedDate, true, lang)}
+                                </span>
+                                {item.isMonthlyRecurring &&
+                                  (isEn ? ' · Repeat monthly' : ' · প্রতি মাসে')}
+                              </p>
+                              {status.badge && (
+                                <span
+                                  className={`inline-block mt-1 px-2 py-0.5 rounded-md text-[10px] font-bold whitespace-nowrap ${
+                                    status.tone === 'overdue'
+                                      ? 'bg-[#E8590C]/12 text-[#E8590C] dark:text-[#FB923C]'
+                                      : 'bg-[#F5A524]/15 text-[#B45309] dark:text-amber-300'
+                                  }`}
+                                >
+                                  {status.badge}
+                                </span>
+                              )}
+                              {item.note && (
+                                <p className="text-xs text-[#7A8190] dark:text-[#A496A4] mt-0.5 line-clamp-2">
+                                  {item.note}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="text-right shrink-0">
+                            <span className="block text-base font-bold text-[#1F2430] dark:text-[#F5EFF4] tabular-nums">
+                              {formatTaka(item.amount, { lang })}
+                            </span>
+                            <div className="flex items-center justify-end gap-0.5 mt-1">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openEditModal(item);
+                                }}
+                                aria-label={isEn ? 'Edit upcoming expense' : 'সম্পাদনা'}
+                                className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-[#7A8190] hover:text-[#E2136E] dark:hover:text-[#FF4D94]"
+                              >
+                                <Pencil className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleRequestDelete(item);
+                                }}
+                                aria-label={isEn ? 'Delete upcoming expense' : 'মুছুন'}
+                                className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-[#7A8190] hover:text-[#E8590C] dark:hover:text-[#FB923C]"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex justify-end pt-0.5">
                           <button
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
                               handleTickItem(item);
                             }}
-                            aria-label={
-                              isEn
-                                ? `Mark ${item.name} as paid`
-                                : `${item.name} পরিশোধিত হিসেবে চিহ্নিত করুন`
-                            }
-                            className="min-h-[42px] min-w-[42px] -ml-1 -mt-1 flex items-center justify-center rounded-xl hover:bg-[#FDE7F1]/60 dark:hover:bg-[#FF4D94]/15 shrink-0"
+                            className="min-h-[38px] px-4 rounded-[12px] border border-[#E2136E]/25 bg-white dark:bg-[#211421] text-xs font-bold text-[#E2136E] dark:text-[#FF4D94] hover:bg-[#FDE7F1]/60 flex items-center gap-1.5 whitespace-nowrap"
                           >
-                            <span
-                              className={`w-6 h-6 rounded-lg border-2 ${checkBorderClass} flex items-center justify-center`}
-                            />
-                          </button>
-
-                          <div className="min-w-0 pt-0.5">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <CategoryIcon
-                                categoryId={item.category}
-                                customCategories={data.customCategories}
-                                className="w-4 h-4 shrink-0"
-                              />
-                              <p className="text-sm font-semibold text-[#1F2430] dark:text-[#F1EEF5] truncate">
-                                {item.name}
-                              </p>
-                              {status.badge && (
-                                <span
-                                  className={`text-[11px] font-bold whitespace-nowrap ${
-                                    status.tone === 'overdue'
-                                      ? 'text-[#E8590C] dark:text-[#FB923C]'
-                                      : 'text-[#F5A524] dark:text-amber-400'
-                                  }`}
-                                >
-                                  · {status.badge}
-                                </span>
-                              )}
-                            </div>
-                            <p className="text-xs text-[#7A8190] dark:text-slate-400 mt-0.5">
-                              {getCategoryLabel(item.category, lang, data.customCategories)} ·{' '}
-                              <span
-                                className={
-                                  status.tone === 'overdue'
-                                    ? 'text-[#E8590C] dark:text-[#FB923C] font-semibold'
-                                    : status.tone === 'soon'
-                                      ? 'text-[#F5A524] dark:text-amber-400 font-semibold'
-                                      : ''
-                                }
-                              >
-                                {formatBengaliDate(item.expectedDate, true, lang)}
-                              </span>
-                              {item.isMonthlyRecurring &&
-                                (isEn ? ' · Repeat monthly' : ' · প্রতি মাসে')}
-                            </p>
-                            {item.note && (
-                              <p className="text-xs text-[#7A8190] dark:text-slate-400 mt-0.5 truncate">
-                                {item.note}
-                              </p>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-0.5 shrink-0">
-                          <span className="text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5] tabular-nums mr-1">
-                            {formatTaka(item.amount, { lang })}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              openEditModal(item);
-                            }}
-                            aria-label={isEn ? 'Edit upcoming expense' : 'সম্পাদনা'}
-                            className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-[#7A8190] hover:text-[#E2136E] dark:hover:text-[#FF4D94]"
-                          >
-                            <Pencil className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleRequestDelete(item);
-                            }}
-                            aria-label={isEn ? 'Delete upcoming expense' : 'মুছুন'}
-                            className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-[#7A8190] hover:text-[#E8590C] dark:hover:text-[#FB923C]"
-                          >
-                            <Trash2 className="w-4 h-4" />
+                            <Check className="w-3.5 h-3.5" />
+                            <span>{isEn ? 'Mark Paid' : 'পরিশোধ করুন'}</span>
                           </button>
                         </div>
                       </div>
@@ -819,11 +825,20 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
       {activeSubTab === 'paid' && (
         <div className="space-y-3">
           {paidGroupedByMonth.length === 0 ? (
-            <section className="wallet-card p-6 text-center">
-              <p className="text-xs text-[#7A8190] dark:text-slate-400">
+            <section className="wallet-card p-8 text-center space-y-2.5">
+              <svg className="w-11 h-11 mx-auto text-[#E2136E]/35" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+                <circle cx="24" cy="24" r="16" stroke="currentColor" strokeWidth="2.5" strokeDasharray="4 3" />
+                <path d="M17 24l5 5 10-10" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+              <p className="text-sm font-bold text-[#1F2430] dark:text-[#F5EFF4]">
                 {isEn
-                  ? 'No paid upcoming expenses yet.'
-                  : 'এখনো কোনো আপকামিং খরচ পরিশোধিত হয়নি।'}
+                  ? 'No paid upcoming expenses yet'
+                  : 'এখনো কোনো আপকামিং খরচ পরিশোধিত হয়নি'}
+              </p>
+              <p className="text-xs text-[#7A8190] dark:text-[#A496A4]">
+                {isEn
+                  ? 'Paid bills appear here with full payment details.'
+                  : 'পরিশোধ করা বিলগুলো এখানে তালিকাভুক্ত থাকবে।'}
               </p>
             </section>
           ) : (
@@ -832,15 +847,15 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
                 key={group.monthKey}
                 className="wallet-card p-4 space-y-2"
               >
-                <div className="flex items-center justify-between pb-1.5 border-b border-[#ECECF1] dark:border-[#2A2536]">
-                  <h2 className="text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5]">
+                <div className="flex items-center justify-between pb-1.5 border-b border-[rgba(226,19,110,0.08)] dark:border-[rgba(255,77,148,0.12)]">
+                  <h2 className="text-sm font-bold text-[#1F2430] dark:text-[#F5EFF4]">
                     {formatBengaliMonthYear(group.monthKey, lang)}
                   </h2>
                   <span className="text-sm font-bold text-[#1FA971] dark:text-[#34D399] tabular-nums">
                     {formatTaka(group.subtotal, { lang })}
                   </span>
                 </div>
-                <div className="divide-y divide-[#ECECF1] dark:divide-[#2A2536]">
+                <div className="divide-y divide-[rgba(226,19,110,0.08)] dark:divide-[rgba(255,77,148,0.12)]">
                   {group.items.map((item) => {
                     const actualPaidAmt = item.paidAmount ?? item.amount;
                     const effectivePaidDate = item.paidDate || item.expectedDate;
@@ -849,7 +864,7 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
                         key={item.id}
                         className="py-3 flex items-start justify-between gap-2.5"
                       >
-                        <div className="flex items-start gap-2.5 min-w-0">
+                        <div className="flex items-start gap-2.5 min-w-0 flex-1">
                           <button
                             type="button"
                             onClick={(e) => {
@@ -861,24 +876,23 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
                                 ? `Undo ${item.name}`
                                 : `${item.name} অপরিশোধিত অবস্থায় ফেরান`
                             }
-                            className="min-h-[40px] min-w-[40px] -ml-1 -mt-0.5 flex items-center justify-center rounded-xl shrink-0"
+                            className="min-h-[40px] min-w-[40px] -ml-1 flex items-center justify-center rounded-xl shrink-0"
                           >
                             <span className="w-6 h-6 rounded-lg bg-[#E2136E] dark:bg-[#FF4D94] text-white flex items-center justify-center">
                               <Check className="w-4 h-4" />
                             </span>
                           </button>
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
-                              <CategoryIcon
-                                categoryId={item.category}
-                                customCategories={data.customCategories}
-                                className="w-4 h-4 shrink-0 opacity-75"
-                              />
-                              <p className="text-sm font-medium text-[#7A8190] dark:text-slate-300 line-through truncate">
-                                {item.name}
-                              </p>
-                            </div>
-                            <p className="text-xs text-[#7A8190] dark:text-slate-400 mt-0.5">
+                          <CategoryIcon
+                            categoryId={item.category}
+                            customCategories={data.customCategories}
+                            tile
+                            tileSize="sm"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm font-medium text-[#7A8190] dark:text-[#A496A4] line-through line-clamp-2">
+                              {item.name}
+                            </p>
+                            <p className="text-xs text-[#7A8190] dark:text-[#A496A4] mt-0.5">
                               {getCategoryLabel(item.category, lang, data.customCategories)} ·{' '}
                               {isEn ? 'Paid: ' : 'পরিশোধ: '}
                               {formatBengaliDate(effectivePaidDate, true, lang)}
@@ -896,7 +910,7 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
 
                         <div className="flex items-center gap-0.5 shrink-0">
                           <div className="text-right mr-1">
-                            <span className="block text-sm font-semibold text-[#1F2430] dark:text-[#F1EEF5] tabular-nums">
+                            <span className="block text-sm font-semibold text-[#1F2430] dark:text-[#F5EFF4] tabular-nums">
                               {formatTaka(actualPaidAmt, { lang })}
                             </span>
                             {actualPaidAmt !== item.amount && (

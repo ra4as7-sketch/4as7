@@ -11,8 +11,10 @@ import {
   parseNumericInput,
 } from '../utils/bengali';
 import { getIncomeSourceLabel, INCOME_SOURCES } from '../utils/categories';
+import { buildInitialErrandCategories } from '../utils/errandCategories';
+import { getCategoryEmoji } from '../utils/emoji';
 
-type SearchRecordType = 'all' | 'expense' | 'income' | 'transfer' | 'savings' | 'debt' | 'loan' | 'bazar';
+type SearchRecordType = 'all' | 'expense' | 'income' | 'transfer' | 'savings' | 'debt' | 'loan' | 'bazar' | 'errand';
 
 interface GlobalSearchModalProps {
   isOpen: boolean;
@@ -52,10 +54,16 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
     const friendMap = new Map(data.friends.map((f) => [f.id, f.name]));
     const goalMap = new Map((data.savingsGoals || []).map((g) => [g.id, g.name]));
     const loanMap = new Map((data.loans || []).map((l) => [l.id, l.lenderName]));
+    const errandCatList =
+      data.errandCategories && data.errandCategories.length > 0
+        ? data.errandCategories
+        : buildInitialErrandCategories(data.customCategories);
+    const errandCatMap = new Map(errandCatList.map((c) => [c.id, c]));
 
     for (const exp of data.expenses) {
       const catDef = getCategoryDef(exp.category, data.customCategories);
       const catLabel = getCategoryLabel(exp.category, lang, data.customCategories);
+      const catEmoji = getCategoryEmoji(exp.category, data.customCategories, errandCatList);
       const accBn = getAccountLabel(exp.account || 'cash', 'bn');
       const accEn = getAccountLabel(exp.account || 'cash', 'en');
       const tagText = exp.linkedEstimatedId
@@ -72,7 +80,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
         type: 'expense',
         date: exp.date,
         createdAt: exp.createdAt,
-        title: exp.note || catLabel,
+        title: `${catEmoji} ${exp.note || catLabel}`,
         subtitle: `${catLabel} · ${getAccountLabel(exp.account || 'cash', lang)}${tagText}`,
         amount: exp.amount,
         typeLabel: isEn ? 'Expense' : 'খরচ',
@@ -199,6 +207,72 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
       });
     }
 
+    for (const err of data.errands || []) {
+      const errCat = errandCatMap.get(err.categoryId);
+      const errCatLabel = errCat
+        ? isEn
+          ? errCat.nameEn
+          : errCat.nameBn
+        : getCategoryLabel(err.categoryId, lang, data.customCategories);
+      const errEmoji =
+        errCat?.emoji || getCategoryEmoji(err.categoryId, data.customCategories, errandCatList);
+      const totalSpent = (err.lines || []).reduce((s, l) => s + l.amount, 0);
+      const lineTokens = (err.lines || [])
+        .map((l) => `${l.title} ${l.note || ''}`)
+        .join(' ');
+      hits.push({
+        id: `errand-${err.id}`,
+        type: 'errand',
+        date: err.date,
+        createdAt: err.createdAt,
+        title: `${errEmoji} ${err.title}`,
+        subtitle: `${errCatLabel} · ${err.fromWhom} · ${
+          err.status === 'completed'
+            ? isEn
+              ? 'Completed'
+              : 'সম্পন্ন'
+            : isEn
+              ? 'Active'
+              : 'চলমান'
+        }`,
+        amount: totalSpent > 0 ? totalSpent : err.budgetReceived,
+        typeLabel: isEn ? 'Errand' : 'কাজ',
+        badgeColor: 'text-[#2B7BE4] dark:text-[#60A5FA]',
+        searchTokens: `${err.title} ${err.fromWhom} ${err.note || ''} ${errCat?.nameBn || ''} ${errCat?.nameEn || ''} ${lineTokens} errand family কাজ ফ্যামিলি ${totalSpent} ${err.budgetReceived}`.toLowerCase(),
+      });
+
+      for (const line of err.lines || []) {
+        const lCat = errandCatMap.get(line.categoryId);
+        const lEmoji =
+          lCat?.emoji || getCategoryEmoji(line.categoryId, data.customCategories, errandCatList);
+        const lCatLabel = lCat
+          ? isEn
+            ? lCat.nameEn
+            : lCat.nameBn
+          : getCategoryLabel(line.categoryId, lang, data.customCategories);
+        hits.push({
+          id: `errline-${err.id}-${line.id}`,
+          type: 'errand',
+          date: line.date,
+          createdAt: line.createdAt,
+          title: `${lEmoji} ${line.title}`,
+          subtitle: `${err.title} · ${lCatLabel} · ${
+            line.paidFrom === 'own_money'
+              ? isEn
+                ? `Own (${getAccountLabel(line.ownAccount || 'cash', lang)})`
+                : `নিজের (${getAccountLabel(line.ownAccount || 'cash', lang)})`
+              : isEn
+                ? 'Home Budget'
+                : 'বাড়ির টাকা'
+          }`,
+          amount: line.amount,
+          typeLabel: isEn ? 'Errand' : 'কাজ',
+          badgeColor: 'text-[#2B7BE4] dark:text-[#60A5FA]',
+          searchTokens: `${line.title} ${line.note || ''} ${err.title} ${err.fromWhom} ${lCat?.nameBn || ''} ${lCat?.nameEn || ''} ${line.amount}`.toLowerCase(),
+        });
+      }
+    }
+
     return hits.sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
   }, [data, lang, isEn]);
 
@@ -282,6 +356,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
               <option value="debt">{isEn ? 'Debts' : 'দেনা-পাওনা'}</option>
               <option value="loan">{isEn ? 'Loans' : 'ঋণ'}</option>
               <option value="bazar">{isEn ? 'Bazar' : 'বাজার'}</option>
+              <option value="errand">{isEn ? 'Family Errands' : 'ফ্যামিলি কাজ'}</option>
             </select>
 
             <input

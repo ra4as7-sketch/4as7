@@ -21,6 +21,7 @@ import {
   formatPercent,
   formatTaka,
   getAccountLabel,
+  getBazarExtraDebtSummary,
   getCategoryColor,
   getCategoryLabel,
   getCurrentMonthKey,
@@ -30,6 +31,7 @@ import {
   getPrevMonthKey,
   getTodayISO,
   normalizeCategoryId,
+  roundMoney,
 } from '../utils/bengali';
 import {
   getIncomeSourceColor,
@@ -148,6 +150,67 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     () => computeMonthBalances(data, selectedMonth),
     [data, selectedMonth]
   );
+
+  const familyStats = useMemo(() => {
+    const tripsInMonth = (data.bazarHistory || []).filter(
+      (t) => getMonthKeyFromDate(t.date) === selectedMonth
+    );
+    const errandsInMonth = (data.errands || []).filter(
+      (err) =>
+        getMonthKeyFromDate(err.date) === selectedMonth ||
+        (err.lines || []).some((l) => getMonthKeyFromDate(l.date) === selectedMonth)
+    );
+
+    const bazarTotal = roundMoney(tripsInMonth.reduce((s, t) => s + t.totalSpent, 0));
+    let errandTotal = 0;
+    let homeMoneySpent = 0;
+    let ownMoneySpent = 0;
+    let pendingDue = 0;
+
+    for (const trip of tripsInMonth) {
+      const isHome =
+        (trip.sourceType || (trip.linkedExpenseIds.length === 0 ? 'home_budget' : 'own_money')) ===
+        'home_budget';
+      if (isHome) {
+        const extra = trip.extraAmount || 0;
+        const homePart =
+          trip.budget > 0
+            ? Math.min(trip.totalSpent, trip.budget)
+            : Math.max(0, trip.totalSpent - extra);
+        homeMoneySpent += homePart;
+        ownMoneySpent += Math.max(0, trip.totalSpent - homePart);
+      } else {
+        ownMoneySpent += trip.totalSpent;
+      }
+      if (trip.linkedDebtTxId) {
+        const dtx = data.debtTransactions.find((d) => d.id === trip.linkedDebtTxId);
+        if (dtx) pendingDue += getBazarExtraDebtSummary(dtx).remaining;
+      }
+    }
+
+    for (const err of errandsInMonth) {
+      for (const l of err.lines || []) {
+        if (getMonthKeyFromDate(l.date) !== selectedMonth) continue;
+        errandTotal += l.amount;
+        if (l.paidFrom === 'home_budget') homeMoneySpent += l.amount;
+        else ownMoneySpent += l.amount;
+      }
+      if (getMonthKeyFromDate(err.date) === selectedMonth && err.linkedDebtTxId) {
+        const dtx = data.debtTransactions.find((d) => d.id === err.linkedDebtTxId);
+        if (dtx) pendingDue += getBazarExtraDebtSummary(dtx).remaining;
+      }
+    }
+
+    return {
+      hasAny: tripsInMonth.length > 0 || errandsInMonth.length > 0,
+      bazarTotal,
+      errandTotal: roundMoney(errandTotal),
+      totalFamily: roundMoney(bazarTotal + errandTotal),
+      homeMoneySpent: roundMoney(homeMoneySpent),
+      ownMoneySpent: roundMoney(ownMoneySpent),
+      pendingDue: roundMoney(pendingDue),
+    };
+  }, [data.bazarHistory, data.errands, data.debtTransactions, selectedMonth]);
 
   const pieSlices = useMemo(() => {
     const radius = 70;
@@ -738,6 +801,75 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                 </div>
               </div>
             ))}
+          </div>
+        </section>
+      )}
+
+      {/* Family Expenses (Bazar + Errands) Monthly Summary */}
+      {familyStats.hasAny && (
+        <section className="wallet-card p-4 sm:p-5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold text-[#1F2430] dark:text-[#F1EEF5]">
+                {isEn ? 'Family Expenses Summary' : 'ফ্যামিলি এক্সপেন্স সারসংক্ষেপ'}
+              </h2>
+              <p className="text-xs text-[#7A8190] dark:text-slate-400">
+                {isEn ? 'Bazar & Family Errands for this month' : 'এই মাসের বাজার ও ফ্যামিলি কাজের হিসাব'}
+              </p>
+            </div>
+            <span className="text-base font-bold text-[#E2136E] dark:text-[#FF4D94] tabular-nums">
+              {formatTaka(familyStats.totalFamily, { lang })}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+            <div className="p-2.5 rounded-xl bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536]">
+              <span className="text-[11px] text-[#7A8190] dark:text-slate-400 block">
+                {isEn ? 'Bazar' : 'বাজার'}
+              </span>
+              <span className="font-bold text-[#1F2430] dark:text-[#F1EEF5] tabular-nums text-sm">
+                {formatTaka(familyStats.bazarTotal, { lang })}
+              </span>
+            </div>
+            <div className="p-2.5 rounded-xl bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536]">
+              <span className="text-[11px] text-[#7A8190] dark:text-slate-400 block">
+                {isEn ? 'Family Errands' : 'ফ্যামিলি কাজ'}
+              </span>
+              <span className="font-bold text-[#2B7BE4] dark:text-[#60A5FA] tabular-nums text-sm">
+                {formatTaka(familyStats.errandTotal, { lang })}
+              </span>
+            </div>
+            <div className="p-2.5 rounded-xl bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536]">
+              <span className="text-[11px] text-[#7A8190] dark:text-slate-400 block">
+                {isEn ? 'Home Budget' : 'বাড়ির টাকা'}
+              </span>
+              <span className="font-bold text-[#1FA971] dark:text-[#34D399] tabular-nums text-sm">
+                {formatTaka(familyStats.homeMoneySpent, { lang })}
+              </span>
+            </div>
+            <div className="p-2.5 rounded-xl bg-[#F6F6F8] dark:bg-[#121018] border border-[#ECECF1] dark:border-[#2A2536]">
+              <span className="text-[11px] text-[#7A8190] dark:text-slate-400 block">
+                {familyStats.pendingDue > 0
+                  ? isEn
+                    ? 'Pending Due'
+                    : 'বাকি পাওনা'
+                  : isEn
+                    ? 'Own Pocket'
+                    : 'নিজের পকেট'}
+              </span>
+              <span
+                className={`font-bold tabular-nums text-sm ${
+                  familyStats.pendingDue > 0
+                    ? 'text-[#E8590C] dark:text-[#FB923C]'
+                    : 'text-[#1F2430] dark:text-[#F1EEF5]'
+                }`}
+              >
+                {formatTaka(
+                  familyStats.pendingDue > 0 ? familyStats.pendingDue : familyStats.ownMoneySpent,
+                  { lang }
+                )}
+              </span>
+            </div>
           </div>
         </section>
       )}

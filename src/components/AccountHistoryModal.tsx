@@ -101,7 +101,7 @@ export const AccountHistoryModal: React.FC<AccountHistoryModalProps> = ({
 
     // 2. Expenses (cash accounts or Loan; skip write-off expenses whose cash left earlier)
     for (const exp of data.expenses) {
-      if (exp.isBazarWriteoff) continue;
+      if (exp.isBazarWriteoff || exp.isErrandWriteoff) continue;
       const acc = exp.account || 'cash';
       if (filterAccount !== 'all' && acc !== filterAccount) continue;
       const normCat = normalizeCategoryId(exp.category);
@@ -368,13 +368,27 @@ export const AccountHistoryModal: React.FC<AccountHistoryModalProps> = ({
       if (tx.isBazarExtra) {
         if (filterAccount !== 'loan') {
           const acc = tx.account || 'cash';
+          const extraLabel = tx.isErrandExtra
+            ? isEn
+              ? 'Family Errand Extra'
+              : 'ফ্যামিলি কাজের বাড়তি খরচ'
+            : isEn
+              ? 'Extra Bazar expense'
+              : 'বাজারের বাড়তি খরচ';
+          const recvLabel = tx.isErrandExtra
+            ? isEn
+              ? 'Errand extra received back'
+              : 'ফ্যামিলি কাজের পাওনা ফেরত'
+            : isEn
+              ? 'Bazar extra received back'
+              : 'বাজারের পাওনা ফেরত';
           if (filterAccount === 'all' || filterAccount === acc) {
             items.push({
               id: `bazar-extra-out-${tx.id}`,
               date: tx.date,
               createdAt: tx.createdAt,
-              title: tx.note || `${fname} — ${isEn ? 'Extra Bazar expense' : 'বাজারের বাড়তি খরচ'}`,
-              subtitle: `${isEn ? 'Extra Bazar Paid' : 'বাজারের বাড়তি খরচ'} · ${getAccountLabel(acc, lang)}`,
+              title: tx.note || `${fname} — ${extraLabel}`,
+              subtitle: `${extraLabel} · ${getAccountLabel(acc, lang)}`,
               amount: tx.amount,
               direction: 'out',
               account: acc,
@@ -389,7 +403,7 @@ export const AccountHistoryModal: React.FC<AccountHistoryModalProps> = ({
               id: `bazar-extra-rcv-${res.id}`,
               date: res.date,
               createdAt: res.createdAt,
-              title: `${fname} — ${isEn ? 'Bazar extra received back' : 'বাজারের পাওনা ফেরত'}`,
+              title: `${fname} — ${recvLabel}`,
               subtitle: `${isEn ? 'Received Back' : 'পাওনা আদায়'} · ${getAccountLabel(res.account, lang)}`,
               amount: res.amount,
               direction: 'in',

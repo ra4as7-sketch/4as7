@@ -20,6 +20,7 @@ export interface CategoryDef {
   nameBn: string;
   nameEn: string;
   color: string;
+  emoji?: string;
   isSystem?: boolean;
 }
 
@@ -29,6 +30,7 @@ export interface CustomCategory {
   nameBn: string;
   nameEn: string;
   color: string;
+  emoji?: string;
   createdAt: number;
 }
 
@@ -65,6 +67,9 @@ export interface ExpenseEntry {
   linkedEstimatedId?: string;
   linkedBazarTripId?: string;
   isBazarWriteoff?: boolean;
+  linkedErrandId?: string;
+  linkedErrandLineId?: string;
+  isErrandWriteoff?: boolean;
   noteMeta?: SystemNoteMeta;
 }
 
@@ -114,6 +119,26 @@ export type SystemNoteMeta =
       groupNameBn: string;
       groupNameEn: string;
       itemsPreview: string;
+    }
+  | {
+      kind: 'errand_extra';
+      partyName: string;
+      errandTitle: string;
+    }
+  | {
+      kind: 'errand_writeoff';
+      partyName: string;
+      errandTitle?: string;
+    }
+  | {
+      kind: 'errand_leftover_income';
+      fromWhom: string;
+      errandTitle: string;
+    }
+  | {
+      kind: 'errand_own_expense';
+      errandTitle: string;
+      itemTitle: string;
     };
 
 export interface ExpenseTemplate {
@@ -122,6 +147,7 @@ export interface ExpenseTemplate {
   amount: number;
   category: ExpenseCategory;
   account: CashAccountId;
+  emoji?: string;
   createdAt: number;
 }
 
@@ -155,6 +181,7 @@ export interface IncomeEntry {
   source?: string;
   linkedDebtTxId?: string;
   linkedBazarTripId?: string;
+  linkedErrandId?: string;
   noteMeta?: SystemNoteMeta;
 }
 
@@ -299,9 +326,11 @@ export interface DebtTransaction {
   settledDate?: string; // YYYY-MM-DD derived cache when fully settled
   cancelledAmount?: number; // write-off / cancelled remaining amount
   cancelledDate?: string; // YYYY-MM-DD when remaining was cancelled
-  // Bazar extra spending debt (receivable from Home/fromWhom)
+  // Bazar / Errand extra spending debt (receivable from Home/fromWhom)
   isBazarExtra?: boolean;
   linkedBazarTripId?: string;
+  isErrandExtra?: boolean;
+  linkedErrandId?: string;
   bazarResolutions?: BazarDebtResolution[];
   noteMeta?: SystemNoteMeta;
 }
@@ -310,7 +339,7 @@ export interface TrashEntry {
   id: string;
   deletedAt: number;
   expiresAt: number;
-  kind: 'debt_tx' | 'debt_batch' | 'party_bundle';
+  kind: 'debt_tx' | 'debt_batch' | 'party_bundle' | 'errand';
   labelBn: string;
   labelEn: string;
   friends: Friend[];
@@ -318,6 +347,7 @@ export interface TrashEntry {
   expenses: ExpenseEntry[];
   incomes: IncomeEntry[];
   restoredUpcomingIds?: string[];
+  errands?: FamilyErrand[];
 }
 
 export type Language = 'bn' | 'en';
@@ -326,6 +356,7 @@ export interface ReminderSettings {
   upcomingEnabled: boolean;
   debtDueEnabled: boolean;
   storeCreditWeeklyEnabled?: boolean;
+  errandStaleEnabled?: boolean;
   dailyEnabled: boolean;
   dailyTime: string; // HH:MM (24h)
   lowBalanceEnabled: boolean;
@@ -334,6 +365,8 @@ export interface ReminderSettings {
 export interface AppSettings {
   theme: 'light' | 'dark';
   language: Language;
+  userName?: string;
+  hideBalances?: boolean;
   lastUsedAccount: CashAccountId;
   countExpensesInBudget: boolean;
   pinEnabled: boolean;
@@ -525,6 +558,84 @@ export interface BazarItemMeta {
   shopName?: string;
 }
 
+// =============================================================================
+// FAMILY ERRANDS (কাজ) TYPES
+// =============================================================================
+
+export interface ErrandCategory {
+  id: string;
+  nameBn: string;
+  nameEn: string;
+  emoji: string;
+  color: string;
+  groupId?: CategoryGroupId;
+  sourceCategoryId?: string;
+  isBuiltinErrandOnly?: boolean;
+  createdAt?: number;
+}
+
+export interface ErrandExtraCashLog {
+  id: string;
+  amount: number;
+  date: string; // YYYY-MM-DD
+  note?: string;
+  createdAt: number;
+}
+
+export interface ErrandSpendingLine {
+  id: string;
+  title: string;
+  amount: number;
+  categoryId: string;
+  date: string; // YYYY-MM-DD
+  paidFrom: 'home_budget' | 'own_money';
+  ownAccount?: CashAccountId;
+  linkedExpenseId?: string;
+  receiptPhotoDataUrl?: string;
+  note?: string;
+  createdAt: number;
+}
+
+export interface ErrandTemplate {
+  id: string;
+  titleBn: string;
+  titleEn: string;
+  categoryId: string;
+  emoji: string;
+  defaultBudget: number;
+  defaultFromWhom?: string;
+  isStarter?: boolean;
+  createdAt: number;
+}
+
+export type ErrandLeftoverAction = 'none' | 'returned_home' | 'kept_own_balance' | 'split';
+
+export interface FamilyErrand {
+  id: string;
+  title: string;
+  categoryId: string;
+  fromWhom: string;
+  date: string; // YYYY-MM-DD
+  budgetReceived: number;
+  extraCashHistory: ErrandExtraCashLog[];
+  lines: ErrandSpendingLine[];
+  status: 'active' | 'completed';
+  completedAt?: number;
+  completedDate?: string; // YYYY-MM-DD
+  leftoverAction?: ErrandLeftoverAction;
+  leftoverReturnedAmount?: number;
+  leftoverKeptAmount?: number;
+  returnAccount?: CashAccountId;
+  linkedIncomeId?: string;
+  extraPaidByOwn?: number;
+  extraPaidAccount?: CashAccountId;
+  extraResolution?: 'receivable' | 'writeoff';
+  linkedDebtTxId?: string;
+  linkedWriteoffExpenseId?: string;
+  note?: string;
+  createdAt: number;
+}
+
 export interface HisabData {
   version: number;
   lastActiveMonth: string; // YYYY-MM
@@ -552,6 +663,9 @@ export interface HisabData {
   bazarMonthlyBudgets: Record<string, number>;
   bazarItemMeta: Record<string, BazarItemMeta>;
   bazarCustomNodes: BazarCustomNodes;
+  errands?: FamilyErrand[];
+  errandCategories?: ErrandCategory[];
+  errandTemplates?: ErrandTemplate[];
   trash?: TrashEntry[];
   closedMonths?: Record<string, boolean>;
   settings: AppSettings;

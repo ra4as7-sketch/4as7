@@ -82,6 +82,7 @@ interface EstimatedUpcomingSectionProps {
     nameBn: string;
     nameEn: string;
     groupId: CategoryGroupId;
+    emoji?: string;
   }) => string;
   onOpenReportImage?: (monthKey: string) => void;
   onOpenReportPdf?: (monthKey: string) => void;
@@ -663,17 +664,28 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
 
       {/* Category-Grouped Estimated Expenses List */}
       {categoryGroups.length === 0 ? (
-        <section className="wallet-card p-6 text-center space-y-2">
-          <p className="text-sm font-semibold text-[#1F2430] dark:text-[#F1EEF5]">
+        <section className="wallet-card p-8 text-center space-y-3">
+          <svg className="w-12 h-12 mx-auto text-[#E2136E]/35" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+            <rect x="8" y="8" width="32" height="32" rx="8" stroke="currentColor" strokeWidth="2.5" strokeDasharray="4 3" />
+            <path d="M16 18h16M16 25h12M16 32h8" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
+          </svg>
+          <p className="text-sm font-bold text-[#1F2430] dark:text-[#F5EFF4]">
             {isEn
               ? `No estimated expenses for ${formatBengaliMonthYear(selectedMonth, lang)}`
               : `${formatBengaliMonthYear(selectedMonth, lang)}-এর কোনো সম্ভাব্য খরচ লেখা হয়নি`}
           </p>
-          <p className="text-xs text-[#7A8190] dark:text-slate-400">
+          <p className="text-xs text-[#7A8190] dark:text-[#A496A4]">
             {isEn
               ? 'Plan expected monthly expenses by category without exact dates. Tick them as you spend.'
               : 'নির্দিষ্ট তারিখ ছাড়াই মাসের সম্ভাব্য খরচ লিখে রাখুন। খরচ হলে টিক দিয়ে আসল টাকা লিখুন।'}
           </p>
+          <button
+            type="button"
+            onClick={openAddModal}
+            className="min-h-[40px] px-4 rounded-[14px] border border-[#E2136E]/35 text-xs font-bold text-[#E2136E] dark:text-[#FF4D94] hover:bg-[#FDE7F1]/60"
+          >
+            + {isEn ? 'Add Estimated' : 'নতুন সম্ভাব্য খরচ'}
+          </button>
         </section>
       ) : (
         <div className="space-y-3">
@@ -683,19 +695,20 @@ export const EstimatedUpcomingSection: React.FC<EstimatedUpcomingSectionProps> =
               className="wallet-card p-4 space-y-2.5"
             >
               {/* Category Header with Estimated Total, Actual Total, Diff & Count */}
-              <div className="pb-2 border-b border-[#ECECF1] dark:border-[#2A2536] space-y-1">
+              <div className="pb-2 border-b border-[rgba(226,19,110,0.08)] dark:border-[rgba(255,77,148,0.12)] space-y-1">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
+                  <div className="flex items-center gap-2.5 min-w-0">
                     <CategoryIcon
                       categoryId={group.categoryId}
                       customCategories={data.customCategories}
-                      className="w-4 h-4 shrink-0"
+                      tile
+                      tileSize="sm"
                     />
-                    <h2 className="text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5] truncate">
+                    <h2 className="text-sm font-bold text-[#1F2430] dark:text-[#F5EFF4] truncate">
                       {getCategoryLabel(group.categoryId, lang, data.customCategories)}
                     </h2>
                   </div>
-                  <span className="text-[11px] font-semibold text-[#7A8190] dark:text-slate-400 tabular-nums shrink-0">
+                  <span className="text-[11px] font-semibold text-[#7A8190] dark:text-[#A496A4] tabular-nums shrink-0">
                     {isEn
                       ? `${group.doneCount} of ${group.pendingItems.length + group.doneItems.length} done`
                       : `${formatDigits(group.pendingItems.length + group.doneItems.length, lang)}টির মধ্যে ${formatDigits(group.doneCount, lang)}টি হয়েছে`}

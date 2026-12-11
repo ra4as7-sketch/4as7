@@ -7,9 +7,12 @@ import {
   ArrowUpRight,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Download,
+  Edit3,
   Eye,
   EyeOff,
+  Home as HomeIcon,
   Landmark,
   Minus,
   Plus,
@@ -17,6 +20,7 @@ import {
   Store,
   Wallet,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   AccountId,
@@ -39,10 +43,10 @@ import {
   computeAccountBalances,
   computeMonthBudgetProgress,
   daysBetween,
-  formatBengaliDate,
   formatBengaliMonthYear,
   formatDigits,
   formatPercent,
+  formatRelativeTime,
   formatTaka,
   getAccountLabel,
   getBazarExtraDebtSummary,
@@ -54,10 +58,13 @@ import {
   getPrevMonthKey,
   getTodayISO,
   parseNumericInput,
+  roundMoney,
 } from '../utils/bengali';
 import { getIncomeSourceLabel, INCOME_SOURCES } from '../utils/categories';
 import { computeOpenCreditBreakdown, SettlementReceiptSummary } from '../utils/creditRecords';
 import { isInDialogCloseCooldown, useDialogBackAndCooldown } from '../utils/dialogBackStack';
+import { buildHomeGreeting } from '../utils/greeting';
+import { getAccountEmoji, getIncomeSourceEmoji } from '../utils/emoji';
 import { AccountHistoryModal } from './AccountHistoryModal';
 import { AccountSelector } from './AccountSelector';
 import { CategoryIcon } from './CategoryIcon';
@@ -84,6 +91,7 @@ interface HomeViewProps {
     nameBn: string;
     nameEn: string;
     groupId: CategoryGroupId;
+    emoji?: string;
   }) => string;
   onNavigateTab: (tab: TabId) => void;
   onNavigateExpensesWithFilter: (filters: ExpensesNavigationFilters) => void;
@@ -128,8 +136,9 @@ interface HomeViewProps {
   onChooseSampleData: () => void;
   onDismissOnboarding: () => void;
   onCopyPreviousMonthBudget?: (targetMonthKey: string) => void;
+  onUpdateUserName?: (name: string) => void;
+  onToggleHideBalances?: (hidden: boolean) => void;
   onNotify: (msg: string) => void;
-
 }
 
 type HomeDialogState =
@@ -267,6 +276,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onSaveTemplate,
   onDeleteTemplate,
   onCopyPreviousMonthBudget,
+  onUpdateUserName,
+  onToggleHideBalances,
 }) => {
 
   const lang = data.settings.language;
@@ -283,6 +294,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [activeDialog, setActiveDialog] = useState<HomeDialogState>({ kind: 'none' });
   const [isSubmitting, setIsSubmitting] = useState(false);
   const isSubmittingRef = useRef(false);
+
+  // Greeting User Name edit modal
+  const [nameModalOpen, setNameModalOpen] = useState(false);
+  const [nameInput, setNameInput] = useState(data.settings.userName || '');
 
   // Opening balance dialog state
   const [openingInputs, setOpeningInputs] = useState<Record<CashAccountId, string>>({
@@ -311,27 +326,31 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [transferNote, setTransferNote] = useState('');
   const [transferError, setTransferError] = useState('');
 
-  const [isBalanceHidden, setIsBalanceHidden] = useState<boolean>(() => {
+  const [localBalanceHidden, setLocalBalanceHidden] = useState<boolean>(() => {
+    if (typeof data.settings.hideBalances === 'boolean') return data.settings.hideBalances;
     try {
       return localStorage.getItem('hisab_hide_balance') === 'true';
     } catch {
       return false;
     }
   });
+  const isBalanceHidden =
+    typeof data.settings.hideBalances === 'boolean' ? data.settings.hideBalances : localBalanceHidden;
 
   const toggleBalanceHidden = () => {
-    setIsBalanceHidden((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem('hisab_hide_balance', String(next));
-      } catch {
-        // ignore
-      }
-      return next;
-    });
+    const next = !isBalanceHidden;
+    setLocalBalanceHidden(next);
+    try {
+      localStorage.setItem('hisab_hide_balance', String(next));
+    } catch {
+      // ignore
+    }
+    onToggleHideBalances?.(next);
   };
 
-  // Quick Expense Template Modal State
+  // Quick Expense Template Modal State & touch long-press
+  const tplLongPressRef = useRef<number | null>(null);
+  const tplLongPressedRef = useRef(false);
   const [templateModalOpen, setTemplateModalOpen] = useState(false);
   const [editingTemplate, setEditingTemplate] = useState<ExpenseTemplate | null>(null);
   const [tplName, setTplName] = useState('');
@@ -455,7 +474,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
       amount: number;
       title: string;
       subtitle: string;
+      relTime: string;
       category?: ExpenseCategory;
+      incomeSource?: string;
       expenseRef?: ExpenseEntry;
     };
 
@@ -472,10 +493,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
         subtitle: [
           exp.note,
           getAccountLabel(exp.account || 'cash', lang),
-          formatBengaliDate(exp.date, true, lang),
         ]
           .filter(Boolean)
           .join(' · '),
+        relTime: formatRelativeTime(exp.createdAt, exp.date, lang),
         category: exp.category,
         expenseRef: exp,
       });
@@ -493,10 +514,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
         subtitle: [
           inc.note,
           getAccountLabel(inc.account || 'cash', lang),
-          formatBengaliDate(inc.date, true, lang),
         ]
           .filter(Boolean)
           .join(' · '),
+        relTime: formatRelativeTime(inc.createdAt, inc.date, lang),
+        incomeSource: inc.source,
       });
     }
 
@@ -511,16 +533,39 @@ export const HomeView: React.FC<HomeViewProps> = ({
         subtitle: [
           `${getAccountLabel(tr.fromAccount, lang)} → ${getAccountLabel(tr.toAccount, lang)}`,
           tr.note,
-          formatBengaliDate(tr.date, true, lang),
         ]
           .filter(Boolean)
           .join(' · '),
+        relTime: formatRelativeTime(tr.createdAt, tr.date, lang),
       });
     }
 
     list.sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt);
     return list.slice(0, 5);
   }, [data.expenses, data.incomes, data.transfers, lang, data.customCategories, isEn]);
+
+  const homeReceivableTotal = useMemo(() => {
+    return roundMoney(
+      (data.debtTransactions || [])
+        .filter((t) => t.isBazarExtra)
+        .reduce((sum, t) => sum + getBazarExtraDebtSummary(t).remaining, 0)
+    );
+  }, [data.debtTransactions]);
+
+  const staleErrandsCount = useMemo(() => {
+    const threeDaysMs = 3 * 24 * 60 * 60 * 1000;
+    const now = Date.now();
+    return (data.errands || []).filter(
+      (e) =>
+        e.status === 'active' &&
+        now - new Date(e.date + 'T00:00:00').getTime() >= threeDaysMs
+    ).length;
+  }, [data.errands]);
+
+  const greetingInfo = useMemo(
+    () => buildHomeGreeting(data, lang, isBalanceHidden),
+    [data, lang, isBalanceHidden]
+  );
 
   const openHistoryModal = (account: AccountId | 'all') => {
     if (isInDialogCloseCooldown()) return;
@@ -666,7 +711,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
   };
 
   const hasAlerts =
-    openCreditBreakdown.totalAmount > 0 || receivablesTotal > 0 || needsBackupReminder;
+    openCreditBreakdown.totalAmount > 0 ||
+    receivablesTotal > 0 ||
+    homeReceivableTotal > 0 ||
+    staleErrandsCount > 0 ||
+    needsBackupReminder;
 
   const budgetPercentRaw =
     budgetProgress.budget > 0
@@ -675,24 +724,63 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const budgetBarWidth = Math.min(100, Math.max(0, budgetPercentRaw));
   const isOverBudget = budgetProgress.budget > 0 && budgetProgress.actualSpent > budgetProgress.budget;
 
+  const openTemplateEditModal = (tpl: ExpenseTemplate) => {
+    setEditingTemplate(tpl);
+    setTplName(tpl.name);
+    setTplAmount(String(tpl.amount));
+    setTplCategory(tpl.category);
+    setTplAccount(tpl.account);
+    setTplError('');
+    setTemplateModalOpen(true);
+  };
+
   return (
-    <div className="pt-2 pb-6 bg-gradient-to-b from-[#FCEBF3] via-[#FFF8FB] to-[#F6F6F8] dark:from-[#1D121B] dark:via-[#15111B] dark:to-[#121018] min-h-full space-y-3.5 sm:space-y-4">
-      {/* Compact Top Switch & Month Picker */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="pt-1 pb-6 min-h-full space-y-3.5 sm:space-y-4">
+      {/* 1. Compact Greeting Row directly under Header */}
+      <button
+        type="button"
+        onClick={() => {
+          setNameInput(data.settings.userName || '');
+          setNameModalOpen(true);
+        }}
+        className="w-full text-left flex items-center justify-between gap-2 px-1 py-0.5 rounded-2xl hover:bg-white/60 dark:hover:bg-white/5 transition-colors group"
+      >
+        <div className="min-w-0">
+          <p className="text-[15px] font-bold text-[#1F2430] dark:text-[#F5EFF4] leading-snug flex items-center gap-1.5">
+            <span className="select-none">{greetingInfo.emoji}</span>
+            <span className="truncate">{greetingInfo.line1}</span>
+            <Edit3 className="w-3.5 h-3.5 text-[#7A8190] opacity-60 group-hover:opacity-100 shrink-0" />
+          </p>
+          <p
+            className={`text-xs mt-0.5 truncate ${
+              greetingInfo.tone === 'warning'
+                ? 'text-[#E8590C] dark:text-[#FF8547] font-semibold'
+                : greetingInfo.tone === 'info'
+                  ? 'text-[#1FA971] dark:text-[#26C281] font-medium'
+                  : 'text-[#7A8190] dark:text-[#A496A4]'
+            }`}
+          >
+            {greetingInfo.line2}
+          </p>
+        </div>
+      </button>
+
+      {/* 2. Segmented Switch + Full-Width Month Selector */}
+      <div className="space-y-2.5">
         <div
           role="tablist"
           aria-label={isEn ? 'Home views' : 'হোম ভিউ'}
-          className="grid grid-cols-2 gap-1 p-1 rounded-[14px] bg-white/80 dark:bg-[#1C1923] border border-[#E2136E]/15 dark:border-[#2A2536]"
+          className="segmented-track w-full"
         >
           <button
             type="button"
             role="tab"
             aria-selected={homeSubTab === 'overview'}
             onClick={() => setHomeSubTab('overview')}
-            className={`min-h-[38px] px-3 rounded-[10px] text-xs font-bold transition-colors whitespace-nowrap ${
+            className={`segmented-btn ${
               homeSubTab === 'overview'
-                ? 'bg-[#E2136E] text-white'
-                : 'text-[#6B6675] dark:text-[#9CA3AF]'
+                ? 'segmented-btn-active-pink'
+                : 'text-[#7A8190] dark:text-[#A496A4]'
             }`}
           >
             {isEn ? 'Overview' : 'সারসংক্ষেপ'}
@@ -702,31 +790,37 @@ export const HomeView: React.FC<HomeViewProps> = ({
             role="tab"
             aria-selected={homeSubTab === 'credit'}
             onClick={() => setHomeSubTab('credit')}
-            className={`min-h-[38px] px-3 rounded-[10px] text-xs font-bold transition-colors whitespace-nowrap flex items-center justify-center gap-1 ${
+            className={`segmented-btn ${
               homeSubTab === 'credit'
-                ? 'bg-[#E2136E] text-white'
-                : 'text-[#6B6675] dark:text-[#9CA3AF]'
+                ? 'segmented-btn-active-pink'
+                : 'text-[#7A8190] dark:text-[#A496A4]'
             }`}
           >
             <span>{isEn ? 'Buy on Credit' : 'বাকিতে ক্রয়'}</span>
             {openCreditBreakdown.openCount > 0 && (
-              <span className="tabular-nums opacity-90">
-                ({formatDigits(openCreditBreakdown.openCount, lang)})
+              <span
+                className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums ${
+                  homeSubTab === 'credit'
+                    ? 'bg-white/25 text-white'
+                    : 'bg-[#E2136E]/12 text-[#E2136E] dark:text-[#FF4D94]'
+                }`}
+              >
+                {formatDigits(openCreditBreakdown.openCount, lang)}
               </span>
             )}
           </button>
         </div>
 
-        <div className="flex items-center gap-0.5 bg-white/90 dark:bg-[#1C1923] border border-[#E2136E]/15 dark:border-[#2A2536] rounded-[14px] p-0.5 shrink-0">
+        <div className="w-full h-[44px] flex items-center justify-between bg-white dark:bg-[#211421] border border-[rgba(226,19,110,0.10)] rounded-[16px] px-2 shadow-[0_4px_14px_rgba(226,19,110,0.04)]">
           <button
             type="button"
             onClick={() => onChangeMonth(getPrevMonthKey(selectedMonth))}
             aria-label={isEn ? 'Previous month' : 'আগের মাস'}
-            className="w-8 h-8 flex items-center justify-center rounded-[10px] text-[#7A8190] dark:text-[#9CA3AF] hover:text-[#E2136E] dark:hover:text-[#FF4D94] transition-colors"
+            className="w-9 h-9 flex items-center justify-center rounded-xl text-[#7A8190] dark:text-[#A496A4] hover:text-[#E2136E] dark:hover:text-[#FF4D94] transition-colors"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
-          <span className="px-1.5 text-xs font-bold text-[#1F2430] dark:text-[#F1EEF5] whitespace-nowrap">
+          <span className="text-sm font-bold text-[#1F2430] dark:text-[#F5EFF4] whitespace-nowrap">
             {formatBengaliMonthYear(selectedMonth, lang)}
           </span>
           <button
@@ -734,7 +828,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             onClick={() => onChangeMonth(getNextMonthKey(selectedMonth))}
             aria-label={isEn ? 'Next month' : 'পরের মাস'}
             disabled={selectedMonth >= nextMonth}
-            className="w-8 h-8 flex items-center justify-center rounded-[10px] text-[#7A8190] dark:text-[#9CA3AF] hover:text-[#E2136E] dark:hover:text-[#FF4D94] transition-colors disabled:opacity-35 disabled:pointer-events-none"
+            className="w-9 h-9 flex items-center justify-center rounded-xl text-[#7A8190] dark:text-[#A496A4] hover:text-[#E2136E] dark:hover:text-[#FF4D94] transition-colors disabled:opacity-35 disabled:pointer-events-none"
           >
             <ChevronRight className="w-4 h-4" />
           </button>
@@ -754,16 +848,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
         />
       ) : (
         <>
-          {/* 1. Prominent Balance Card with light pink gradient aura */}
+          {/* 3. Hero Gradient Balance Card (#4A0A33 -> #B5155F) with 3 Glass Tiles */}
           <section
             aria-label={isEn ? 'Total Balance & Accounts' : 'মোট ব্যালেন্স ও অ্যাকাউন্ট'}
-            className="rounded-[24px] bg-white dark:bg-[#1C1923] border border-[#E2136E]/15 dark:border-[#2A2536] p-4 sm:p-5 shadow-[0_8px_28px_rgba(226,19,110,0.08)] dark:shadow-[0_8px_24px_rgba(0,0,0,0.3)] space-y-4"
+            className="rounded-[24px] bg-gradient-to-br from-[#4A0A33] via-[#7A104B] to-[#B5155F] text-white p-4 sm:p-5 shadow-[0_12px_28px_rgba(116,13,67,0.28)] space-y-4"
           >
-            {/* Header + Balance + Illustration */}
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0 flex-1 space-y-1">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-xs sm:text-sm font-medium text-[#7A8190] dark:text-[#9CA3AF]">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-xs sm:text-sm font-medium text-[#FFE6F1]">
                     {isEn ? 'Total Balance' : 'মোট ব্যালেন্স'}
                   </span>
                   <button
@@ -778,21 +871,20 @@ export const HomeView: React.FC<HomeViewProps> = ({
                           ? 'Hide balance'
                           : 'ব্যালেন্স লুকান'
                     }
-                    className="min-h-[44px] min-w-[44px] -my-2.5 flex items-center justify-center rounded-xl text-[#7A8190] dark:text-[#9CA3AF] hover:text-[#E2136E] dark:hover:text-[#FF4D94] transition-colors"
+                    className="min-h-[36px] min-w-[36px] -my-1.5 flex items-center justify-center rounded-xl text-[#FFE6F1]/90 hover:text-white transition-colors"
                   >
-                    {isBalanceHidden ? (
-                      <EyeOff className="w-4 h-4" />
-                    ) : (
-                      <Eye className="w-4 h-4" />
-                    )}
+                    {isBalanceHidden ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
+                  {!isCurrentMonth && (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white/18 text-white whitespace-nowrap">
+                      {isEn ? "Today's Live Balance" : 'আজকের লাইভ ব্যালেন্স'}
+                    </span>
+                  )}
                 </div>
 
                 <p
-                  className={`text-[28px] sm:text-[34px] font-bold tracking-tight tabular-nums leading-tight ${
-                    totalAccountBalance < 0
-                      ? 'text-[#DC2626] dark:text-[#F87171]'
-                      : 'text-[#1F2430] dark:text-[#F1EEF5]'
+                  className={`text-[30px] sm:text-[34px] font-extrabold tracking-tight tabular-nums leading-tight ${
+                    totalAccountBalance < 0 ? 'text-[#FF8A8A]' : 'text-white'
                   }`}
                 >
                   {isBalanceHidden ? '৳ ••••••' : formatTaka(totalAccountBalance, { lang })}
@@ -802,25 +894,23 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <WalletCoinsIllustration />
             </div>
 
-            {/* Three equal account tiles: bKash, Bank, Cash */}
+            {/* Three equal high-contrast glass tiles: bKash, Bank, Cash */}
             <div className="grid grid-cols-3 gap-2 sm:gap-2.5">
               {/* bKash */}
               <button
                 type="button"
                 onClick={() => openHistoryModal('bkash')}
-                className="min-h-[70px] rounded-[14px] bg-[#FDF2F7] dark:bg-[#E2136E]/12 border border-[#E2136E]/30 p-2.5 sm:p-3 text-left flex flex-col justify-between transition-transform duration-150 active:scale-[0.98]"
+                className="min-h-[70px] rounded-[16px] bg-white/12 border border-white/20 p-2.5 sm:p-3 text-left flex flex-col justify-between transition-transform duration-150 active:scale-[0.98] hover:bg-white/18"
               >
                 <div className="flex items-center gap-1 min-w-0">
-                  <Smartphone className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#E2136E] dark:text-[#FF4D94] shrink-0" />
-                  <span className="text-[11px] sm:text-xs font-bold text-[#E2136E] dark:text-[#FF4D94] truncate">
+                  <Smartphone className="w-3.5 h-3.5 text-[#FFE6F1] shrink-0" />
+                  <span className="text-[11px] sm:text-xs font-bold text-[#FFE6F1] truncate">
                     {isEn ? 'bKash' : 'বিকাশ'}
                   </span>
                 </div>
                 <p
                   className={`mt-1.5 text-xs sm:text-sm font-bold tabular-nums truncate ${
-                    balances.bkash < 0
-                      ? 'text-[#DC2626] dark:text-[#F87171]'
-                      : 'text-[#1F2430] dark:text-[#F1EEF5]'
+                    balances.bkash < 0 ? 'text-[#FF8A8A]' : 'text-white'
                   }`}
                 >
                   {isBalanceHidden ? '••••' : formatTaka(balances.bkash, { lang })}
@@ -831,19 +921,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <button
                 type="button"
                 onClick={() => openHistoryModal('bank')}
-                className="min-h-[70px] rounded-[14px] bg-[#EFF6FF] dark:bg-[#2B7BE4]/12 border border-[#2B7BE4]/30 p-2.5 sm:p-3 text-left flex flex-col justify-between transition-transform duration-150 active:scale-[0.98]"
+                className="min-h-[70px] rounded-[16px] bg-white/12 border border-white/20 p-2.5 sm:p-3 text-left flex flex-col justify-between transition-transform duration-150 active:scale-[0.98] hover:bg-white/18"
               >
                 <div className="flex items-center gap-1 min-w-0">
-                  <Landmark className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#2B7BE4] dark:text-[#60A5FA] shrink-0" />
-                  <span className="text-[11px] sm:text-xs font-bold text-[#2B7BE4] dark:text-[#60A5FA] truncate">
+                  <Landmark className="w-3.5 h-3.5 text-[#DCE8FF] shrink-0" />
+                  <span className="text-[11px] sm:text-xs font-bold text-[#DCE8FF] truncate">
                     {isEn ? 'Bank' : 'ব্যাংক'}
                   </span>
                 </div>
                 <p
                   className={`mt-1.5 text-xs sm:text-sm font-bold tabular-nums truncate ${
-                    balances.bank < 0
-                      ? 'text-[#DC2626] dark:text-[#F87171]'
-                      : 'text-[#1F2430] dark:text-[#F1EEF5]'
+                    balances.bank < 0 ? 'text-[#FF8A8A]' : 'text-white'
                   }`}
                 >
                   {isBalanceHidden ? '••••' : formatTaka(balances.bank, { lang })}
@@ -854,19 +942,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <button
                 type="button"
                 onClick={() => openHistoryModal('cash')}
-                className="min-h-[70px] rounded-[14px] bg-[#EEFAF4] dark:bg-[#1FA971]/12 border border-[#1FA971]/30 p-2.5 sm:p-3 text-left flex flex-col justify-between transition-transform duration-150 active:scale-[0.98]"
+                className="min-h-[70px] rounded-[16px] bg-white/12 border border-white/20 p-2.5 sm:p-3 text-left flex flex-col justify-between transition-transform duration-150 active:scale-[0.98] hover:bg-white/18"
               >
                 <div className="flex items-center gap-1 min-w-0">
-                  <Wallet className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#1FA971] dark:text-[#34D399] shrink-0" />
-                  <span className="text-[11px] sm:text-xs font-bold text-[#1FA971] dark:text-[#34D399] truncate">
+                  <Wallet className="w-3.5 h-3.5 text-[#D9F7E7] shrink-0" />
+                  <span className="text-[11px] sm:text-xs font-bold text-[#D9F7E7] truncate">
                     {isEn ? 'Cash' : 'হাতে নগদ'}
                   </span>
                 </div>
                 <p
                   className={`mt-1.5 text-xs sm:text-sm font-bold tabular-nums truncate ${
-                    balances.cash < 0
-                      ? 'text-[#DC2626] dark:text-[#F87171]'
-                      : 'text-[#1F2430] dark:text-[#F1EEF5]'
+                    balances.cash < 0 ? 'text-[#FF8A8A]' : 'text-white'
                   }`}
                 >
                   {isBalanceHidden ? '••••' : formatTaka(balances.cash, { lang })}
@@ -875,10 +961,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </div>
           </section>
 
-          {/* 2. Row of THREE large action cards: খরচ যোগ, আয় যোগ, ট্রান্সফার */}
+          {/* 4. Three Compact Action Cards: Add Expense, Add Income, Transfer */}
           <section
             aria-label={isEn ? 'Quick Actions' : 'দ্রুত কাজ'}
-            className="grid grid-cols-3 gap-2 sm:gap-3"
+            className="grid grid-cols-3 gap-2.5"
           >
             {/* Add Expense */}
             <button
@@ -886,100 +972,73 @@ export const HomeView: React.FC<HomeViewProps> = ({
               onClick={() => {
                 if (!isInDialogCloseCooldown()) onOpenQuickAdd();
               }}
-              className="relative overflow-hidden min-h-[144px] sm:min-h-[156px] rounded-[18px] bg-gradient-to-b from-[#FFF5F9] to-[#FDE2EE] dark:from-[#291420] dark:to-[#1F1219] border border-[#E2136E]/25 p-2.5 sm:p-4 flex flex-col items-center justify-between text-center shadow-[0_4px_14px_rgba(226,19,110,0.06)] transition-transform duration-150 active:scale-[0.98]"
+              className="min-h-[112px] rounded-[18px] bg-[#FCEEF5] dark:bg-[#2B1523] border border-[#E2136E]/20 p-3 flex flex-col items-start justify-between text-left shadow-[0_4px_12px_rgba(226,19,110,0.06)] transition-transform duration-150 active:scale-[0.98]"
             >
-              <svg
-                viewBox="0 0 120 40"
-                preserveAspectRatio="none"
-                className="pointer-events-none absolute inset-x-0 bottom-0 w-full h-9 opacity-60 dark:opacity-20"
-                aria-hidden="true"
-              >
-                <path d="M0 24 Q 30 8, 60 22 T 120 18 L 120 40 L 0 40 Z" fill="#F9B8D4" />
-              </svg>
-
-              <div className="relative z-10 w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-[#E2136E]/12 dark:bg-[#E2136E]/25 flex items-center justify-center">
-                <Wallet className="w-5 h-5 text-[#E2136E] dark:text-[#FF4D94]" />
-                <span className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-[#E2136E] text-white flex items-center justify-center">
+              <div className="w-9 h-9 rounded-full bg-white dark:bg-[#211421] flex items-center justify-center relative shadow-2xs">
+                <Wallet className="w-4 h-4 text-[#E2136E] dark:text-[#FF4D94]" />
+                <span className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-[#E2136E] text-white flex items-center justify-center">
                   <Minus className="w-2.5 h-2.5" strokeWidth={3} />
                 </span>
               </div>
-
-              <span className="relative z-10 text-xs sm:text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5] leading-snug">
-                {isEn ? 'Add Expense' : 'খরচ যোগ'}
-              </span>
-
-              <span className="relative z-10 w-8 h-8 rounded-full bg-[#E2136E] text-white flex items-center justify-center shadow-xs">
-                <ArrowRight className="w-4 h-4" />
-              </span>
+              <div className="w-full flex items-end justify-between gap-1">
+                <span className="text-xs font-bold text-[#1F2430] dark:text-[#F5EFF4] leading-tight">
+                  {isEn ? 'Add\nExpense' : 'খরচ\nযোগ'}
+                </span>
+                <span className="w-6 h-6 rounded-full bg-white/90 dark:bg-white/10 text-[#E2136E] dark:text-[#FF4D94] flex items-center justify-center shrink-0">
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </span>
+              </div>
             </button>
 
             {/* Add Income */}
             <button
               type="button"
               onClick={openIncomeModal}
-              className="relative overflow-hidden min-h-[144px] sm:min-h-[156px] rounded-[18px] bg-gradient-to-b from-[#F2FCF7] to-[#DDF5E8] dark:from-[#12261E] dark:to-[#101E17] border border-[#1FA971]/25 p-2.5 sm:p-4 flex flex-col items-center justify-between text-center shadow-[0_4px_14px_rgba(31,169,113,0.06)] transition-transform duration-150 active:scale-[0.98]"
+              className="min-h-[112px] rounded-[18px] bg-[#EAF9F1] dark:bg-[#132920] border border-[#1FA971]/20 p-3 flex flex-col items-start justify-between text-left shadow-[0_4px_12px_rgba(31,169,113,0.06)] transition-transform duration-150 active:scale-[0.98]"
             >
-              <svg
-                viewBox="0 0 120 40"
-                preserveAspectRatio="none"
-                className="pointer-events-none absolute inset-x-0 bottom-0 w-full h-9 opacity-60 dark:opacity-20"
-                aria-hidden="true"
-              >
-                <path d="M0 20 Q 35 32, 65 18 T 120 24 L 120 40 L 0 40 Z" fill="#A7E8C9" />
-              </svg>
-
-              <div className="relative z-10 w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-[#1FA971]/12 dark:bg-[#1FA971]/25 flex items-center justify-center">
-                <Wallet className="w-5 h-5 text-[#1FA971] dark:text-[#34D399]" />
-                <span className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-[#1FA971] text-white flex items-center justify-center">
+              <div className="w-9 h-9 rounded-full bg-white dark:bg-[#211421] flex items-center justify-center relative shadow-2xs">
+                <Wallet className="w-4 h-4 text-[#1FA971] dark:text-[#26C281]" />
+                <span className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-[#1FA971] text-white flex items-center justify-center">
                   <Plus className="w-2.5 h-2.5" strokeWidth={3} />
                 </span>
               </div>
-
-              <span className="relative z-10 text-xs sm:text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5] leading-snug">
-                {isEn ? 'Add Income' : 'আয় যোগ'}
-              </span>
-
-              <span className="relative z-10 w-8 h-8 rounded-full bg-[#1FA971] text-white flex items-center justify-center shadow-xs">
-                <ArrowRight className="w-4 h-4" />
-              </span>
+              <div className="w-full flex items-end justify-between gap-1">
+                <span className="text-xs font-bold text-[#1F2430] dark:text-[#F5EFF4] leading-tight">
+                  {isEn ? 'Add\nIncome' : 'আয়\nযোগ'}
+                </span>
+                <span className="w-6 h-6 rounded-full bg-white/90 dark:bg-white/10 text-[#1FA971] dark:text-[#26C281] flex items-center justify-center shrink-0">
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </span>
+              </div>
             </button>
 
             {/* Transfer */}
             <button
               type="button"
               onClick={openTransferModal}
-              className="relative overflow-hidden min-h-[144px] sm:min-h-[156px] rounded-[18px] bg-gradient-to-b from-[#F2F8FF] to-[#DFEDFF] dark:from-[#132033] dark:to-[#111B2B] border border-[#2B7BE4]/25 p-2.5 sm:p-4 flex flex-col items-center justify-between text-center shadow-[0_4px_14px_rgba(43,123,228,0.06)] transition-transform duration-150 active:scale-[0.98]"
+              className="min-h-[112px] rounded-[18px] bg-[#EDF4FD] dark:bg-[#142236] border border-[#2B7BE4]/20 p-3 flex flex-col items-start justify-between text-left shadow-[0_4px_12px_rgba(43,123,228,0.06)] transition-transform duration-150 active:scale-[0.98]"
             >
-              <svg
-                viewBox="0 0 120 40"
-                preserveAspectRatio="none"
-                className="pointer-events-none absolute inset-x-0 bottom-0 w-full h-9 opacity-60 dark:opacity-20"
-                aria-hidden="true"
-              >
-                <path d="M0 26 Q 40 10, 75 24 T 120 16 L 120 40 L 0 40 Z" fill="#B5D6FA" />
-              </svg>
-
-              <div className="relative z-10 w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-[#2B7BE4]/12 dark:bg-[#2B7BE4]/25 flex items-center justify-center">
-                <ArrowLeftRight className="w-5 h-5 text-[#2B7BE4] dark:text-[#60A5FA]" />
+              <div className="w-9 h-9 rounded-full bg-white dark:bg-[#211421] flex items-center justify-center shadow-2xs">
+                <ArrowLeftRight className="w-4 h-4 text-[#2B7BE4] dark:text-[#4D96F2]" />
               </div>
-
-              <span className="relative z-10 text-xs sm:text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5] leading-snug">
-                {isEn ? 'Transfer' : 'ট্রান্সফার'}
-              </span>
-
-              <span className="relative z-10 w-8 h-8 rounded-full bg-[#2B7BE4] text-white flex items-center justify-center shadow-xs">
-                <ArrowRight className="w-4 h-4" />
-              </span>
+              <div className="w-full flex items-end justify-between gap-1">
+                <span className="text-xs font-bold text-[#1F2430] dark:text-[#F5EFF4] leading-tight">
+                  {isEn ? 'Transfer' : 'ট্রান্সফার'}
+                </span>
+                <span className="w-6 h-6 rounded-full bg-white/90 dark:bg-white/10 text-[#2B7BE4] dark:text-[#4D96F2] flex items-center justify-center shrink-0">
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </span>
+              </div>
             </button>
           </section>
 
           {/* Optional first-launch prompt only when brand empty */}
           {isBrandEmpty && (
-            <section className="rounded-[18px] bg-white dark:bg-[#1C1923] border border-[#E2136E]/20 dark:border-[#2A2536] p-4 space-y-3 shadow-xs">
-              <p className="text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5]">
+            <section className="rounded-[24px] bg-white dark:bg-[#211421] border border-[rgba(226,19,110,0.12)] p-4 space-y-3 shadow-[0_6px_20px_rgba(226,19,110,0.06)]">
+              <p className="text-sm font-bold text-[#1F2430] dark:text-[#F5EFF4]">
                 {isEn ? 'Welcome to Hisab' : 'হিসাব-এ স্বাগতম'}
               </p>
-              <p className="text-xs font-medium text-[#7A8190] dark:text-[#9CA3AF]">
+              <p className="text-xs font-medium text-[#7A8190] dark:text-[#A496A4]">
                 {isEn
                   ? 'Set your current account balances or explore with sample data.'
                   : 'শুরু করতে অ্যাকাউন্টের বর্তমান ব্যালেন্স লিখুন বা নমুনা ডাটা দেখুন।'}
@@ -988,21 +1047,21 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <button
                   type="button"
                   onClick={openOpeningModal}
-                  className="min-h-[44px] px-4 rounded-[14px] bg-[#E2136E] text-xs font-bold text-white"
+                  className="min-h-[44px] px-4 rounded-2xl bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-xs font-bold text-white"
                 >
                   {isEn ? 'Set Balances' : 'ব্যালেন্স সেট করুন'}
                 </button>
                 <button
                   type="button"
                   onClick={onChooseSampleData}
-                  className="min-h-[44px] px-4 rounded-[14px] border border-[#ECECF1] dark:border-[#2A2536] text-xs font-medium text-[#1F2430] dark:text-[#F1EEF5]"
+                  className="min-h-[44px] px-4 rounded-2xl border border-[rgba(226,19,110,0.14)] text-xs font-medium text-[#1F2430] dark:text-[#F5EFF4]"
                 >
                   {isEn ? 'Sample Data' : 'নমুনা ডাটা'}
                 </button>
                 <button
                   type="button"
                   onClick={onDismissOnboarding}
-                  className="min-h-[44px] px-3 rounded-[14px] text-xs font-medium text-[#7A8190] dark:text-[#9CA3AF]"
+                  className="min-h-[44px] px-3 rounded-2xl text-xs font-medium text-[#7A8190] dark:text-[#A496A4]"
                 >
                   {isEn ? 'Dismiss' : 'বাদ দিন'}
                 </button>
@@ -1010,64 +1069,108 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </section>
           )}
 
-          {/* Quick Expense Templates Row (Always rendered) */}
+          {/* 5. QUICK EXPENSE Templates Row */}
           <section aria-label={isEn ? 'Quick Expense Templates' : 'দ্রুত খরচ'} className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <h3 className="text-xs font-bold text-[#7A8190] dark:text-[#9CA3AF] uppercase tracking-wider">
-                {isEn ? 'Quick Expense' : 'দ্রুত খরচ'}
-              </h3>
-              <span className="text-[11px] text-[#7A8190] dark:text-[#9CA3AF]">
-                {isEn ? 'Tap to add, long press to edit' : 'এক ট্যাপে খরচ যোগ করুন'}
+            <div className="flex items-center justify-between gap-2 px-0.5">
+              <div className="flex items-center gap-1.5">
+                <Zap className="w-3.5 h-3.5 text-[#F5A524] fill-[#F5A524] shrink-0" />
+                <h3 className="text-xs font-extrabold text-[#1F2430] dark:text-[#F5EFF4] uppercase tracking-wide">
+                  {isEn ? 'QUICK EXPENSE' : 'দ্রুত খরচ'}
+                </h3>
+              </div>
+              <span className="text-[11px] text-[#7A8190] dark:text-[#A496A4] truncate">
+                {isEn ? 'Tap to add • Long press to edit' : 'ট্যাপে যোগ • চেপে ধরে এডিট'}
               </span>
             </div>
 
-            <div className="overflow-x-auto no-scrollbar flex items-center gap-2 py-1 -mx-4 px-4">
-              {userTemplates.length === 0 && starterTemplates.map((st, idx) => (
-                <button
-                  key={`starter-${idx}`}
-                  type="button"
-                  onClick={() => {
-                    onSaveTemplate({
-                      name: st.name,
-                      amount: st.amount,
-                      category: st.category,
-                      account: st.account,
-                    });
-                    onUseTemplate({
-                      id: 'temp-' + idx,
-                      name: st.name,
-                      amount: st.amount,
-                      category: st.category,
-                      account: st.account,
-                      createdAt: Date.now(),
-                    });
-                  }}
-                  className="min-h-[40px] px-3.5 rounded-[14px] bg-white/70 dark:bg-[#1C1923]/70 border border-dashed border-[#E2136E]/30 text-xs font-semibold text-[#1F2430] dark:text-[#F1EEF5] shrink-0 flex items-center gap-1.5 transition-colors hover:border-[#E2136E]"
-                >
-                  <span>{st.name}</span>
-                  <span className="text-[#E2136E] dark:text-[#FF4D94] tabular-nums">৳{formatDigits(st.amount, lang)}</span>
-                </button>
-              ))}
+            <div className="overflow-x-auto no-scrollbar fade-mask-right-24 flex items-center gap-2 py-1 pr-6">
+              {userTemplates.length === 0 &&
+                starterTemplates.map((st, idx) => (
+                  <button
+                    key={`starter-${idx}`}
+                    type="button"
+                    onClick={() => {
+                      onSaveTemplate({
+                        name: st.name,
+                        amount: st.amount,
+                        category: st.category,
+                        account: st.account,
+                      });
+                      onUseTemplate({
+                        id: 'temp-' + idx,
+                        name: st.name,
+                        amount: st.amount,
+                        category: st.category,
+                        account: st.account,
+                        createdAt: Date.now(),
+                      });
+                    }}
+                    className="min-h-[42px] px-3 rounded-[16px] bg-white dark:bg-[#211421] border border-dashed border-[#E2136E]/35 text-xs font-semibold text-[#1F2430] dark:text-[#F5EFF4] shrink-0 flex items-center gap-1.5 shadow-[0_2px_8px_rgba(226,19,110,0.04)] hover:border-[#E2136E] transition-colors"
+                  >
+                    <CategoryIcon
+                      categoryId={st.category}
+                      customCategories={data.customCategories}
+                      className="w-3.5 h-3.5"
+                    />
+                    <span>{st.name}</span>
+                    <span className="text-[#E2136E] dark:text-[#FF4D94] font-bold tabular-nums">
+                      {isBalanceHidden ? '••' : `৳${formatDigits(st.amount, lang)}`}
+                    </span>
+                  </button>
+                ))}
 
               {userTemplates.map((tpl) => (
                 <button
                   key={tpl.id}
                   type="button"
-                  onClick={() => onUseTemplate(tpl)}
+                  onPointerDown={() => {
+                    tplLongPressedRef.current = false;
+                    tplLongPressRef.current = window.setTimeout(() => {
+                      tplLongPressedRef.current = true;
+                      openTemplateEditModal(tpl);
+                    }, 500);
+                  }}
+                  onPointerUp={() => {
+                    if (tplLongPressRef.current) {
+                      clearTimeout(tplLongPressRef.current);
+                      tplLongPressRef.current = null;
+                    }
+                  }}
+                  onPointerCancel={() => {
+                    if (tplLongPressRef.current) {
+                      clearTimeout(tplLongPressRef.current);
+                      tplLongPressRef.current = null;
+                    }
+                  }}
+                  onPointerMove={() => {
+                    if (tplLongPressRef.current) {
+                      clearTimeout(tplLongPressRef.current);
+                      tplLongPressRef.current = null;
+                    }
+                  }}
+                  onClick={() => {
+                    if (tplLongPressedRef.current) {
+                      tplLongPressedRef.current = false;
+                      return;
+                    }
+                    onUseTemplate(tpl);
+                  }}
                   onContextMenu={(e) => {
                     e.preventDefault();
-                    setEditingTemplate(tpl);
-                    setTplName(tpl.name);
-                    setTplAmount(String(tpl.amount));
-                    setTplCategory(tpl.category);
-                    setTplAccount(tpl.account);
-                    setTemplateModalOpen(true);
+                    openTemplateEditModal(tpl);
                   }}
-                  title={isEn ? 'Tap to add, right-click/long-press to edit' : 'ট্যাপ করুন, এডিট করতে লং প্রেস করুন'}
-                  className="min-h-[40px] px-3.5 rounded-[14px] bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-xs font-bold text-[#1F2430] dark:text-[#F1EEF5] shrink-0 flex items-center gap-1.5 shadow-xs hover:border-[#E2136E] transition-colors"
+                  title={isEn ? 'Tap to add • Long press to edit' : 'ট্যাপে যোগ • চেপে ধরে এডিট'}
+                  className="min-h-[42px] px-3 rounded-[16px] bg-white dark:bg-[#211421] border border-[rgba(226,19,110,0.12)] text-xs font-bold text-[#1F2430] dark:text-[#F5EFF4] shrink-0 flex items-center gap-1.5 shadow-[0_3px_10px_rgba(226,19,110,0.05)] hover:border-[#E2136E] transition-colors select-none"
                 >
+                  <CategoryIcon
+                    categoryId={tpl.category}
+                    customCategories={data.customCategories}
+                    className="w-3.5 h-3.5"
+                  />
                   <span>{tpl.name}</span>
-                  <span className="text-[#E2136E] dark:text-[#FF4D94] tabular-nums">৳{formatDigits(tpl.amount, lang)}</span>
+                  <span className="text-[#E2136E] dark:text-[#FF4D94] tabular-nums">
+                    {isBalanceHidden ? '••' : `৳${formatDigits(tpl.amount, lang)}`}
+                  </span>
                 </button>
               ))}
 
@@ -1082,53 +1185,48 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   setTplError('');
                   setTemplateModalOpen(true);
                 }}
-                className="min-h-[40px] px-3.5 rounded-[14px] border border-dashed border-[#E2136E] bg-[#FDE7F1]/40 dark:bg-[#E2136E]/10 text-xs font-bold text-[#E2136E] dark:text-[#FF4D94] shrink-0 flex items-center gap-1 transition-colors hover:bg-[#FDE7F1]"
+                className="min-h-[42px] px-3 rounded-[16px] border border-dashed border-[#E2136E] bg-[#FDE7F1]/45 dark:bg-[#E2136E]/12 text-xs font-bold text-[#E2136E] dark:text-[#FF4D94] shrink-0 flex items-center gap-1 transition-colors hover:bg-[#FDE7F1]"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>{isEn ? '+ New' : '+ নতুন'}</span>
+                <span>{isEn ? 'Add New' : 'নতুন যোগ'}</span>
               </button>
             </div>
           </section>
 
-          {/* 3. Single compact "এই মাসের খরচ" card (with budget bar ONLY if budget set; tap to open Reports) */}
+          {/* 6. "This Month Spent" Card with Opening -> Closing and Gradient Progress Bar */}
           <button
             type="button"
             onClick={() => onNavigateTab('reports')}
-            className="w-full text-left rounded-[18px] bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] p-4 shadow-[0_2px_10px_rgba(31,36,48,0.04)] dark:shadow-[0_2px_10px_rgba(0,0,0,0.2)] space-y-2.5 transition-transform duration-150 active:scale-[0.99]"
+            className="w-full text-left rounded-[24px] bg-white dark:bg-[#211421] border border-[rgba(226,19,110,0.10)] p-4 sm:p-5 shadow-[0_6px_20px_rgba(226,19,110,0.06)] space-y-2.5 transition-transform duration-150 active:scale-[0.99]"
           >
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
-                <p className="text-xs font-medium text-[#7A8190] dark:text-[#9CA3AF]">
+                <p className="text-xs font-medium text-[#7A8190] dark:text-[#A496A4]">
                   {isEn ? 'This Month Spent' : 'এই মাসের খরচ'} ·{' '}
                   {formatBengaliMonthYear(selectedMonth, lang)}
                 </p>
-                <p className="mt-0.5 text-xl font-bold text-[#1F2430] dark:text-[#F1EEF5] tabular-nums">
+                <p className="mt-0.5 text-2xl font-extrabold text-[#1F2430] dark:text-[#F5EFF4] tabular-nums">
                   {isBalanceHidden ? '৳ ••••••' : formatTaka(totalMonthSpent, { lang })}
                 </p>
-                <p className="text-[11px] text-[#7A8190] dark:text-slate-400 mt-0.5 tabular-nums">
+                <p className="text-[11px] text-[#7A8190] dark:text-[#A496A4] mt-0.5 tabular-nums">
                   {isEn ? 'Start: ' : 'শুরুতে '}
-                  {isBalanceHidden ? '৳ •••' : formatTaka(monthBal.totalOpening, { lang })} → {isEn ? 'End: ' : 'শেষে '}
+                  {isBalanceHidden ? '৳ •••' : formatTaka(monthBal.totalOpening, { lang })} →{' '}
+                  {isEn ? 'End: ' : 'শেষে '}
                   {isBalanceHidden ? '৳ •••' : formatTaka(monthBal.totalClosing, { lang })}
                 </p>
               </div>
               <div className="flex flex-col items-end gap-1.5 shrink-0">
-                <span className="inline-flex items-center gap-1 text-xs font-bold text-[#E2136E] dark:text-[#FF4D94]">
+                <span className="inline-flex items-center gap-0.5 text-xs font-bold text-[#E2136E] dark:text-[#FF4D94]">
                   <span>{isEn ? 'Reports' : 'রিপোর্ট'}</span>
                   <ChevronRight className="w-4 h-4" />
                 </span>
-                {!isCurrentMonth && (
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#E2136E]/10 text-[#E2136E] dark:text-[#FF4D94] tabular-nums whitespace-nowrap">
-                    {isEn ? 'Live today: ' : 'আজকের লাইভ: '}
-                    {isBalanceHidden ? '৳ •••' : formatTaka(totalAccountBalance, { lang })}
-                  </span>
-                )}
               </div>
             </div>
 
             {budgetProgress.budget > 0 && (
               <div className="space-y-1.5 pt-0.5">
                 <div className="flex items-center justify-between text-xs tabular-nums">
-                  <span className="font-medium text-[#7A8190] dark:text-[#9CA3AF]">
+                  <span className="font-medium text-[#7A8190] dark:text-[#A496A4]">
                     {isEn ? 'Budget: ' : 'বাজেট: '}
                     {isBalanceHidden ? '••••' : formatTaka(budgetProgress.budget, { lang })}
                   </span>
@@ -1136,16 +1234,18 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     className={`font-bold ${
                       isOverBudget
                         ? 'text-[#DC2626] dark:text-[#F87171]'
-                        : 'text-[#1FA971] dark:text-[#34D399]'
+                        : 'text-[#1FA971] dark:text-[#26C281]'
                     }`}
                   >
                     {formatPercent(budgetPercentRaw, lang)}
                   </span>
                 </div>
-                <div className="h-2 rounded-full bg-[#ECECF1] dark:bg-[#2A2536] overflow-hidden">
+                <div className="h-2.5 rounded-full bg-[#F3EBF0] dark:bg-[#2E1F2D] overflow-hidden">
                   <div
                     className={`h-full rounded-full transition-all duration-200 ${
-                      isOverBudget ? 'bg-[#DC2626]' : 'bg-[#E2136E]'
+                      isOverBudget
+                        ? 'bg-[#DC2626]'
+                        : 'bg-gradient-to-r from-[#E2136E] to-[#FF6B2B]'
                     }`}
                     style={{ width: `${budgetBarWidth}%` }}
                   />
@@ -1153,7 +1253,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </div>
             )}
 
-            {budgetProgress.budget === 0 && (
+            {budgetProgress.budget === 0 &&
               (() => {
                 const prevM = getPrevMonthKey(selectedMonth);
                 const prevRec = data.months[prevM];
@@ -1167,31 +1267,31 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       }}
                       className="pt-1 flex items-center justify-between gap-2 text-xs"
                     >
-                      <span className="text-[#7A8190] dark:text-[#9CA3AF]">
-                        {isEn ? `Last month: ${formatTaka(prevBudget, { lang })}` : `গত মাসের বাজেট: ${formatTaka(prevBudget, { lang })}`}
+                      <span className="text-[#7A8190] dark:text-[#A496A4]">
+                        {isEn
+                          ? `Last month: ${formatTaka(prevBudget, { lang })}`
+                          : `গত মাসের বাজেট: ${formatTaka(prevBudget, { lang })}`}
                       </span>
-                      <span className="px-2.5 py-1 rounded-lg bg-[#E2136E]/10 hover:bg-[#E2136E]/20 text-[#E2136E] dark:text-[#FF4D94] text-[11px] font-bold transition-colors">
-                        {isEn ? 'Copy Last Month\'s Budget' : 'গত মাসের বাজেট কপি করুন'}
+                      <span className="px-2.5 py-1 rounded-xl bg-[#E2136E]/10 hover:bg-[#E2136E]/20 text-[#E2136E] dark:text-[#FF4D94] text-[11px] font-bold transition-colors">
+                        {isEn ? "Copy Last Month's Budget" : 'গত মাসের বাজেট কপি করুন'}
                       </span>
                     </div>
                   );
                 }
                 return null;
-              })()
-            )}
+              })()}
           </button>
 
-
-          {/* 4. Short "সাম্প্রতিক লেনদেন" list (last 5) with "সব দেখুন" link */}
-          <section className="rounded-[18px] bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] p-4 shadow-[0_2px_10px_rgba(31,36,48,0.04)] dark:shadow-[0_2px_10px_rgba(0,0,0,0.2)] space-y-2">
+          {/* 7. Recent Transactions with 44px emoji tiles and relative timestamps */}
+          <section className="rounded-[24px] bg-white dark:bg-[#211421] border border-[rgba(226,19,110,0.10)] p-4 sm:p-5 shadow-[0_6px_20px_rgba(226,19,110,0.06)] space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5]">
+              <h2 className="text-sm font-bold text-[#1F2430] dark:text-[#F5EFF4]">
                 {isEn ? 'Recent Transactions' : 'সাম্প্রতিক লেনদেন'}
               </h2>
               <button
                 type="button"
                 onClick={() => onNavigateTab('expenses')}
-                className="min-h-[44px] px-2 -mr-2 -my-1.5 flex items-center gap-0.5 text-xs font-bold text-[#E2136E] dark:text-[#FF4D94]"
+                className="min-h-[36px] px-2 -mr-2 flex items-center gap-0.5 text-xs font-bold text-[#E2136E] dark:text-[#FF4D94]"
               >
                 <span>{isEn ? 'See All' : 'সব দেখুন'}</span>
                 <ChevronRight className="w-3.5 h-3.5" />
@@ -1199,61 +1299,67 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </div>
 
             {recentTransactions.length === 0 ? (
-              <p className="py-4 text-center text-xs font-medium text-[#7A8190] dark:text-[#9CA3AF]">
+              <p className="py-5 text-center text-xs font-medium text-[#7A8190] dark:text-[#A496A4]">
                 {isEn ? 'No transactions recorded yet.' : 'এখনো কোনো লেনদেন লেখা হয়নি।'}
               </p>
             ) : (
-              <div className="divide-y divide-[#ECECF1] dark:divide-[#2A2536]">
+              <div className="divide-y divide-[rgba(226,19,110,0.08)]">
                 {recentTransactions.map((item) => {
                   const isExpense = item.type === 'expense';
                   const isIncome = item.type === 'income';
                   const content = (
-                    <div className="py-2.5 flex items-center justify-between gap-2.5">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <div
-                          className={`w-9 h-9 rounded-[12px] flex items-center justify-center shrink-0 ${
-                            isExpense
-                              ? 'bg-[#FDF2F7] dark:bg-[#E2136E]/15 text-[#E2136E] dark:text-[#FF4D94]'
-                              : isIncome
-                                ? 'bg-[#EEFAF4] dark:bg-[#1FA971]/15 text-[#1FA971] dark:text-[#34D399]'
-                                : 'bg-[#EFF6FF] dark:bg-[#2B7BE4]/15 text-[#2B7BE4] dark:text-[#60A5FA]'
-                          }`}
-                        >
-                          {isExpense && item.category ? (
-                            <CategoryIcon
-                              categoryId={item.category}
-                              customCategories={data.customCategories}
-                              className="w-4 h-4"
-                            />
-                          ) : isIncome ? (
-                            <ArrowDownLeft className="w-4 h-4" />
-                          ) : (
-                            <ArrowLeftRight className="w-4 h-4" />
-                          )}
-                        </div>
+                    <div className="py-2.5 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        {isExpense && item.category ? (
+                          <CategoryIcon
+                            categoryId={item.category}
+                            customCategories={data.customCategories}
+                            tile
+                            tileSize="md"
+                          />
+                        ) : (
+                          <div
+                            className={`w-11 h-11 rounded-[14px] flex items-center justify-center shrink-0 text-lg ${
+                              isIncome
+                                ? 'bg-[#E8F7F0] dark:bg-[#1FA971]/20 text-[#1FA971]'
+                                : 'bg-[#EAF2FD] dark:bg-[#2B7BE4]/20 text-[#2B7BE4]'
+                            }`}
+                          >
+                            {isIncome ? (
+                              <span>{getIncomeSourceEmoji(item.incomeSource)}</span>
+                            ) : (
+                              <ArrowLeftRight className="w-5 h-5" />
+                            )}
+                          </div>
+                        )}
                         <div className="min-w-0">
-                          <p className="text-sm font-medium text-[#1F2430] dark:text-[#F1EEF5] truncate">
+                          <p className="text-sm font-bold text-[#1F2430] dark:text-[#F5EFF4] truncate">
                             {item.title}
                           </p>
-                          <p className="text-[11px] font-medium text-[#7A8190] dark:text-[#9CA3AF] truncate">
+                          <p className="text-xs text-[#7A8190] dark:text-[#A496A4] truncate">
                             {item.subtitle}
                           </p>
                         </div>
                       </div>
 
-                      <span
-                        className={`text-sm font-bold tabular-nums shrink-0 ${
-                          isIncome
-                            ? 'text-[#1FA971] dark:text-[#34D399]'
-                            : isExpense
-                              ? 'text-[#1F2430] dark:text-[#F1EEF5]'
-                              : 'text-[#2B7BE4] dark:text-[#60A5FA]'
-                        }`}
-                      >
-                        {isBalanceHidden
-                          ? '••••'
-                          : `${isIncome ? '+' : isExpense ? '-' : ''}${formatTaka(item.amount, { lang })}`}
-                      </span>
+                      <div className="text-right shrink-0">
+                        <p
+                          className={`text-sm font-bold tabular-nums ${
+                            isIncome
+                              ? 'text-[#1FA971] dark:text-[#26C281]'
+                              : isExpense
+                                ? 'text-[#1F2430] dark:text-[#F5EFF4]'
+                                : 'text-[#2B7BE4] dark:text-[#4D96F2]'
+                          }`}
+                        >
+                          {isBalanceHidden
+                            ? '••••'
+                            : `${isIncome ? '+' : isExpense ? '-' : ''}${formatTaka(item.amount, { lang })}`}
+                        </p>
+                        <p className="text-[11px] text-[#7A8190] dark:text-[#A496A4]">
+                          {item.relTime}
+                        </p>
+                      </div>
                     </div>
                   );
 
@@ -1278,14 +1384,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
             )}
           </section>
 
-          {/* 5. Conditional small alert chips ONLY when needed */}
+          {/* 8. Conditional small alert chips ONLY when needed */}
           {hasAlerts && (
             <div className="flex flex-wrap gap-2">
               {openCreditBreakdown.totalAmount > 0 && (
                 <button
                   type="button"
                   onClick={() => setHomeSubTab('credit')}
-                  className="min-h-[44px] px-3.5 rounded-[14px] bg-[#FDF2F7] dark:bg-[#E2136E]/15 border border-[#E2136E]/25 text-xs font-bold text-[#E2136E] dark:text-[#FF4D94] flex items-center gap-1.5 tabular-nums"
+                  className="min-h-[42px] px-3.5 rounded-[16px] bg-[#FCEEF5] dark:bg-[#E2136E]/16 border border-[#E2136E]/25 text-xs font-bold text-[#E2136E] dark:text-[#FF4D94] flex items-center gap-1.5 tabular-nums"
                 >
                   <Store className="w-4 h-4 shrink-0" />
                   <span>
@@ -1299,7 +1405,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <button
                   type="button"
                   onClick={() => onNavigateTab('debts')}
-                  className="min-h-[44px] px-3.5 rounded-[14px] bg-[#EEFAF4] dark:bg-[#1FA971]/15 border border-[#1FA971]/25 text-xs font-bold text-[#1FA971] dark:text-[#34D399] flex items-center gap-1.5 tabular-nums"
+                  className="min-h-[42px] px-3.5 rounded-[16px] bg-[#E8F7F0] dark:bg-[#1FA971]/16 border border-[#1FA971]/25 text-xs font-bold text-[#1FA971] dark:text-[#26C281] flex items-center gap-1.5 tabular-nums"
                 >
                   <ArrowUpRight className="w-4 h-4 shrink-0" />
                   <span>
@@ -1309,11 +1415,40 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 </button>
               )}
 
+              {homeReceivableTotal > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('debts')}
+                  className="min-h-[42px] px-3.5 rounded-[16px] bg-[#FEF6E9] dark:bg-[#F5A524]/16 border border-[#F5A524]/30 text-xs font-bold text-[#D97706] dark:text-[#FFB340] flex items-center gap-1.5 tabular-nums"
+                >
+                  <HomeIcon className="w-4 h-4 shrink-0" />
+                  <span>
+                    {isEn ? 'Home Owes Me' : 'বাড়ির কাছে পাওনা'}{' '}
+                    {isBalanceHidden ? '••••' : formatTaka(homeReceivableTotal, { lang })}
+                  </span>
+                </button>
+              )}
+
+              {staleErrandsCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('bazar')}
+                  className="min-h-[42px] px-3.5 rounded-[16px] bg-[#FDF1EA] dark:bg-[#E8590C]/16 border border-[#E8590C]/25 text-xs font-bold text-[#E8590C] dark:text-[#FF8547] flex items-center gap-1.5 tabular-nums"
+                >
+                  <Clock className="w-4 h-4 shrink-0" />
+                  <span>
+                    {isEn
+                      ? `${staleErrandsCount} Errand${staleErrandsCount > 1 ? 's' : ''} (3d+)`
+                      : `${formatDigits(staleErrandsCount, lang)}টি কাজ ৩+ দিন`}
+                  </span>
+                </button>
+              )}
+
               {needsBackupReminder && (
                 <button
                   type="button"
                   onClick={() => onNavigateTab('settings')}
-                  className="min-h-[44px] px-3.5 rounded-[14px] bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-xs font-bold text-[#1F2430] dark:text-[#F1EEF5] flex items-center gap-1.5"
+                  className="min-h-[42px] px-3.5 rounded-[16px] bg-white dark:bg-[#211421] border border-[rgba(226,19,110,0.14)] text-xs font-bold text-[#1F2430] dark:text-[#F5EFF4] flex items-center gap-1.5"
                 >
                   <Download className="w-4 h-4 text-[#2B7BE4] shrink-0" />
                   <span>{isEn ? 'Backup Reminder' : 'ব্যাকআপ নিন'}</span>
@@ -1322,6 +1457,65 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </div>
           )}
         </>
+      )}
+
+      {/* User Name Quick Edit Modal */}
+      {nameModalOpen && (
+        <div
+          className="fixed modal-above-nav z-[90] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-label={isEn ? 'Your Name' : 'আপনার নাম'}
+          onClick={() => setNameModalOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-sm rounded-t-[28px] sm:rounded-[24px] bg-white dark:bg-[#211421] p-5 shadow-2xl space-y-4 animate-wallet-in"
+          >
+            <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto sm:hidden" />
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-extrabold text-[#1F2430] dark:text-[#F5EFF4]">
+                {isEn ? 'Your Name (Optional)' : 'আপনার নাম (ঐচ্ছিক)'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setNameModalOpen(false)}
+                className="w-9 h-9 rounded-full flex items-center justify-center text-[#7A8190] hover:bg-pink-50 dark:hover:bg-white/10"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                onUpdateUserName?.(nameInput.trim());
+                setNameModalOpen(false);
+              }}
+              className="space-y-3"
+            >
+              <input
+                type="text"
+                autoFocus
+                value={nameInput}
+                onChange={(e) => setNameInput(e.target.value)}
+                placeholder={isEn ? 'e.g. Emon' : 'যেমন: ইমন'}
+                className="w-full min-h-[46px] px-3.5 rounded-2xl bg-[#FFF4F9]/60 dark:bg-[#150B14] border border-[rgba(226,19,110,0.14)] text-sm font-semibold text-[#1F2430] dark:text-[#F5EFF4]"
+              />
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setNameModalOpen(false)}
+                  className="flex-1 wallet-btn-secondary text-sm"
+                >
+                  {isEn ? 'Cancel' : 'বাতিল'}
+                </button>
+                <button type="submit" className="flex-1 wallet-btn-primary text-sm">
+                  {isEn ? 'Save' : 'সংরক্ষণ'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
 
       {/* Account History Modal (tapping bKash, Bank, or Cash tile) */}

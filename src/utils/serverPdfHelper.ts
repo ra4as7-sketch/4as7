@@ -50,5 +50,17 @@ export function validateCompactReportPayload(obj: unknown): obj is CompactReport
       rec.cats !== null
     );
   }
+  if (rec.k === 'family') {
+    return (
+      Array.isArray(rec.trips) &&
+      rec.trips.length <= 5000 &&
+      Array.isArray(rec.errands) &&
+      rec.errands.length <= 5000 &&
+      typeof rec.l1 === 'object' &&
+      rec.l1 !== null &&
+      typeof rec.eCats === 'object' &&
+      rec.eCats !== null
+    );
+  }
   return false;
 }

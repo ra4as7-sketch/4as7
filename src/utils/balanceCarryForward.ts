@@ -1,5 +1,6 @@
 import { HisabData, AccountId, CashAccountId, ExpenseEntry } from '../types';
 import { getDaysInMonth, getPrevMonthKey, roundMoney } from './bengali';
+import { findErrandCategoryDuplicateIssues } from './errandCategories';
 
 export interface MonthDetailedAccountBalance {
   opening: number;
@@ -43,7 +44,7 @@ export function computeBalanceUpToDate(data: HisabData, dateISO: string): Record
   for (const exp of data.expenses || []) {
     expenseMap.set(exp.id, exp);
     if (exp.date <= dateISO) {
-      if (exp.isBazarWriteoff) continue;
+      if (exp.isBazarWriteoff || exp.isErrandWriteoff) continue;
       const acc = exp.account || 'cash';
       if (acc !== 'loan') {
         balances[acc] -= exp.amount;
@@ -150,7 +151,7 @@ export function computeMonthBalances(data: HisabData, targetMonthKey: string): M
 
   for (const exp of data.expenses || []) {
     if (exp.date >= targetStart && exp.date <= targetEnd) {
-      if (exp.isBazarWriteoff) continue;
+      if (exp.isBazarWriteoff || exp.isErrandWriteoff) continue;
       const acc = exp.account || 'cash';
       if (acc !== 'loan') {
         byAccount[acc].expense += exp.amount;
@@ -288,13 +289,28 @@ export function runDataConsistencyCheck(data: HisabData): ConsistencyCheckResult
 
   const sortedMonths = Array.from(allMonthsSet).sort();
   if (sortedMonths.length === 0) {
+    const emptyErrandDups = findErrandCategoryDuplicateIssues(
+      data.errandCategories,
+      data.customCategories
+    );
+    const emptyErrandUnique = emptyErrandDups.duplicateNamesBn.length === 0;
     return {
-      allConsistent: true,
+      allConsistent: emptyErrandUnique,
       monthsChecked: 0,
       liveBalanceMatch: true,
       carryForwardMatch: true,
-      messages: ['কোনো ডাটা বা লেনদেন পাওয়া যায়নি — সিস্টেম প্রস্তুত।'],
-      messagesEn: ['No transaction records found — system is ready.'],
+      messages: [
+        'কোনো ডাটা বা লেনদেন পাওয়া যায়নি — সিস্টেম প্রস্তুত।',
+        emptyErrandUnique
+          ? '✓ ফ্যামিলি কাজের ক্যাটাগরি তালিকায় কোনো ডুপ্লিকেট নেই।'
+          : `⚠ ফ্যামিলি কাজের ক্যাটাগরিতে ডুপ্লিকেট পাওয়া গেছে: ${emptyErrandDups.duplicateNamesBn.join(', ')}`,
+      ],
+      messagesEn: [
+        'No transaction records found — system is ready.',
+        emptyErrandUnique
+          ? '✓ No duplicate categories in Family Errands category list.'
+          : `⚠ Duplicate categories found in Family Errands list: ${emptyErrandDups.duplicateNamesEn.join(', ')}`,
+      ],
     };
   }
 
@@ -328,7 +344,13 @@ export function runDataConsistencyCheck(data: HisabData): ConsistencyCheckResult
     totalUpToDate += roundMoney(upToDateBalances[acc] || 0);
   }
 
-  const allConsistent = carryForwardMatch && liveBalanceMatch;
+  const errandDupIssues = findErrandCategoryDuplicateIssues(
+    data.errandCategories,
+    data.customCategories
+  );
+  const errandCategoriesUnique = errandDupIssues.duplicateNamesBn.length === 0;
+
+  const allConsistent = carryForwardMatch && liveBalanceMatch && errandCategoriesUnique;
 
   if (carryForwardMatch) {
     messages.push(`✓ ${sortedMonths.length} টি মাসের ধারাবাহিক ক্যারি-ফরওয়ার্ড নিখুঁতভাবে মিলেছে (প্রতি মাসের শেষ ব্যালেন্স = পরবর্তী মাসের শুরু)।`);
@@ -337,6 +359,17 @@ export function runDataConsistencyCheck(data: HisabData): ConsistencyCheckResult
   if (liveBalanceMatch) {
     messages.push('✓ আজকের লাইভ ব্যালেন্স ও সমস্ত হিসেবের নিট যোগফল সম্পূর্ণ নির্ভুল।');
     messagesEn.push('✓ Today\'s live balance and historical net transactions match completely.');
+  }
+  if (errandCategoriesUnique) {
+    messages.push('✓ ফ্যামিলি কাজের ক্যাটাগরি তালিকায় কোনো ডুপ্লিকেট নেই।');
+    messagesEn.push('✓ No duplicate categories in Family Errands category list.');
+  } else {
+    messages.push(
+      `⚠ ফ্যামিলি কাজের ক্যাটাগরিতে ডুপ্লিকেট পাওয়া গেছে: ${errandDupIssues.duplicateNamesBn.join(', ')}`
+    );
+    messagesEn.push(
+      `⚠ Duplicate categories found in Family Errands list: ${errandDupIssues.duplicateNamesEn.join(', ')}`
+    );
   }
 
   return {

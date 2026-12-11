@@ -35,6 +35,7 @@ import {
   ResolvedBazarCatalog,
   searchBazarCatalog,
 } from '../utils/bazarCatalog';
+import { getBazarNodeEmoji } from '../utils/emoji';
 
 interface SpeechRecognitionInstance {
   lang: string;
@@ -356,6 +357,9 @@ export const BazarSearchBar: React.FC<BazarSearchBarProps> = ({
                               }`}
                             />
                           </button>
+                          <span className="text-sm shrink-0" aria-hidden="true">
+                            {getBazarNodeEmoji(cand.l3.l1Id, cand.l3.l2Id, cand.l3.id)}
+                          </span>
                           <p className="text-sm font-semibold text-[#1F2430] dark:text-[#F1EEF5] truncate">
                             <HighlightedText
                               text={getBazarNodeName(cand.l3, lang)}
@@ -500,6 +504,9 @@ export const BazarSearchBar: React.FC<BazarSearchBarProps> = ({
                     ) : (
                       <Plus className="w-3 h-3 text-[#E2136E] dark:text-[#FF4D94]" />
                     )}
+                    <span className="text-sm leading-none shrink-0" aria-hidden="true">
+                      {getBazarNodeEmoji(cand.l3.l1Id, cand.l3.l2Id, cand.l3.id)}
+                    </span>
                     <span>{getBazarNodeName(cand.l3, lang)}</span>
                   </button>
                 );
@@ -858,16 +865,21 @@ export const BazarAddEditModal: React.FC<BazarAddEditModalProps> = ({
                   onClick={() => applyL3Selection(hit.l3)}
                   className="w-full px-3 py-2 text-left hover:bg-[#FDE7F1]/50 dark:hover:bg-[#E2136E]/10 flex items-center justify-between gap-2"
                 >
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-[#1F2430] dark:text-[#F1EEF5] truncate">
-                      <HighlightedText
-                        text={getBazarNodeName(hit.l3, lang)}
-                        query={directQuery}
-                      />
-                    </p>
-                    <p className="text-[11px] text-[#7A8190] dark:text-slate-400 truncate">
-                      {isEn ? hit.pathEn : hit.pathBn}
-                    </p>
+                  <div className="min-w-0 flex items-center gap-2">
+                    <span className="text-base leading-none shrink-0" aria-hidden="true">
+                      {getBazarNodeEmoji(hit.l3.l1Id, hit.l3.l2Id, hit.l3.id)}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-[#1F2430] dark:text-[#F1EEF5] truncate">
+                        <HighlightedText
+                          text={getBazarNodeName(hit.l3, lang)}
+                          query={directQuery}
+                        />
+                      </p>
+                      <p className="text-[11px] text-[#7A8190] dark:text-slate-400 truncate">
+                        {isEn ? hit.pathEn : hit.pathBn}
+                      </p>
+                    </div>
                   </div>
                   <span className="text-[11px] font-bold text-[#E2136E] dark:text-[#FF4D94] shrink-0">
                     {isEn ? 'Select' : 'বেছে নিন'}
@@ -1064,7 +1076,7 @@ export const BazarAddEditModal: React.FC<BazarAddEditModalProps> = ({
               >
                 {l1List.map((c: BazarCatalogLevel1) => (
                   <option key={c.id} value={c.id}>
-                    {getBazarNodeName(c, lang)}
+                    {getBazarNodeEmoji(c.id)} {getBazarNodeName(c, lang)}
                   </option>
                 ))}
               </select>
@@ -1138,7 +1150,7 @@ export const BazarAddEditModal: React.FC<BazarAddEditModalProps> = ({
                 )}
                 {l2List.map((c: BazarCatalogLevel2) => (
                   <option key={c.id} value={c.id}>
-                    {getBazarNodeName(c, lang)}
+                    {getBazarNodeEmoji(c.l1Id, c.id)} {getBazarNodeName(c, lang)}
                   </option>
                 ))}
               </select>
@@ -1225,7 +1237,7 @@ export const BazarAddEditModal: React.FC<BazarAddEditModalProps> = ({
               </option>
               {l3List.map((item) => (
                 <option key={item.id} value={item.id}>
-                  {getBazarNodeName(item, lang)}
+                  {getBazarNodeEmoji(item.l1Id, item.l2Id, item.id)} {getBazarNodeName(item, lang)}
                 </option>
               ))}
             </select>

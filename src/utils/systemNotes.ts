@@ -73,6 +73,25 @@ export function resolveSystemNoteMeta(
       const group = isEn ? meta.groupNameEn : meta.groupNameBn;
       return meta.itemsPreview ? `${group} (${meta.itemsPreview})` : group;
     }
+    case 'errand_extra': {
+      const prefix = isEn ? 'Family Errand Extra' : 'ফ্যামিলি কাজের বাড়তি খরচ';
+      return meta.errandTitle ? `${prefix} (${meta.errandTitle})` : `${meta.partyName} — ${prefix}`;
+    }
+    case 'errand_writeoff': {
+      return meta.errandTitle
+        ? `${meta.partyName} — ${meta.errandTitle}`
+        : isEn
+          ? `${meta.partyName} — Family errand extra (written off)`
+          : `${meta.partyName} — ফ্যামিলি কাজের বাড়তি খরচ`;
+    }
+    case 'errand_leftover_income': {
+      return isEn
+        ? `${meta.fromWhom} — ${meta.errandTitle} leftover`
+        : `${meta.fromWhom} — ${meta.errandTitle} (বেঁচে যাওয়া)`;
+    }
+    case 'errand_own_expense': {
+      return `${meta.errandTitle} · ${meta.itemTitle}`;
+    }
   }
 }
 
@@ -128,7 +147,14 @@ export function getExpenseTagBadges(
       tone: 'green',
     });
   }
-  if (exp.isBazarWriteoff) {
+  if (exp.linkedErrandId) {
+    badges.push({
+      id: 'errand',
+      label: isEn ? 'Family Errand' : 'ফ্যামিলি কাজ',
+      tone: 'green',
+    });
+  }
+  if (exp.isBazarWriteoff || exp.isErrandWriteoff) {
     badges.push({
       id: 'writeoff',
       label: isEn ? 'Written off' : 'ছেড়ে দেওয়া',
@@ -153,6 +179,7 @@ export function getExpenseTagBadges(
     });
   } else if (
     !exp.isBazarWriteoff &&
+    !exp.isErrandWriteoff &&
     (exp.linkedDebtTxId || normCat === 'debt_repayment')
   ) {
     badges.push({

@@ -197,11 +197,72 @@ export interface EstimatedReportPayload {
   part?: CompactPartInfo;
 }
 
+export interface CompactErrandLine {
+  t: string;
+  amt: number;
+  c: string;
+  d: string;
+  pf: 'home_budget' | 'own_money';
+  acc?: CashAccountId;
+  n?: string;
+}
+
+export interface CompactFamilyErrand {
+  id: string;
+  t: string;
+  c: string;
+  d: string;
+  fw?: string;
+  st: 'active' | 'completed';
+  b: number;
+  hs: number;
+  os: number;
+  lRet?: number;
+  lKept?: number;
+  exOwn?: number;
+  exAcc?: CashAccountId;
+  exRes?: 'receivable' | 'writeoff';
+  debt?: {
+    tot: number;
+    rec: number;
+    wo: number;
+    rem: number;
+    st: 'pending' | 'partial' | 'received' | 'written_off' | 'settled_mixed';
+    acc?: CashAccountId;
+    res: CompactBazarActionLog[];
+  };
+  n?: string;
+  lines: CompactErrandLine[];
+}
+
+export interface FamilyReportPayload {
+  v: 1;
+  k: 'family';
+  l: Language;
+  t: string;
+  p: string;
+  g: string;
+  c: boolean;
+  n: boolean;
+  cf: string;
+  fMode: 'month' | 'range' | 'errand';
+  fScope?: 'all' | 'bazar' | 'errands';
+  from?: string;
+  to?: string;
+  m?: string;
+  part?: CompactPartInfo;
+  l1: Record<string, { bn: string; en: string }>;
+  eCats: Record<string, { bn: string; en: string; color: string; emoji?: string }>;
+  trips: CompactBazarTrip[];
+  errands: CompactFamilyErrand[];
+}
+
 export type CompactReportPayload =
   | DailyReportPayload
   | MonthlyReportPayload
   | BazarReportPayload
-  | EstimatedReportPayload;
+  | EstimatedReportPayload
+  | FamilyReportPayload;
 
 function uint8ToBase64Url(bytes: Uint8Array): string {
   let binary = '';
@@ -301,6 +362,16 @@ function isValidPayload(obj: unknown): obj is CompactReportPayload {
       typeof rec.m === 'string' &&
       typeof rec.cats === 'object' &&
       rec.cats !== null
+    );
+  }
+  if (rec.k === 'family') {
+    return (
+      Array.isArray(rec.trips) &&
+      Array.isArray(rec.errands) &&
+      typeof rec.l1 === 'object' &&
+      rec.l1 !== null &&
+      typeof rec.eCats === 'object' &&
+      rec.eCats !== null
     );
   }
   return false;

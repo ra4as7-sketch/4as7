@@ -55,6 +55,7 @@ import {
   matchesBazarQuery,
   resolveBazarCatalog,
 } from '../utils/bazarCatalog';
+import { getBazarNodeEmoji } from '../utils/emoji';
 import {
   BazarAddEditModal,
   BazarSearchBar,
@@ -136,6 +137,7 @@ interface BazarViewProps {
   onOpenReportImage?: () => void;
   onOpenReportPdf?: () => void;
   onNotify: (msg: string) => void;
+  embeddedMode?: boolean;
 }
 
 export const BazarView: React.FC<BazarViewProps> = ({
@@ -160,6 +162,7 @@ export const BazarView: React.FC<BazarViewProps> = ({
   onOpenReportImage,
   onOpenReportPdf,
   onNotify,
+  embeddedMode = false,
 }) => {
   const lang = data.settings.language;
   const isEn = lang === 'en';
@@ -700,59 +703,64 @@ export const BazarView: React.FC<BazarViewProps> = ({
   return (
     <div className="space-y-4">
       {/* Header & Sub-navigation */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <div className="w-8 h-8 rounded-full bg-[#FDE7F1] dark:bg-[#E2136E]/15 text-[#E2136E] dark:text-[#FF4D94] flex items-center justify-center shrink-0">
-            <ShoppingBasket className="w-4 h-4" />
+      {!embeddedMode && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-8 h-8 rounded-full bg-[#FDE7F1] dark:bg-[#E2136E]/15 text-[#E2136E] dark:text-[#FF4D94] flex items-center justify-center shrink-0">
+              <ShoppingBasket className="w-4 h-4" />
+            </div>
+            <h1 className="text-lg font-bold text-[#1F2430] dark:text-[#F1EEF5]">
+              {isEn ? 'Bazar' : 'বাজার'}
+            </h1>
           </div>
-          <h1 className="text-lg font-bold text-[#1F2430] dark:text-[#F1EEF5]">
-            {isEn ? 'Bazar' : 'বাজার'}
-          </h1>
-          {onOpenReportImage && (
-            <button
-              type="button"
-              onClick={onOpenReportImage}
-              className="min-h-[34px] px-2.5 rounded-xl bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-xs font-semibold text-[#1F2430] dark:text-[#F1EEF5] hover:bg-[#FDE7F1]/50 dark:hover:bg-[#2A2536] inline-flex items-center gap-1 shrink-0"
-            >
-              <ImageIcon className="w-3.5 h-3.5 text-[#E2136E] dark:text-[#FF4D94] shrink-0" />
-              <span>{isEn ? 'Create report image' : 'রিপোর্ট ছবি করুন'}</span>
-            </button>
-          )}
-          {onOpenReportPdf && (
-            <button
-              type="button"
-              onClick={onOpenReportPdf}
-              aria-label={isEn ? 'Create PDF' : 'PDF তৈরি করুন'}
-              className="min-h-[34px] px-2.5 rounded-xl bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] text-xs font-bold text-[#1F2430] dark:text-[#F1EEF5] hover:bg-[#FDE7F1]/50 dark:hover:bg-[#2A2536] inline-flex items-center gap-1 shrink-0"
-            >
-              <FileText className="w-3.5 h-3.5 text-[#E2136E] dark:text-[#FF4D94] shrink-0" />
-              <span>PDF</span>
-            </button>
-          )}
-        </div>
 
-        <div className="flex items-center gap-1 max-w-full overflow-x-auto rounded-[14px] bg-white dark:bg-[#1C1923] border border-[#ECECF1] dark:border-[#2A2536] p-1">
-          {(
-            [
-              { id: 'list', labelBn: 'লিস্ট', labelEn: 'List' },
-              { id: 'analytics', labelBn: 'হিসাব ও মূল্য', labelEn: 'Log & Stats' },
-              { id: 'history', labelBn: 'ইতিহাস', labelEn: 'History' },
-            ] as const
-          ).map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setSubTab(t.id)}
-              className={`min-h-[36px] px-3 rounded-[10px] text-xs font-semibold transition-colors whitespace-nowrap ${
-                subTab === t.id
-                  ? 'bg-gradient-to-r from-[#E2136E] to-[#FF4D94] text-white shadow-xs'
-                  : 'text-[#7A8190] dark:text-slate-300 hover:bg-[#F6F6F8] dark:hover:bg-[#2A2536]'
-              }`}
-            >
-              {isEn ? t.labelEn : t.labelBn}
-            </button>
-          ))}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onOpenReportImage && (
+              <button
+                type="button"
+                onClick={onOpenReportImage}
+                className="min-h-[34px] px-2.5 rounded-xl bg-white dark:bg-[#211421] border border-[#ECECF1] dark:border-[#2A2536] text-xs font-semibold text-[#1F2430] dark:text-[#F1EEF5] hover:bg-[#FDE7F1]/50 dark:hover:bg-[#2A2536] inline-flex items-center gap-1 shrink-0"
+              >
+                <ImageIcon className="w-3.5 h-3.5 text-[#E2136E] dark:text-[#FF4D94] shrink-0" />
+                <span>{isEn ? 'Report' : 'রিপোর্ট'}</span>
+              </button>
+            )}
+            {onOpenReportPdf && (
+              <button
+                type="button"
+                onClick={onOpenReportPdf}
+                aria-label={isEn ? 'Create PDF' : 'PDF তৈরি করুন'}
+                className="min-h-[34px] px-2.5 rounded-xl bg-white dark:bg-[#211421] border border-[#ECECF1] dark:border-[#2A2536] text-xs font-bold text-[#1F2430] dark:text-[#F1EEF5] hover:bg-[#FDE7F1]/50 dark:hover:bg-[#2A2536] inline-flex items-center gap-1 shrink-0"
+              >
+                <FileText className="w-3.5 h-3.5 text-[#E2136E] dark:text-[#FF4D94] shrink-0" />
+                <span>PDF</span>
+              </button>
+            )}
+          </div>
         </div>
+      )}
+
+      <div className="segmented-track" role="tablist">
+        {(
+          [
+            { id: 'list', labelBn: 'লিস্ট', labelEn: 'List' },
+            { id: 'analytics', labelBn: 'হিসাব ও মূল্য', labelEn: 'Log & Stats' },
+            { id: 'history', labelBn: 'ইতিহাস', labelEn: 'History' },
+          ] as const
+        ).map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={subTab === t.id}
+            onClick={() => setSubTab(t.id)}
+            className={`segmented-btn ${
+              subTab === t.id ? 'segmented-btn-active-pink' : ''
+            }`}
+          >
+            {isEn ? t.labelEn : t.labelBn}
+          </button>
+        ))}
       </div>
 
       {/* Always-Visible Fast Search Bar */}
@@ -1000,16 +1008,46 @@ export const BazarView: React.FC<BazarViewProps> = ({
 
           {/* Empty State */}
           {orderedList.length === 0 ? (
-            <div className="wallet-card p-8 text-center space-y-2">
-              <ShoppingBasket className="w-10 h-10 text-[#E2136E]/30 dark:text-[#FF4D94]/30 mx-auto" />
-              <p className="text-sm font-semibold text-[#1F2430] dark:text-[#F1EEF5]">
-                {isEn ? 'Your Bazar list is empty' : 'বাজারের লিস্ট এখনো খালি'}
-              </p>
-              <p className="text-xs text-[#7A8190] dark:text-slate-400">
-                {isEn
-                  ? 'Search above to add items in one tap, or load a saved template.'
-                  : 'উপরে সার্চ করে এক ট্যাপে আইটেম যোগ করুন অথবা সেভ করা টেমপ্লেট ব্যবহার করুন।'}
-              </p>
+            <div className="wallet-card p-8 text-center space-y-3">
+              <svg
+                width="56"
+                height="56"
+                viewBox="0 0 56 56"
+                fill="none"
+                aria-hidden="true"
+                className="mx-auto text-[#E2136E]/35 dark:text-[#FF4D94]/35"
+              >
+                <path
+                  d="M12 22h32l-3.5 21a3 3 0 0 1-3 2.5H18.5a3 3 0 0 1-3-2.5L12 22Z"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinejoin="round"
+                />
+                <path
+                  d="M9 22h38M20 22l5-10M36 22l-5-10M23 30v8M28 30v8M33 30v8"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                />
+              </svg>
+              <div className="space-y-1">
+                <p className="text-sm font-bold text-[#1F2430] dark:text-[#F1EEF5]">
+                  {isEn ? 'Your Bazar list is empty' : 'বাজারের লিস্ট এখনো খালি'}
+                </p>
+                <p className="text-xs text-[#7A8190] dark:text-slate-400">
+                  {isEn
+                    ? 'Search above to add items in one tap, or load a saved template.'
+                    : 'উপরে সার্চ করে এক ট্যাপে যোগ করুন বা টেমপ্লেট নিন।'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTemplatesModalOpen(true)}
+                className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl border border-[#E2136E]/35 text-[#E2136E] dark:text-[#FF4D94] text-xs font-bold hover:bg-[#FDE7F1]/50 dark:hover:bg-[#E2136E]/10"
+              >
+                <FolderOpen className="w-3.5 h-3.5" />
+                <span>{isEn ? 'Load Template' : 'টেমপ্লেট লোড করুন'}</span>
+              </button>
             </div>
           ) : (
             <>
@@ -1287,7 +1325,10 @@ export const BazarView: React.FC<BazarViewProps> = ({
                                     </button>
 
                                     <div className="min-w-0 flex-1">
-                                      <div className="flex flex-wrap items-center gap-1 min-w-0">
+                                      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                        <span className="text-sm leading-none shrink-0" aria-hidden="true">
+                                          {getBazarNodeEmoji(item.l1Id, item.l2Id, item.catalogId)}
+                                        </span>
                                         <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
                                           <HighlightedText
                                             text={displayName}
@@ -1431,6 +1472,9 @@ export const BazarView: React.FC<BazarViewProps> = ({
 
                                     <div className="min-w-0 flex-1">
                                       <div className="flex flex-wrap items-center gap-1.5">
+                                        <span className="text-sm leading-none shrink-0 opacity-75" aria-hidden="true">
+                                          {getBazarNodeEmoji(item.l1Id, item.l2Id, item.catalogId)}
+                                        </span>
                                         <p className="text-sm font-medium line-through text-slate-500 dark:text-slate-400 truncate">
                                           <HighlightedText
                                             text={displayName}
@@ -1602,7 +1646,7 @@ export const BazarView: React.FC<BazarViewProps> = ({
               <option value="all">{isEn ? 'All Categories' : 'সব ক্যাটাগরি'}</option>
               {catalog.l1.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {getBazarNodeName(c, lang)}
+                  {getBazarNodeEmoji(c.id)} {getBazarNodeName(c, lang)}
                 </option>
               ))}
             </select>
@@ -1866,6 +1910,9 @@ export const BazarView: React.FC<BazarViewProps> = ({
                     >
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-sm leading-none shrink-0" aria-hidden="true">
+                            {getBazarNodeEmoji(rec.l1Id, rec.l2Id, rec.catalogId)}
+                          </span>
                           <p className="text-sm font-semibold text-[#1F2430] dark:text-[#F1EEF5] truncate">
                             <HighlightedText text={title} query={searchQuery} />
                             {rec.varietyNote ? ` (${rec.varietyNote})` : ''}
@@ -2157,6 +2204,9 @@ export const BazarView: React.FC<BazarViewProps> = ({
                             className="py-2 flex items-center justify-between gap-2 text-xs tabular-nums"
                           >
                             <div className="min-w-0">
+                              <span className="mr-1.5" aria-hidden="true">
+                                {getBazarNodeEmoji(it.l1Id, it.l2Id, it.catalogId)}
+                              </span>
                               <span className="font-medium text-[#1F2430] dark:text-[#F1EEF5]">
                                 <HighlightedText text={nm} query={searchQuery} />
                               </span>
